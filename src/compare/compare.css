@@ -1,0 +1,20 @@
+.pre-post { max-width: 76rem; margin-inline: auto; }
+.compare-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.compare-pair fieldset { min-width: 0; margin: 0; padding: 8px 16px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.compare-pair legend { padding-inline: 6px; font-weight: 650; }
+.compare-pair legend span { font-weight: 450; color: var(--muted); }
+.compare-pair select { width: 100%; text-overflow: ellipsis; }
+.compare-source, .pre-post details, .pre-post .error { overflow-wrap: anywhere; }
+.compare-source { font-size: .88rem; }
+.compare-range, .compare-measure, .compare-actions, .compare-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.compare-range label { flex: 1 1 6rem; margin-bottom: 0; }
+.compare-range input { width: 100%; }
+.compare-measure { margin-top: 8px; }
+.compare-legend span::before { content: ''; display: inline-block; width: 1.5rem; margin-right: .4rem; vertical-align: middle; border-top: 3px solid #0071c2; }
+.compare-legend span + span::before { border-top: 3px dashed #cf5a13; }
+.pre-post td { font-variant-numeric: tabular-nums; }
+.compare-warning { background: var(--note-soft); color: var(--note); padding: .4rem .8rem; border-radius: 6px; }
+@media (max-width: 640px) {
+  .compare-pair { grid-template-columns: 1fr; }
+  .pre-post :is(td, th) { font-size: .85rem; padding: 6px 3px; overflow-wrap: anywhere; }
+}

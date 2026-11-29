@@ -94,7 +94,7 @@ export type LiveKeep = { results: Session[]; recordings: CameraRecording[]; link
   notify?: (() => void) | undefined };
 export function createLiveKeep(): LiveKeep { return { results: [], recordings: [], links: {} }; }
 
-export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis }: { keep?: LiveKeep; model: File | null; side: Side; onSide: (side: Side) => void; disabled: boolean; onFullAnalysis?: (file: File) => void }) {
+export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis, onSaveSession }: { onSaveSession?: (session: Session) => void; keep?: LiveKeep; model: File | null; side: Side; onSide: (side: Side) => void; disabled: boolean; onFullAnalysis?: (file: File) => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const engine = useRef<PoseEngine | null>(null);
@@ -168,6 +168,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis 
     const link = pendingLink.current; pendingLink.current = null;
     if (a && info && a.samples.length) {
       const session = liveSession(a.samples, { ...info, startedAt: segmentStart.current }, performance.now(), perf.current?.summary(), pitchRec.current.summary());
+      onSaveSession?.(session);
       if (link) store.links = { ...store.links, [session.metadata.sessionId]: link };
       if (unmounting) store.results = [session, ...store.results].slice(0, MAX_KEPT_SEGMENTS); // State setters do nothing after unmount.
       else { setResults(previous => [session, ...previous].slice(0, MAX_KEPT_SEGMENTS)); setShown(0); }

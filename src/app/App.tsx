@@ -1,3 +1,5 @@
+import { ComparePanel } from '../compare/ComparePanel';
+import { useRecentMeasurements } from '../compare/useRecentMeasurements';
 import {fullFrameSelection} from '../input/singleSubject';
 import {DEFAULT_PIPELINE,PIPELINE_NAMES,type PipelineId} from '../domain/pipeline';
 import {comparePipelines,sha256File} from '../motion/compare';
@@ -73,7 +75,9 @@ export function App() {
   const [baselineSource,setBaselineSource]=useState<BaselineSource>('standing-trunk');
   const [obliqueRef,setObliqueRef]=useState(true);
   const [viewChoice,setViewChoice]=useState<ViewChoice>('auto');
-  const [mode, setMode] = useState<'video' | 'camera'>('video');
+  const [mode, setMode] = useState<'video' | 'camera' | 'compare'>('video');
+  const { recent, notice: comparisonNotice, remember } = useRecentMeasurements();
+  useEffect(() => { if (storedSession) remember(storedSession); }, [storedSession, remember]);
   // A recorded live segment sent to the upload view (ADR-092) is analyzed as soon as it has loaded.
   const autoRun=useRef(false);
   // Saved live segments and recordings outlive the camera page, so a trip to the upload view does not clear them.
@@ -215,13 +219,17 @@ export function App() {
 
   return <div className="app">
     <header className="topbar"><div className="brand"><p className="eyebrow">臺大 115-1 醫學電資創意整合專題</p><h1>關節動作分析研究工作台</h1><p>影像只在這台裝置上處理，不會上傳</p></div>
-      <div className="segmented" role="group" aria-label="輸入來源">
+      <div className="segmented" role="group" aria-label="工作模式">
         <button aria-pressed={mode==='video'} onClick={()=>setMode('video')}>上傳影片</button>
         <button aria-pressed={mode==='camera'} disabled={busy||loading||selecting} onClick={()=>{video.current?.pause();setMode('camera');}}>即時鏡頭</button>
+        <button aria-pressed={mode==='compare'} disabled={busy||loading||selecting} onClick={() => {
+          video.current?.pause(); setMode('compare');
+        }}>前後測比較</button>
       </div>
     </header>
     <main>
-    {mode==='camera' && <LivePanel keep={liveKeep.current} model={model} side={side} onSide={setSide} disabled={busy||loading} onFullAnalysis={file=>{setMode('video');autoRun.current=true;void choose(file);}} />}
+    {mode==='camera' && <LivePanel onSaveSession={remember} keep={liveKeep.current} model={model} side={side} onSide={setSide} disabled={busy||loading} onFullAnalysis={file=>{setMode('video');autoRun.current=true;void choose(file);}} />}
+    <ComparePanel active={mode === 'compare'} recent={recent} notice={comparisonNotice}/>
     <div hidden={mode!=='video'}>
     <section className="card setup" aria-labelledby="input-title"><h2 id="input-title">選擇影片</h2>
       {!info && <ShootingTips />}

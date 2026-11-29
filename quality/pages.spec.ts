@@ -69,6 +69,13 @@ test('@smoke synthetic video retries download, renders and exports (mock inferen
   expect(session.samples).toHaveLength(10);
   expect(session.metadata.model.assetId).toBe(official);
   expect(session.samples[0].left.valid).toBe(true);
+  // Use the in-page result and its actual research export on the Pages build.
+  await page.getByRole('button', { name: '前後測比較' }).click();
+  await page.getByLabel('前測本頁量測').selectOption(session.metadata.sessionId);
+  await page.getByLabel('後測研究 JSON').setInputFiles({ name: 'synthetic.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(session)) });
+  const comparison = JSON.parse(await downloadText(page, /^匯出比較 JSON$/));
+  expect(comparison.change).toEqual({ peakDeg: 0, minDeg: 0, romDeg: 0 });
+  expect(comparison.before.stats.total).toBe(session.samples.length);
 });
 
 test('@smoke fake Chromium camera starts and releases its track (mock inference)', async ({ page, browserName }) => {
