@@ -82,6 +82,15 @@ test('live camera starts hands-free, ends a segment on a second person, restarts
   await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
   await expect(page.getByLabel('選擇量測段').locator('option')).toHaveCount(before + 1);
   await expect(page.getByRole('button', { name: '下載整段影片（含骨架）', exact: true })).toHaveCount(2, { timeout: 10000 }); // a second recording, finished after the remount
+  await page.getByRole('button', { name: '前後測比較' }).click();
+  const beforeSource = page.getByLabel('前測本頁量測');
+  const cameras = beforeSource.locator('option').filter({ hasText: '鏡頭片段' });
+  expect(await cameras.count()).toBeGreaterThanOrEqual(2);
+  await beforeSource.selectOption((await cameras.nth(0).getAttribute('value'))!);
+  await page.getByLabel('後測本頁量測').selectOption((await cameras.nth(1).getAttribute('value'))!);
+  await expect(page.getByRole('heading', { name: '區間統計' })).toBeVisible();
+  await page.getByLabel('比較角度').selectOption('hip');
+  await expect(page.getByRole('alert')).toContainText('兩份資料都必須有選定關節');
 });
 
 test('camera downloads only on start and retries a failed model request', async ({ page }) => {
