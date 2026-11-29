@@ -35,11 +35,13 @@ describe('pre–post comparisons of final recorded measurements', () => {
   });
   it('plots each interval from its own selected start so different recording times overlay', () => {
     const r = compare(a,b,'knee.left');
-    expect(chartPoints(r.after).map(p => [p.seconds,p.deg])).toEqual([[0.05,20],[0.25,55],[0.45,40]]);
+    expect(chartPoints(r.after).map(p => [p.x,p.deg])).toEqual([[0.05,20],[0.25,55],[0.45,40]]);
     const before = chartPoints(r.before);
-    expect(before[0]).toEqual({seconds:0,deg:22});
+    expect(before[0]).toEqual({x:0,deg:22});
     // The 200 ms gap at 10 Hz is broken by a null halfway, on the same shifted axis.
-    expect(before.slice(-2)).toEqual([{seconds:0.3,deg:null},{seconds:0.4,deg:40}]);
+    expect(before.at(-2)!.x).toBeCloseTo(0.3, 12);
+    expect(before.at(-2)!.deg).toBeNull();
+    expect(before.at(-1)).toEqual({x:0.4,deg:40});
   });
   it('uses the selected joint, side and definition', () => {
     expect(compare(a,b,'knee.right').before.stats.maxDeg).toBe(13);
@@ -93,7 +95,7 @@ describe('pre–post comparisons of final recorded measurements', () => {
     const csv = comparisonCsv(r);
     expect(csv.trim().split('\r\n')).toHaveLength(3);
     expect(csv).toContain('"recorded_samples"');
-    expect(csv).toContain('"pre-post-comparison-v1","after"');
+    expect(csv).toContain('"pre-post-comparison-v2","after"');
     expect(csv).toContain('"after-minus-before","15","-5","20"');
     expect(csv).toContain('"min_change_deg"');
     expect(JSON.stringify(r)).not.toMatch(/landmarks|candidates|reviewerId/);

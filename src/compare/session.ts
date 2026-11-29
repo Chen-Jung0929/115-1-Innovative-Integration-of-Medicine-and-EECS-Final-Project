@@ -1,6 +1,6 @@
 import type { AnatomicalSide } from '../domain/measurement';
 
-export const joints = { knee: '膝關節內角', hip: '髖關節內角', trunkLean: '軀幹前傾角' } as const;
+export const joints = { knee: '膝關節角度', hip: '髖關節角度', trunkLean: '軀幹前傾角' } as const;
 // Frozen wire definitions. Old JSON must keep its meaning when newer formulas ship.
 const definitions = { knee: 'knee-image-interior-v1', hip: 'hip-image-interior-v1', trunkLean: 'trunk-lean-image-vertical-v1' } as const;
 export type Joint = keyof typeof joints;
@@ -12,7 +12,7 @@ export const unknown = 'unknown';
 export interface Descriptor { method: string; space: string; definition: string }
 export interface Reading { valueDeg: number | null; invalidReasons: readonly string[] }
 export interface Frame {
-  sourceTimeMs: number; timeBasis: string; review: string; trackingState: string;
+  sourceTimeMs: number; requestedTimeMs: number | null; timeBasis: string; review: string; trackingState: string;
   trackingReasons: readonly string[]; angles: Partial<Record<Metric, Reading>>;
 }
 function object(x: unknown): Record<string, unknown> {
@@ -38,6 +38,7 @@ function source(session: Record<string, unknown>, m: Record<string, unknown>) {
     numPoses: finite(pipeline.numPoses) ? pipeline.numPoses : unknown, pipeline: label(pipeline.id), inputSpace: label(run.inputSpace), replayStrategy: label(replay.strategy),
     parentSessionId: label(object(session.analysisRevision).parentSessionId),
     samplingHz: finite(session.samplingHz) && session.samplingHz > 0 ? session.samplingHz : unknown,
+    requestedSamples: finite(run.requestedSamples) && Number.isSafeInteger(run.requestedSamples) && run.requestedSamples > 0 ? run.requestedSamples : unknown,
     durationMs: finite(session.durationMs) && session.durationMs >= 0 ? session.durationMs : unknown,
     inferenceMirrored: typeof m.inferenceMirrored === 'boolean' ? m.inferenceMirrored : unknown,
     view: label(m.view), protocol: label(m.protocol),
@@ -73,7 +74,9 @@ export function adaptSession(input: unknown): ComparisonInput {
       const definition = label(a.angleDefinitionVersion ?? schemaDefinition);
       // The documented definitions of these legacy fields specify image-plane geometry.
       // For unrecognised definitions the method must be supplied by the producer.
-      const known2d = definition === definitions[key.split('.')[0] as Joint];
+      const joint = key.split('.')[0] as Joint;
+      const known2d = definition === definitions[joint] ||
+        (joint !== 'trunkLean' && definition === joint + '-flexion-proxy-180-minus-interior-v1');
       const space = label(a.measurementSpace ?? m.measurementSpace ?? (known2d ? 'image-plane-2d' : unknown));
       const method = label(a.measurementMethod ?? m.measurementMethod ?? (known2d && space === 'image-plane-2d' ? 'image-plane-geometry' : unknown));
       const prior = measures[key];
@@ -87,7 +90,7 @@ export function adaptSession(input: unknown): ComparisonInput {
     }
     if (m.schemaVersion === '10') read('trunkLean.midline', posture.trunkLean, definitions.trunkLean);
     const tracking = object(s.tracking);
-    return { sourceTimeMs: t, timeBasis: label(object(s.decode).timeBasis), review: label(object(s.review).label),
+    return { sourceTimeMs: t, requestedTimeMs: finite(s.requestedTimeMs) && s.requestedTimeMs >= 0 ? s.requestedTimeMs : null, timeBasis: label(object(s.decode).timeBasis), review: label(object(s.review).label),
       trackingState: label(tracking.state), trackingReasons: reasons(tracking.reasons), angles };
   });
   if (!Object.keys(measures).length) throw new Error('找不到可讀取的最終角度。');
