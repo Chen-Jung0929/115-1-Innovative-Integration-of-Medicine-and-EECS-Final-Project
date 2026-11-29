@@ -22,12 +22,20 @@ test('compare imports, manual intervals, signed exports, swap and responsive lay
   await page.getByLabel('後測研究 JSON').setInputFiles(research(true));
   const max = page.getByRole('row',{name:/最大角度/});
   await expect(max).toHaveText(/166.0°171.0°\+5.0°/);
+  await expect(page.getByRole('row',{name:/最小角度/})).toHaveText(/92.0°98.0°\+6.0°/);
+  await expect(page.getByLabel('前測本頁量測')).toHaveValue('__imported__');
+  await expect(page.getByLabel('前測本頁量測').locator('option:checked')).toHaveText(/合成前測\.json/);
   const chart = page.getByRole('img',{name:/前測與後測角度曲線/});
   const paths = chart.locator('.recharts-line-curve');
   await expect(paths).toHaveCount(2);
   // One invalid sample breaks the before line into two real segments.
   expect((await paths.nth(0).getAttribute('d'))!.match(/M/g)).toHaveLength(2);
   expect((await paths.nth(1).getAttribute('d'))!.match(/M/g)).toHaveLength(1);
+  // Shift the after interval later in its recording: both curves must still start at x = 0.
+  await page.getByLabel('後測起點（秒）').fill('0.5');
+  const starts = await paths.evaluateAll(lines => lines.map(line => (line as SVGPathElement).getPointAtLength(0).x));
+  expect(Math.abs(starts[0]! - starts[1]!)).toBeLessThan(1);
+  await page.getByLabel('後測起點（秒）').fill('0');
   const endpoints = await paths.evaluateAll(lines => lines.map(line => {
     const path = line as SVGPathElement;
     return path.getPointAtLength(path.getTotalLength()).x - path.getPointAtLength(0).x;
@@ -62,8 +70,8 @@ test('compare imports, manual intervals, signed exports, swap and responsive lay
     if (format === 'JSON') {
       const report = JSON.parse(file);
       expect(report.after.interval).toEqual({startMs:1000,endMs:2500});
-      expect(report.change).toEqual({peakDeg:-54,romDeg:-48});
-    } else expect(file).toContain('"after-minus-before","-54","-48"');
+      expect(report.change).toEqual({peakDeg:-54,minDeg:-6,romDeg:-48});
+    } else expect(file).toContain('"after-minus-before","-54","-48","-6"');
   }
   await page.getByRole('button',{name:'清除前測'}).click();
   await expect(max).toHaveCount(0);

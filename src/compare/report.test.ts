@@ -3,7 +3,7 @@ import { syntheticResearch } from '../test/replayFixture';
 import { humanPose } from '../test/fixtures';
 import { applyReview } from '../validation/targetMetrics';
 import { adaptSession, importResearch, type ComparisonInput } from './session';
-import { compare, comparisonCsv, extent, type Interval } from './report';
+import { chartPoints, compare, comparisonCsv, extent, type Interval } from './report';
 
 const valid = (rawAngleDeg: number) => ({ valid: true, rawAngleDeg, invalidReasons: [] });
 const invalid = { valid: false, rawAngleDeg: null, invalidReasons: ['low-confidence'] };
@@ -29,9 +29,17 @@ describe('pre–post comparisons of final recorded measurements', () => {
     expect(r.before.samples.map(s=>[s.sourceTimeMs,s.valueDeg])).toEqual([[100,22],[200,0],[300,null],[500,40]]);
     expect(r.before.samples[2]!.invalidReasons).toEqual(['low-confidence']);
     expect(r.before.warnings.join(' ')).toMatch(/無效.*缺口/);
-    expect(r.change).toEqual({peakDeg:15,romDeg:-5});
-    expect(compare(b,a,'knee.left').change).toEqual({peakDeg:-15,romDeg:5});
+    expect(r.change).toEqual({peakDeg:15,minDeg:20,romDeg:-5});
+    expect(compare(b,a,'knee.left').change).toEqual({peakDeg:-15,minDeg:-20,romDeg:5});
     expect(JSON.stringify(raw)).toBe(before);
+  });
+  it('plots each interval from its own selected start so different recording times overlay', () => {
+    const r = compare(a,b,'knee.left');
+    expect(chartPoints(r.after).map(p => [p.seconds,p.deg])).toEqual([[0.05,20],[0.25,55],[0.45,40]]);
+    const before = chartPoints(r.before);
+    expect(before[0]).toEqual({seconds:0,deg:22});
+    // The 200 ms gap at 10 Hz is broken by a null halfway, on the same shifted axis.
+    expect(before.slice(-2)).toEqual([{seconds:0.3,deg:null},{seconds:0.4,deg:40}]);
   });
   it('uses the selected joint, side and definition', () => {
     expect(compare(a,b,'knee.right').before.stats.maxDeg).toBe(13);
@@ -51,7 +59,7 @@ describe('pre–post comparisons of final recorded measurements', () => {
     for (const [startMs,endMs,n] of [[220,250,0],[300,300,1]] as const) {
       const r = compare(choose(a.data,{ startMs,endMs }),b,'knee.left');
       expect(r.before.stats).toMatchObject({valid:0,total:n,validRate:n ? 0 : null,maxDeg:null,minDeg:null,romDeg:null});
-      expect(r.change).toEqual({peakDeg:null,romDeg:null});
+      expect(r.change).toEqual({peakDeg:null,minDeg:null,romDeg:null});
     }
     expect(compare(choose(a.data,{startMs:100,endMs:100}),b,'knee.left').before.stats).toMatchObject({maxDeg:22,romDeg:null});
     for (const range of [{startMs:0,endMs:500},{startMs:300,endMs:200},{startMs:NaN,endMs:300}])
@@ -86,7 +94,8 @@ describe('pre–post comparisons of final recorded measurements', () => {
     expect(csv.trim().split('\r\n')).toHaveLength(3);
     expect(csv).toContain('"recorded_samples"');
     expect(csv).toContain('"pre-post-comparison-v1","after"');
-    expect(csv).toContain('"after-minus-before","15","-5"');
+    expect(csv).toContain('"after-minus-before","15","-5","20"');
+    expect(csv).toContain('"min_change_deg"');
     expect(JSON.stringify(r)).not.toMatch(/landmarks|candidates|reviewerId/);
   });
 });

@@ -61,7 +61,8 @@ export function compare(before: Selection, after: Selection, metric: Metric, bui
   const [joint, side] = metric.split('.') as [string, string];
   return { schemaVersion: 'pre-post-comparison-v1', generator: { version: pkg.version, buildRevision }, joint, side, unit: 'deg', changeConvention: 'after-minus-before',
     before: left, after: right, warnings,
-    change: { peakDeg: difference(right.stats.maxDeg, left.stats.maxDeg), romDeg: difference(right.stats.romDeg, left.stats.romDeg) } };
+    change: { peakDeg: difference(right.stats.maxDeg, left.stats.maxDeg), minDeg: difference(right.stats.minDeg, left.stats.minDeg),
+      romDeg: difference(right.stats.romDeg, left.stats.romDeg) } };
 }
 export type Report = ReturnType<typeof compare>;
 
@@ -70,11 +71,23 @@ export function comparisonCsv(report: Report): string {
   const sourceFields = Object.keys(report.before.source) as (keyof ComparisonInput['source'])[];
   const header = ['comparison_schema','role','origin','comparison_app_version','comparison_build_revision',...sourceFields,'joint','side','method','measurement_space','definition','unit',
     'start_ms','end_ms','duration_ms','valid_samples','recorded_samples','valid_rate','time_gaps','max_deg','min_deg','rom_deg',
-    'change_convention','peak_change_deg','rom_change_deg','warnings'];
+    'change_convention','peak_change_deg','rom_change_deg','min_change_deg','warnings'];
   return serializeCsv([header, ...sides.map(role => {
     const r = report[role], s = r.stats;
     return [report.schemaVersion,role,r.origin,report.generator.version,report.generator.buildRevision,...sourceFields.map(field => r.source[field]),report.joint,report.side,r.measurement.method,r.measurement.space,r.measurement.definition,report.unit,
       r.interval.startMs,r.interval.endMs,s.durationMs,s.valid,s.total,s.validRate,s.gaps,s.maxDeg,s.minDeg,s.romDeg,
-      report.changeConvention,report.change.peakDeg,report.change.romDeg,[...report.warnings,...r.warnings].join(' ')];
+      report.changeConvention,report.change.peakDeg,report.change.romDeg,report.change.minDeg,[...report.warnings,...r.warnings].join(' ')];
   })]);
+}
+
+/** Chart points on a time axis that starts at each recording's own selected start, so two
+ * intervals taken at different points of their recordings overlay. A null breaks the line. */
+export function chartPoints(result: Report['before']) {
+  const start = result.interval.startMs;
+  return result.samples.flatMap((s, i) => {
+    const point = { seconds: (s.sourceTimeMs - start) / 1000, deg: s.valueDeg };
+    const prev = result.samples[i - 1];
+    return prev && (s.gapBefore || typeof result.source.samplingHz !== 'number')
+      ? [{ seconds: ((s.sourceTimeMs + prev.sourceTimeMs) / 2 - start) / 1000, deg: null }, point] : [point];
+  });
 }

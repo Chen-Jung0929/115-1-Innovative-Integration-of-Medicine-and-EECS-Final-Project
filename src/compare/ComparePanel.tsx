@@ -2,7 +2,7 @@ import { memo, useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, XAxis, YAxis } from 'recharts';
 import type { AnatomicalSide } from '../domain/measurement';
 import { downloadFile } from '../export/csv';
-import { compare, comparisonCsv, extent, type Report, type Selection } from './report';
+import { chartPoints, compare, comparisonCsv, extent, type Report, type Selection } from './report';
 import { importResearch, joints, metricKey, type ComparisonInput, type Joint } from './session';
 import './compare.css';
 
@@ -41,15 +41,18 @@ function Picker({ role, slot, choice, recent, update }: {
     } catch (error) { update({ ...empty, error: error instanceof Error ? error.message : '檔案無法讀取。' }); }
   }
   const bounds = choice && extent(choice.data);
-  const localId = choice?.local ? choice.data.source.sessionId : '';
+  const IMPORTED = '__imported__';
+  const localId = choice ? (choice.local ? choice.data.source.sessionId : IMPORTED) : '';
   const options = choice?.local && !recent.some(r => r.source.sessionId === localId) ? [choice.data, ...recent] : recent;
   return <fieldset disabled={slot.loading} className={role}>
     <legend>{title} <span>{role === 'before' ? 'Before' : 'After'}</span></legend>
     <label>本頁量測<select aria-label={title + '本頁量測'} value={localId} onChange={event => {
+      if (event.target.value === IMPORTED) return;
       const data = options.find(r => r.source.sessionId === event.target.value);
       update(data ? picked(localChoice(data)) : empty);
     }}>
       <option value="">{recent.length ? '選擇已完成的量測' : '本頁還沒有量測紀錄'}</option>
+      {choice && !choice.local && <option value={IMPORTED}>匯入的檔案：{choice.origin}</option>}
       {options.map(r => <option key={r.source.sessionId} value={r.source.sessionId}>{describeSource(r)}</option>)}
     </select></label>
     <div className="compare-actions"><label className="file-pick"><span className="file-btn">匯入研究 JSON</span>
@@ -72,34 +75,27 @@ function Picker({ role, slot, choice, recent, update }: {
   </fieldset>;
 }
 
-function chartPoints(result: Report['before']) {
-  // A null breaks only this recording's line. Never align it to the other recording's timestamps.
-  return result.samples.flatMap((s, i) => {
-    const point = { seconds: s.sourceTimeMs / 1000, deg: s.valueDeg };
-    const prev = result.samples[i - 1];
-    return prev && (s.gapBefore || typeof result.source.samplingHz !== 'number')
-      ? [{ seconds: (s.sourceTimeMs + prev.sourceTimeMs) / 2000, deg: null }, point] : [point];
-  });
-}
 function Results({ report }: { report: Report }) {
   const a = report.before.stats, b = report.after.stats;
   const data = useMemo(() => ({ before: chartPoints(report.before), after: chartPoints(report.after) }), [report]);
-  const lo = Math.min(report.before.interval.startMs, report.after.interval.startMs) / 1000;
-  const hi = Math.max(report.before.interval.endMs, report.after.interval.endMs) / 1000;
+  // Each curve starts at its own selected start, so the two movements overlay.
+  const hi = Math.max(a.durationMs, b.durationMs) / 1000;
   const valid = (s: typeof a) => `${s.valid} / ${s.total}（${s.validRate === null ? '—' : (s.validRate * 100).toFixed(1) + '%'}）`;
+  // Knee and hip are interior angles: about 180° when straight, smaller when bent further.
+  const interior = report.joint !== 'trunkLean';
   const rows = [
-    ['最大角度', degrees(a.maxDeg), degrees(b.maxDeg), degrees(report.change.peakDeg, true)],
-    ['最小角度', degrees(a.minDeg), degrees(b.minDeg), '—'],
+    [interior ? '最大角度（最伸直）' : '最大角度', degrees(a.maxDeg), degrees(b.maxDeg), degrees(report.change.peakDeg, true)],
+    [interior ? '最小角度（彎最深）' : '最小角度', degrees(a.minDeg), degrees(b.minDeg), degrees(report.change.minDeg, true)],
     ['活動範圍 ROM', degrees(a.romDeg), degrees(b.romDeg), degrees(report.change.romDeg, true)],
     ['有效／紀錄樣本', valid(a), valid(b), '—'],
     ['所選區間', (a.durationMs / 1000).toFixed(3) + ' 秒', (b.durationMs / 1000).toFixed(3) + ' 秒', '—'],
   ];
   return <>
     <section><div className="card-head"><h2>角度曲線</h2><div className="compare-legend"><span>前測</span><span>後測</span></div></div>
-      <p className="small muted">來源時間（秒） · 角度（°） · 各自保留原始取樣時間</p>
+      <p className="small muted">從各自所選起點起算的時間（秒） · 角度（°）</p>
       <div role="img" aria-label="前測與後測角度曲線，缺失處斷線">
         <ResponsiveContainer width="100%" height={230}><LineChart margin={{ top: 12, right: 24, bottom: 4, left: 0 }}>
-          <CartesianGrid vertical={false}/><XAxis type="number" dataKey="seconds" domain={[lo, hi === lo ? hi + 0.001 : hi]} allowDataOverflow tickFormatter={v => String(Number(Number(v).toFixed(3)))}/>
+          <CartesianGrid vertical={false}/><XAxis type="number" dataKey="seconds" domain={[0, hi || 0.001]} allowDataOverflow tickFormatter={v => String(Number(Number(v).toFixed(3)))}/>
           <YAxis width={42} unit="°" domain={['auto','auto']}/>
           {(['before','after'] as const).map(role => <Line key={role} data={data[role]} dataKey="deg" name={names[role]}
             stroke={role === 'before' ? '#0071c2' : '#cf5a13'} strokeDasharray={role === 'after' ? '6 3' : 'none'}
@@ -113,7 +109,7 @@ function Results({ report }: { report: Report }) {
     </div></div>
       <table><thead><tr>{['指標','前測','後測','後測 − 前測'].map(h => <th key={h}>{h}</th>)}</tr></thead>
         <tbody>{rows.map(([title, left, right, delta]) => <tr key={title}><th scope="row">{title}</th><td>{left}</td><td>{right}</td><td>{delta}</td></tr>)}</tbody></table>
-      <p className="small muted">峰值取所選區間的最大角度。ROM 為有效角度的最大值減最小值。請確認兩次拍攝的視角與動作規程一致。</p>
+      <p className="small muted">{interior ? '膝、髖為關節內角：伸直約 180°，角度越小代表彎得越深；最小角度變化為負值表示後測彎得更深。' : '軀幹前傾角越大代表身體越向前傾。'}ROM 為有效角度的最大值減最小值。請確認兩次拍攝的視角與動作規程一致。</p>
       {[...report.warnings,...report.before.warnings.map(w => '前測：' + w),...report.after.warnings.map(w => '後測：' + w)].map(w => <p className="compare-warning" key={w}>{w}</p>)}
       <details className="fold"><summary>量測方法與來源</summary>{(['before','after'] as const).map(role => {
         const { source: s, measurement: m } = report[role];

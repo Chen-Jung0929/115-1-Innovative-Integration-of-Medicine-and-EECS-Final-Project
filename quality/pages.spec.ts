@@ -74,7 +74,7 @@ test('@smoke synthetic video retries download, renders and exports (mock inferen
   await page.getByLabel('前測本頁量測').selectOption(session.metadata.sessionId);
   await page.getByLabel('後測研究 JSON').setInputFiles({ name: 'synthetic.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(session)) });
   const comparison = JSON.parse(await downloadText(page, /^匯出比較 JSON$/));
-  expect(comparison.change).toEqual({ peakDeg: 0, romDeg: 0 });
+  expect(comparison.change).toEqual({ peakDeg: 0, minDeg: 0, romDeg: 0 });
   expect(comparison.before.stats.total).toBe(session.samples.length);
 });
 
