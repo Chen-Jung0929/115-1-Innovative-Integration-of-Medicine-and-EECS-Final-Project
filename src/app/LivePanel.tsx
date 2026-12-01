@@ -143,7 +143,11 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   // The frame loop is a long-lived closure: read the latest weights / body size through refs.
   const pelvicRef = useRef({ weights: pelvicWeights, body });
   pelvicRef.current = { weights: pelvicWeights, body };
+  // A changed height/weight takes effect immediately: the next sample starts a fresh (primed) tracker and baseline.
+  useEffect(() => { pelvicTracker.current = null; pelvicBase.current.reset(); }, [body.heightCm, body.massKg]);
   const pelvicBase = useRef(createLiveBaseline());
+  /** Live view with persistence: a new view must hold 600 ms (same idea as view-hold-v1) before the card follows it. */
+  const pelvicView = useRef<{ stable: boolean; cand: boolean; since: number }>({ stable: false, cand: false, since: 0 });
   const [livePelvic, setLivePelvic] = useState<{ side: boolean; point: PelvicPoint } | null>(null);
   const [recent, setRecent] = useState<Sample[]>([]);
   const [results, setResults] = useState<Session[]>(() => store.results);
@@ -247,7 +251,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     perf.current = createPerformanceRecorder({ userAgent: navigator.userAgent, delegate: 'CPU', width, height, warmUpMs: warmUpMs.current, sourceClockOffsetMs: mediaTimeMs });
     if (runInfo.current) runInfo.current = { ...runInfo.current, selection, width, height };
     analyzer.current = createLiveAnalyzer(width, height, selection);
-    pelvicTracker.current = null; pelvicBase.current.reset(); setLivePelvic(null);
+    pelvicTracker.current = null; pelvicBase.current.reset(); setLivePelvic(null); pelvicView.current = { stable: false, cand: false, since: 0 };
     segmentStart.current = performance.now(); lastSampleMs.current = null; pitchRec.current.reset();
     noticeHold.current = createNoticeHold('live', width, height); setLiveNotice(null);
     setSample(undefined); setRecent([]); setMeasuring(true); setLivePerf(null);
@@ -302,9 +306,12 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     const pw = pelvicRef.current.weights;
     if (!pelvicTracker.current && pw && pw !== 'error') pelvicTracker.current = createPelvicTracker(pw, pelvicRef.current.body);
     if (pelvicTracker.current) {
-      // About 6 model steps (≈2 ms) per 10 Hz sample; the shared frame loop is not delayed noticeably.
+      // About 6 model steps per 10 Hz sample (≈2 ms on a desktop, measured in Node; phones are likely 3–5× slower).
       const tilt = pelvicTracker.current.push(next.sourceTimeMs, next.tracking.accepted ? next : null);
-      const sideView = classifyView(next.landmarks, runInfo.current?.width ?? 1, runInfo.current?.height ?? 1) === 'side';
+      const now = classifyView(next.landmarks, runInfo.current?.width ?? 1, runInfo.current?.height ?? 1) === 'side', pv = pelvicView.current;
+      if (now !== pv.cand) { pv.cand = now; pv.since = next.sourceTimeMs; }
+      if (pv.cand !== pv.stable && next.sourceTimeMs - pv.since >= 600) pv.stable = pv.cand;
+      const sideView = pv.stable;
       const change = tilt === null ? null : pelvicBase.current.update(tilt, nearKneeFlexion(next), sideView);
       setLivePelvic({ side: sideView, point: { changeDeg: change, reason: change !== null ? null : !next.tracking.accepted ? 'not-tracked' : tilt === null ? 'missing-landmark' : sideView ? 'baseline-pending' : 'not-side' } });
     }
@@ -399,13 +406,16 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const [resultPelvic, setResultPelvic] = useState<Map<number, PelvicPoint> | null>(null);
   useEffect(() => {
     setResultPelvic(null);
-    if (!result || !pelvicWeights || pelvicWeights === 'error') return;
+    // Never during live measurement: the whole-clip pass would compete with the camera loop.
+    if (!result || live || !pelvicWeights || pelvicWeights === 'error') return;
     const W = result.metadata.sourceWidthPx, H = result.metadata.sourceHeightPx;
-    if (!result.samples.some(x => classifyView(x.landmarks, W, H) === 'side')) return;
+    // Saved segment: fixed camera, so use the majority view of the segment (like an uploaded clip).
+    const views = result.samples.map(x => classifyView(x.landmarks, W, H)).filter(v => v !== null);
+    if (!views.length || views.filter(v => v === 'side').length < 0.6 * views.length) return;
     const ctl = new AbortController();
-    void sessionPelvicTiltAsync(result.samples, pelvicWeights, body, x => classifyView(x.landmarks, W, H) === 'side', ctl.signal).then(m => { if (m) setResultPelvic(m); });
+    void sessionPelvicTiltAsync(result.samples, pelvicWeights, body, () => true, ctl.signal).then(m => { if (m) setResultPelvic(m); });
     return () => ctl.abort();
-  }, [result, pelvicWeights, body]);
+  }, [result, live, pelvicWeights, body]);
   const recordings = store.recordings;
   const resultLink = result ? store.links[result.metadata.sessionId] : undefined;
   const resultRec = resultLink ? recordings.find(r => r.id === resultLink.recordingId) : undefined;

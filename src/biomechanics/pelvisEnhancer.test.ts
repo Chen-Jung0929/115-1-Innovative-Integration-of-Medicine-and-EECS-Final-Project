@@ -34,7 +34,7 @@ describe('marker-enhancer TypeScript port (ADR-101)', () => {
     expect(worst).toBeLessThan(1e-4); // metres
   });
   it('tracker at the model rate (60 Hz input) reproduces the same tilt sequence', () => {
-    const tr = createPelvicTracker(weights, { heightCm: fx.heightM * 100, massKg: fx.massKg }, fx.scale);
+    const tr = createPelvicTracker(weights, { heightCm: fx.heightM * 100, massKg: fx.massKg }, fx.scale, false); // no priming: same cold start as the Python run
     frames.forEach((f, t) => expect(tr.push(t * 1000 / fx.fps, { landmarks: f })).toBeCloseTo(fx.tiltDeg[t]!, 3));
   });
   it('a missing world point restarts the sequence and returns null (never 0)', () => {

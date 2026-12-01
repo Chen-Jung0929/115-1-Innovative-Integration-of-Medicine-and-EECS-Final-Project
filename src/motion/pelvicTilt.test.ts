@@ -23,7 +23,7 @@ describe('pelvic tilt change from standing (ADR-101)', () => {
     expect(standingBaseline([{ tilt: 10, knee: 5 }, { tilt: 30, knee: 90 }])).toBeNull();
   });
   it('10 Hz samples stepped at 60 Hz by interpolation stay close to the 60 Hz result', () => {
-    const full = createPelvicTracker(weights, body, fx.scale), sparse = createPelvicTracker(weights, body, fx.scale);
+    const full = createPelvicTracker(weights, body, fx.scale, false), sparse = createPelvicTracker(weights, body, fx.scale, false);
     const ref = fx.world.map((_, t) => full.push(t * 1000 / fx.fps, { landmarks: frame(t) })!);
     let worst = 0;
     for (let t = 0; t < fx.world.length; t += 6) { const v = sparse.push(t * 1000 / fx.fps, { landmarks: frame(t) })!; if (t >= 12) worst = Math.max(worst, Math.abs(v - ref[t]!)); }
@@ -58,6 +58,19 @@ describe('pelvic tilt change from standing (ADR-101)', () => {
     expect(b.update(11, 5, true)).toBe(0);
     expect(b.update(20, 80, true)).toBe(9);
     expect(b.update(20, 80, false)).toBeNull();
+  });
+  it('priming: a constant pose gives a stable tilt from the first sample after a (re)start', () => {
+    const tr = createPelvicTracker(weights, body, fx.scale);
+    const vals = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000].map(t => tr.push(t, { landmarks: frame(0) })!);
+    expect(Math.max(...vals) - Math.min(...vals)).toBeLessThan(0.5);
+    const cold = createPelvicTracker(weights, body, fx.scale, false);
+    const coldVals = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000].map(t => cold.push(t, { landmarks: frame(0) })!);
+    expect(Math.max(...coldVals) - Math.min(...coldVals)).toBeGreaterThan(1);
+  });
+  it('samples rejected by human review never get a value', () => {
+    const samples = fx.world.map((_, t) => sample(t));
+    samples[40] = { ...samples[40]!, review: { label: 'wrong-target', identityId: 'B', reviewerId: 'r' } };
+    expect(sessionPelvicTilt(samples, weights, body, () => true).get(40)).toEqual({ changeDeg: null, reason: 'not-tracked' });
   });
   it('body size defaults and clamps', () => {
     expect(clampBody({})).toEqual({ heightCm: 170, massKg: 65 });

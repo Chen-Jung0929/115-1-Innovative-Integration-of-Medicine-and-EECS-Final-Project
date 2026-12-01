@@ -16,6 +16,12 @@ export const PELVIC_TILT_POLICY = {
   definition: 'pelvic-tilt-change-from-standing-v1',
   /** A gap longer than this (or a rejected sample) restarts the model sequence. */
   maxGapMs: 500,
+  /** After a (re)start the LSTM is primed with this many 60 Hz steps on the first frame (≈1 s) so the first values are not cold-start outputs (review: ~2.8° drift over the first second otherwise). */
+  primeSteps: 60,
+  /** Live: the scale uses at most this many recent samples (≈60 s at 10 Hz). */
+  maxScaleSamples: 600,
+  /** Whole-clip computation yields to the browser after this much work (ms). */
+  sliceMs: 8,
   /** Optional body size; the result barely depends on it (off-repo: ≤ 0.3° across 155–196 cm, 50–93 kg). */
   defaultHeightCm: 170,
   defaultMassKg: 65,
@@ -32,7 +38,7 @@ export const clampBody = (b: Partial<BodySize>): BodySize => ({
  * Steps the enhancer through a stream of samples. `scale` fixed (offline: whole clip) or null to use the running
  * 95th percentile of the samples seen so far (live). Returns the absolute sagittal tilt (internal only) or null.
  */
-export function createPelvicTracker(weights: EnhancerWeights, body: BodySize, fixedScale: number | null = null) {
+export function createPelvicTracker(weights: EnhancerWeights, body: BodySize, fixedScale: number | null = null, prime: boolean = true) {
   const H = body.heightCm / 100, M = body.massKg;
   const lstm = createLstm(weights);
   let prev: { t: number; w: Vec3[] } | null = null;
@@ -44,11 +50,13 @@ export function createPelvicTracker(weights: EnhancerWeights, body: BodySize, fi
     push(timeMs: number, sample: Pick<Sample, 'landmarks'> | null): number | null {
       const w = sample ? upWorld(sample.landmarks) : null;
       if (!w) { lstm.reset(); prev = null; return null; }
-      if (fixedScale === null) dists.push(shoulderAnkle(w));
+      if (fixedScale === null) { dists.push(shoulderAnkle(w)); if (dists.length > PELVIC_TILT_POLICY.maxScaleSamples) dists.shift(); }
       const scale = fixedScale ?? worldScale(dists, H);
       let markers;
       if (!prev || !(timeMs > prev.t) || timeMs - prev.t > PELVIC_TILT_POLICY.maxGapMs) {
-        lstm.reset(); markers = stepAt(w, scale);
+        lstm.reset();
+        if (prime) for (let k = 1; k < PELVIC_TILT_POLICY.primeSteps; k++) stepAt(w, scale);
+        markers = stepAt(w, scale);
       } else {
         const n = Math.max(1, Math.round((timeMs - prev.t) * ENHANCER_POLICY.rateHz / 1000));
         const a = prev.w;
@@ -66,9 +74,10 @@ export function createPelvicTracker(weights: EnhancerWeights, body: BodySize, fi
 
 /** Near-side knee flexion proxy (unsigned, the same quantity the standing checks use), or null. */
 export function nearKneeFlexion(s: Sample): number | null {
-  const side = nearSide(s.landmarks);
-  return flexionProxy(s[side]) ?? flexionProxy(s[side === 'left' ? 'right' : 'left']);
+  return flexionProxy(s[nearSide(s.landmarks)]);
 }
+/** Final angles invalidated by human review (wrong / mixed / uncertain target) must not yield a value (AGENTS.md). */
+const usable = (s: Sample) => s.tracking.accepted && (!s.review || s.review.label === 'correct-target');
 
 /** Standing reference: median tilt of samples whose near knee is ≤ 20° (≤ 35° if fewer than 3), same rule as the offline standing calibration. */
 export function standingBaseline(points: readonly { tilt: number; knee: number | null }[]): number | null {
@@ -89,7 +98,7 @@ export interface PelvicPoint { changeDeg: number | null; reason: PelvicReason | 
  */
 function* sessionCore(samples: readonly Sample[], weights: EnhancerWeights, body: BodySize, isSide: (s: Sample) => boolean, out: Map<number, PelvicPoint>): Generator<void, void, void> {
   const H = body.heightCm / 100;
-  const accepted = samples.filter(s => s.tracking.accepted && upWorld(s.landmarks));
+  const accepted = samples.filter(s => usable(s) && upWorld(s.landmarks));
   const scale = worldScale(accepted.map(s => shoulderAnkle(upWorld(s.landmarks)!)), H);
   const tracker = createPelvicTracker(weights, body, scale);
   const t = (s: Sample) => s.decode.timeBasis === 'presentation' ? s.sourceTimeMs : s.requestedTimeMs;
@@ -99,11 +108,11 @@ function* sessionCore(samples: readonly Sample[], weights: EnhancerWeights, body
     for (const p of seg) out.set(p.s.sampleIndex, !p.side ? { changeDeg: null, reason: 'not-side' } : base === null ? { changeDeg: null, reason: 'baseline-pending' } : { changeDeg: p.tilt - base, reason: null });
     seg = [];
   };
-  let n = 0;
+  let t0 = Date.now();
   for (const s of samples) {
-    if (++n % 40 === 0) yield;
+    if (Date.now() - t0 > PELVIC_TILT_POLICY.sliceMs) { yield; t0 = Date.now(); }
     if (s.tracking.state === 'MANUAL_REVIEW_REQUIRED') { flush(); tracker.reset(); }
-    if (!s.tracking.accepted) { tracker.reset(); out.set(s.sampleIndex, { changeDeg: null, reason: 'not-tracked' }); continue; }
+    if (!usable(s)) { tracker.reset(); out.set(s.sampleIndex, { changeDeg: null, reason: 'not-tracked' }); continue; }
     const tilt = tracker.push(t(s), s);
     if (tilt === null) { out.set(s.sampleIndex, { changeDeg: null, reason: 'missing-landmark' }); continue; }
     seg.push({ s, tilt, knee: nearKneeFlexion(s), side: isSide(s) });
@@ -122,7 +131,7 @@ export function sessionPelvicTilt(samples: readonly Sample[], weights: EnhancerW
   return out;
 }
 
-/** Same as sessionPelvicTilt, yielding to the browser every 40 samples so long clips do not freeze the page. */
+/** Same as sessionPelvicTilt, yielding to the browser every ~8 ms of work so long clips do not freeze the page. */
 export async function sessionPelvicTiltAsync(samples: readonly Sample[], weights: EnhancerWeights, body: BodySize, isSide: (s: Sample) => boolean, signal?: AbortSignal): Promise<Map<number, PelvicPoint> | null> {
   const out = new Map<number, PelvicPoint>();
   for (const _ of sessionCore(samples, weights, body, isSide, out)) {

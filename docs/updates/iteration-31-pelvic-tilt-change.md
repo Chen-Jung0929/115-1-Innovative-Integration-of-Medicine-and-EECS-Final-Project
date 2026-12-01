@@ -9,10 +9,10 @@
 | `src/visualization/FrontalOverlay.tsx`、`src/motion/frontalCues.ts`、`src/app/shootingTips.tsx`、`src/app/App.tsx` | 正面畫面標籤、圖例、提示（「髖線往右傾（兩側髖關節不等高）」）、拍攝建議、說明文字：「骨盆線」→「髖線」。內部名稱與門檻不變。 |
 | `src/biomechanics/pelvisEnhancer.ts`（新） | marker-enhancer LSTM（4×128＋105）TypeScript 版：權重解析、逐步 LSTM、輸入（MediaPipe world → y 朝上、肩–踝縮放、標準化）、骨盆點、矢狀面骨盆前後傾。純函式，不依賴 React／MediaPipe。 |
 | `public/enhancer/`（新） | `weights.bin`（float32 原值重新打包，1,993,636 bytes）、`meta.json`（排列、mean／std）、`NOTICE.md`、`LICENSE-marker-enhancer.txt`（Apache-2.0）。只有側面拍攝出現時才下載。 |
-| `src/motion/pelvicTilt.ts`（新） | 逐取樣追蹤器（相鄰取樣之間內插、以 60 Hz 執行模型；間隔 > 0.5 秒、未追到、缺點時重新開始）、站直基準（靠鏡頭側膝 ≤ 20°，不足 3 筆放寬 ≤ 35°）、整段計算（可分批讓出畫面）、即時基準。 |
+| `src/motion/pelvicTilt.ts`（新） | 逐取樣追蹤器（相鄰取樣之間內插、以 60 Hz 執行模型；間隔 > 0.5 秒、未追到、人工判為非目標、缺點時重新開始，重新開始時先暖機 60 步）、站直基準（靠鏡頭側膝 ≤ 20°，不足 3 筆放寬 ≤ 35°）、整段計算（每約 8 ms 讓出畫面）、即時基準。 |
 | `src/app/PelvicTilt.tsx`、`src/app/enhancerAsset.ts`（新） | 卡片「骨盆前傾變化（相對站直，試驗）」：數值（「+5°」「−3°」）、一句提示「先站直約 1 秒再開始動作…」、「怎麼算？」寫出準確度與不顯示的項目、選填身高體重（預設 170 cm／65 kg）。 |
 | `src/app/App.tsx` | 只在該格判為側面時顯示卡片；曲線多「骨盆前傾變化（相對站直，試驗）」；CSV 多 `pelvic_tilt_change` 列。身高體重與即時鏡頭共用。 |
-| `src/app/LivePanel.tsx` | 即時鏡頭：側面時在膝蓋卡片下方顯示同一張卡片（本段目前為止的站直取樣當基準）；已保存段落的 CSV 也有這一列。 |
+| `src/app/LivePanel.tsx` | 即時鏡頭：側面（新角度持續 600 ms 才採用）時在膝蓋卡片下方顯示同一張卡片（本段目前為止的站直取樣當基準；改身高體重立即重新開始）；已保存段落（≥ 60% 取樣為側面）的 CSV 也有這一列，只在鏡頭停止後計算，不影響即時量測。 |
 | `src/visualization/AngleChart.tsx`、`src/export/csv.ts` | 新曲線指標與 CSV 列（`metric_unit = deg-change-from-standing`，定義欄附身高體重）。 |
 | 測試 | `pelvisEnhancer.test.ts`（合成序列對 Python 版 < 0.1 mm、權重排列、縮放、追蹤器、缺點）、`pelvicTilt.test.ts`（站直基準、10 Hz 內插接近 60 Hz、只在側面、未追到／缺點／沒有站直的原因、即時基準、身高體重範圍）、`PelvicTilt.test.tsx`（顯示格式、試驗標示、不出現模型名稱）、`csv.test.ts`（+1）。合成測試資料 `src/test/fixtures/pelvisEnhancer.synthetic.json` 是程式產生的深蹲樣子點位，不是受試者資料。 |
 | 文件 | ADR-101、`docs/angle-definitions.md`、README。 |
@@ -27,13 +27,14 @@
 - ASIS 寬度：單鏡頭 0.32–0.39 m、動捕 0.26 m（高估）→ 不顯示。
 - 移植正確性：TypeScript 與 Python 版在同一段真實序列（772 格）上最大差 5.2 × 10⁻¹³ mm；合成測試序列 < 0.1 mm（單元測試）。
 - 10 Hz 取樣內插到 60 Hz、站直改用 App 的膝 ≤ 20° 規則：變化 MAE 改變 ≤ 0.4°；身高體重從真值換成 155–196 cm、50–93 kg：≤ 0.3°。
-- 效能：每步約 0.32 ms（Node）；即時鏡頭每個 10 Hz 取樣約 6 步（約 2 ms）。
+- 效能：每步約 0.32 ms（桌機 Node；手機估計慢 3–5 倍，未實測）；即時鏡頭每個 10 Hz 取樣約 6 步（桌機約 2 ms）。
+- 10 Hz 內插與身高體重的數字來自離線腳本 `check10hz.py`、`checkheight.py`（`Desktop/asis-validation/`，不在 repo）。
 
 ## 檢查
 
-- `npm run typecheck` 通過；`npm test` 49 個測試檔、376 個測試全部通過；`npm run build` 通過（既有 bundle 大小提示）。
+- `npm run typecheck` 通過；`npm test` 49 個測試檔、378 個測試全部通過；`npm run build` 通過（既有 bundle 大小提示）。
 - `npx playwright test`（本機 Chrome）：5 個失敗、34 個未執行；同一指令在 base 分支 `feat/heavy-model-signed-angles` 上結果完全相同（本機沒有 Playwright 內建 Chromium、ffmpeg，假鏡頭開不起來），屬環境問題，e2e 未在本機驗證。
-- 真實畫面（截圖不放進 repo，`Desktop\pelvic-tilt-screens\`）：側面深蹲（多視角健身資料集 subject_002 side，Heavy 模型）卡片顯示 +2°（站直附近）、+4°（第 34 個取樣），曲線範圍約 −8° 到 +20°，CSV 309 列 `pelvic_tilt_change` 全部有值；正面影片顯示「髖線」標籤與「肩線／髖線」圖例，沒有骨盆前傾卡片。
+- 真實畫面（截圖不放進 repo，`Desktop\pelvic-tilt-screens\`）：側面深蹲（多視角健身資料集 subject_002 side，Heavy 模型）卡片顯示 +2°（站直附近）、+5°（第 34 個取樣，膝最彎；這一下的骨盆前傾高點約晚 0.3 秒），曲線範圍約 −8° 到 +20°，CSV 309 列 `pelvic_tilt_change` 全部有值；正面影片顯示「髖線」標籤與「肩線／髖線」圖例，沒有骨盆前傾卡片。
 
 ## 限制
 
