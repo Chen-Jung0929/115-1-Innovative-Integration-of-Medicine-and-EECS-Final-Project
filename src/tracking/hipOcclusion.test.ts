@@ -112,8 +112,20 @@ describe('hip-occlusion-guard-v1', () => {
   it('does not learn the pelvis shape from a frame whose hip already jumped', () => {
     const g = calibrated();
     // Knees still low (passes the standing test) but the right hip is 30 px high: must not enter the reference.
-    for (let i = 0; i < 10; i++) g.observe(pose({ 24: [440, 490] }));
+    for (let i = 0; i < 5; i++) g.observe(pose({ 24: [440, 490] }));
     expect(g.observe(pose(raisedRight(-40))).landmarks[24]!.y * H).toBeCloseTo(520, 0);
+  });
+
+  it('re-learns the pelvis shape after a second of consistent standing in a new shape', () => {
+    const g = calibrated();
+    const tilted = { 24: [440, 490] as [number, number] };
+    for (let i = 0; i < 9; i++) g.observe(pose(tilted));
+    // 9 disagreeing frames: still the old shape.
+    expect(g.observe(pose({ ...raisedRight(-60), 24: [445, 460] })).landmarks[24]!.y * H).toBeCloseTo(520, 0);
+    g.release();
+    for (let i = 0; i < 10; i++) g.observe(pose(tilted)); // 10th: start again from the new stance
+    for (let i = 0; i < 3; i++) g.observe(pose(tilted));
+    expect(g.observe(pose({ ...raisedRight(-60), 24: [445, 460] })).landmarks[24]!.y * H).toBeCloseTo(490, 0);
   });
 
   it('release() stops replacing but keeps the pelvis shape; reset() forgets it', () => {

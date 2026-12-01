@@ -72,6 +72,8 @@ it('re-runs the hip-occlusion guard only for sessions analysed with it (ADR-104)
  const before=replaySession(original,'separated-2');
  expect('hipOcclusion_version' in before.session.trackingPolicy).toBe(false);
  const guarded=structuredClone(original);guarded.trackingPolicy={...guarded.trackingPolicy,hipOcclusion_version:'hip-occlusion-guard-v1'};
+ const other=structuredClone(original);other.trackingPolicy={...other.trackingPolicy,hipOcclusion_version:'hip-occlusion-guard-v0'};
+ expect('hipOcclusion_version' in replaySession(other,'separated-2').session.trackingPolicy).toBe(false);
  const after=replaySession(guarded,'separated-2');
  expect(after.session.trackingPolicy.hipOcclusion_version).toBe('hip-occlusion-guard-v1');
  // The synthetic clip has no knee raise: the guard must not change any landmark, so human labels keep matching.

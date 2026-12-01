@@ -30,6 +30,8 @@ export const HIP_OCCLUSION_POLICY = {
   standingKneeDrop: 0.9,
   /** Reference frames needed before the guard may replace anything. */
   minReferenceFrames: 3,
+  /** This many standing frames in a row that all disagree with the reference = the stance really changed: re-learn. */
+  relearnStandingFrames: 10,
   /** Weight of the newest standing frame in the running reference. */
   referenceWeight: 0.2,
   /** Raised knee: knee-below-hip distance under this fraction of the standing value. */
@@ -53,13 +55,14 @@ const other = (s: AnatomicalSide): AnatomicalSide => s === 'left' ? 'right' : 'l
 export function createHipOcclusionGuard(width: number, height: number, policy = HIP_OCCLUSION_POLICY) {
   let ref: { hip: Record<AnatomicalSide, Vec>; drop: Record<AnatomicalSide, number>; frames: number } | null = null;
   const active: Record<AnatomicalSide, boolean> = { left: false, right: false };
+  let disagreeing = 0;
   const pass = (landmarks: readonly Landmark[], why: HipGuardState = 'unassessed'): HipGuardResult => {
     active.left = active.right = false;
     return { landmarks: [...landmarks], hips: { left: why, right: why } };
   };
   return {
     /** Forget the learned pelvis shape (new person / identity restart). */
-    reset() { ref = null; active.left = active.right = false; },
+    reset() { ref = null; active.left = active.right = false; disagreeing = 0; },
     /** A frame that failed person QC: stop replacing, but keep the learned pelvis shape. */
     release() { active.left = active.right = false; },
     observe(landmarks: readonly Landmark[]): HipGuardResult {
@@ -84,7 +87,11 @@ export function createHipOcclusionGuard(width: number, height: number, policy = 
       const standing = (['left', 'right'] as const).every(s => knee[s].y - hip[s].y >= policy.standingKneeDrop);
       // A hip already dragged up makes its knee look further below it, so the start of a raise could pass
       // as "standing": never learn while replacing, nor from a pelvis whose shape moved a lift threshold.
-      const shapeKept = !ref || ref.frames < policy.minReferenceFrames || Math.abs((hip.left.y - hip.right.y) - (ref.hip.left.y - ref.hip.right.y)) <= policy.minHipLift;
+      let shapeKept = !ref || ref.frames < policy.minReferenceFrames || Math.abs((hip.left.y - hip.right.y) - (ref.hip.left.y - ref.hip.right.y)) <= policy.minHipLift;
+      // Many standing frames in a row that all disagree mean the person now stands differently (or the first
+      // frames were bad): start the pelvis shape again from this frame instead of keeping a stale one.
+      disagreeing = standing && !shapeKept ? disagreeing + 1 : 0;
+      if (disagreeing >= policy.relearnStandingFrames) { ref = null; disagreeing = 0; shapeKept = true; }
       if (standing && shapeKept && !active.left && !active.right) {
         const w = ref ? policy.referenceWeight : 1;
         const blend = (a: number, b: number) => a + (b - a) * w;

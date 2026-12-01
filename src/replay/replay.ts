@@ -35,7 +35,8 @@ export function replaySession(original:Session,strategy:ReplayStrategy):ReplayRe
   let key:string|null|undefined;
   // ADR-104: re-run the hip-occlusion guard only for sessions analysed with it (their policy snapshot records it),
   // so replayed landmarks match what analysis stored; older sessions and frozen v0.5.0 replay without it.
-  const guarded=!legacy&&'hipOcclusion_version' in original.trackingPolicy;
+  // Same guard version only: a session made by another version replays without it rather than with different logic.
+  const guarded=!legacy&&original.trackingPolicy.hipOcclusion_version===HIP_OCCLUSION_POLICY.version;
   let hipGuard=createHipOcclusionGuard(w,h);
   const changes:ReplayChange[]=[];
   const samples=original.samples.map(saved=>{
