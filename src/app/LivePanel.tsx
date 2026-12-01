@@ -515,7 +515,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         <div className="actions">
           <button className="secondary" onClick={() => downloadFile(`knee-live-${result.metadata.sessionId}.csv`, toCsv(result, resultPelvic ? { pelvic: resultPelvic, body } : undefined), 'text/csv;charset=utf-8')}>下載 CSV</button>
           <button className="secondary" onClick={() => downloadFile(`research-live-${result.metadata.sessionId}.json`, JSON.stringify(result, null, 2), 'application/json')}>下載研究 JSON（含 landmarks）</button>
-        </div>
+        {live && <p className="muted small">鏡頭開著時下載的 CSV 不含骨盆前傾變化（停止鏡頭後才計算，避免拖慢即時量測）。</p>}</div>
         {resultLink && !resultRec && <p className="muted small">這一段所屬的錄影已釋放（只保留最近 {MAX_RECORDINGS} 次開鏡頭的錄影），角度資料仍可下載。</p>}
         {resultRec?.status === 'recording' && <p className="muted small">鏡頭還在錄影，按「停止」關閉鏡頭後就能播放這一段。</p>}
         {resultRec?.status === 'processing' && <p className="muted small">影片處理中…</p>}
