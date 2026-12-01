@@ -76,7 +76,7 @@ export function instantCues(m: FrontalMetrics, kneeFlexionDeg: { left: number | 
     cues.push({ id: 'trunk', page: 9, text: `上身往${side(trunk)}傾${extra ? `（${extra}）` : ''}`,
       parts: ['trunk', ...(headFromTrunk ? ['head' as const] : []), ...(shoulderFromTrunk ? ['shoulder' as const] : [])] });
   }
-  if (over(m.pelvisTilt, p.pelvisDeg)) cues.push({ id: 'pelvis', page: 10, text: `骨盆往${side(m.pelvisTilt.value!)}傾（兩側不水平）`, parts: ['pelvis'] });
+  if (over(m.pelvisTilt, p.pelvisDeg)) cues.push({ id: 'pelvis', page: 10, text: `髖線往${side(m.pelvisTilt.value!)}傾（兩側髖關節不等高）`, parts: ['pelvis'] });
   for (const s of ['left', 'right'] as const) {
     const flex = kneeFlexionDeg[s];
     const v = m.kneeToe[s], shin = m.shinTilt[s];

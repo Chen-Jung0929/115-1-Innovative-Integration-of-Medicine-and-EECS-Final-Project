@@ -99,7 +99,7 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
       const [s1, s2] = tilted(f.shoulderMid, Math.atan2(f.ls.y - f.rs.y, Math.abs(f.ls.x - f.rs.x)) * 180 / Math.PI, half(f.ls, f.rs), f.leftDir);
       const sc = hot.has('shoulder') ? ALERT : LINE; line(s1, s2, sc, unit); label('肩線', { x: sideX(s1, s2), y: f.shoulderMid.y }, sc);
       const [p1, p2] = tilted(f.hipMid, Math.atan2(f.lh.y - f.rh.y, Math.abs(f.lh.x - f.rh.x)) * 180 / Math.PI, half(f.lh, f.rh), f.leftDir);
-      const pc = hot.has('pelvis') ? ALERT : LINE; line(p1, p2, pc, unit); label('骨盆線', { x: sideX(p1, p2), y: f.hipMid.y }, pc);
+      const pc = hot.has('pelvis') ? ALERT : LINE; line(p1, p2, pc, unit); label('髖線', { x: sideX(p1, p2), y: f.hipMid.y }, pc);
       const tc = hot.has('trunk') ? ALERT : TRUNK; line(f.hipMid, f.shoulderMid, tc, unit, [unit * 3, unit * 2]);
       dot(f.shoulderMid, LINE); // ≈ 胸骨上緣
       dot(f.hipMid, LINE); // ≈ 恥骨聯合
@@ -173,7 +173,7 @@ export function FrontalLegend({ view }: { view: FrontalFrame['view'] | undefined
   const items: [string, string, boolean][] = view === 'side' ? [
     ['基準線（過外踝，站直時鎖定）', BASE, false], ['腳尖鉛垂線（看膝蓋有沒有超過）', TOE, true], ['軀幹（髖→肩）', TRUNK, false], ['垂直參考線／小腿', '#ffffff', true], ['超過門檻（看提示）', ALERT, false],
   ] : [
-    ['基準線（站直時的身體中線）', BASE, false], ['肩線／骨盆線', LINE, false], ['站直時的肩線／骨盆線', '#ffffff', true],
+    ['基準線（站直時的身體中線）', BASE, false], ['肩線／髖線', LINE, false], ['站直時的肩線／髖線', '#ffffff', true],
     ['軀幹', TRUNK, true], ['腳尖鉛垂線', TOE, true], ['偏離（看提示）', ALERT, false],
   ];
   return <ul className="frontal-legend" aria-label="疊圖顏色說明">{items.map(([t, c, dashed]) =>

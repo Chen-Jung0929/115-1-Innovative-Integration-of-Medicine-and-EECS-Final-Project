@@ -5,7 +5,7 @@
  */
 export const SHOOTING_TIPS: readonly { id: string; text: string }[] = [
   { id: 'side', text: '看膝蓋、髖部彎曲和上身前傾：從正側面拍。鏡頭放在髖部高度，正對身體側面（與身體成直角），不要斜斜地拍，斜拍時膝蓋角度會差很多。' },
-  { id: 'front', text: '看膝蓋往內夾、骨盆歪斜：從正面拍，鏡頭正對身體。' },
+  { id: 'front', text: '看膝蓋往內夾、左右髖高低（髖線）：從正面拍，鏡頭正對身體。' },
   { id: 'clothing', text: '請穿貼身長褲或短褲，避免寬褲遮住膝蓋。' },
   { id: 'frame', text: '鏡頭固定不動、頭到腳完整入鏡、畫面中只有一人。' },
 ];
