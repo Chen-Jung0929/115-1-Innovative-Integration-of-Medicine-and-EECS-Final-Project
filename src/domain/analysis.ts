@@ -8,6 +8,12 @@ export interface Landmark {
   x: number; y: number; visibility: number; presence?: number; z?: number;
   /** Optional MediaPipe world landmark (metres, hip-centred 3D estimate). Experimental 3D angles only (ADR-068). */
   world?: [number, number, number];
+  /**
+   * Set only on a point the app replaced (never on model output): 'hip-occlusion' = a hip hidden behind
+   * the raised knee, predicted from the standing pelvis shape (tracking/hipOcclusion.ts, ADR-104). The
+   * model's own point stays in Sample.candidates. Measurements that need this point read it as invalid.
+   */
+  estimated?: 'hip-occlusion';
 }
 export interface SearchObservation {roi:Roi;candidates:Landmark[][];status:string;suggestedRoi:Roi|null;numPoses:number;error?:string}
 export interface Sample extends RoiProposal {

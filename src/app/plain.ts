@@ -18,6 +18,7 @@ const PLAIN: Record<InvalidReason, string> = {
   'joint-temporal-discontinuity': '點位突然跳動',
   'joint-recovery-pending': '剛恢復追蹤，確認中',
   'baseline-pending': '請先站直不動約 1 秒',
+  'estimated-landmark': '髖部被抬起的膝蓋擋住，暫不計算',
 };
 
 const FEET_JOINT_REASONS = new Set<InvalidReason>(['joint-landmark-invalid', 'out-of-frame', 'low-confidence', 'missing-landmark', 'joint-temporal-discontinuity', 'joint-recovery-pending']);

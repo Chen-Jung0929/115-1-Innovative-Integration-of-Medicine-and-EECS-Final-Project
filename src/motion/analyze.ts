@@ -12,6 +12,7 @@ import { checkedRoi, fromCrop } from '../tracking/roi';
 import { createRoiController, FOLLOW_POLICY, type FramePlan } from '../tracking/controller';
 import { gatePosture } from '../tracking/gate';
 import { measurePosture } from '../biomechanics/posture';
+import { createHipOcclusionGuard } from '../tracking/hipOcclusion';
 import pkg from '../../package.json';
 
 export interface AnalysisOptions {pipeline?:PipelineConfig;asset?:Awaited<ReturnType<typeof modelBytes>>;sourceSha256?:string;comparisonId?:string;samplingHz?:number}
@@ -44,6 +45,8 @@ export async function analyze(url: string, filename: string, model: File | null,
     if(selection.method!=='manual-fixed-roi')checkedKeyframes(selection.keyframes,decoder.videoWidth,decoder.videoHeight,decoder.duration*1000);
     let identity=createFullFrameIdentity(decoder.videoWidth,decoder.videoHeight,{controlledSingle:pipeline.id==='full-frame-single'&&selection.correctionSource==='controlled-single-default',restartAfterLock:true});
     let referenceKey:string|null=null;
+    // ADR-104: one hip-occlusion guard per identity run; restarted together with the identity below.
+    let hipGuard=createHipOcclusionGuard(decoder.videoWidth,decoder.videoHeight);
     let previousTrackingState:TrackingState='TRACKING';
     const controller = createRoiController(selection,decoder.videoWidth,decoder.videoHeight);
     const fullFrame=document.createElement('canvas');fullFrame.width=decoder.videoWidth;fullFrame.height=decoder.videoHeight;
@@ -61,7 +64,7 @@ export async function analyze(url: string, filename: string, model: File | null,
       const referenceSelection={...selection,method:'manual-keyframes' as const,keyframes:selection.keyframes.length?selection.keyframes:[{id:selection.id,timeMs:0,roi:selection.roi,source:'manual-target-confirmation' as const}]};
       const reference=roiAt(referenceSelection,time*1000,decoder.videoWidth,decoder.videoHeight);
       const proposal:FramePlan=cropping?controller.propose(time*1000):{roi:{x:0,y:0,width:decoder.videoWidth,height:decoder.videoHeight},roiSource:'full-frame',roiUpdateReason:'original-source-image-no-crop',manualKeyframeId:reference.manualKeyframeId,resetModel:false,searchDue:false,previousState:previousTrackingState};
-      if(!cropping&&reference.manualKeyframeId!==referenceKey){identity=createFullFrameIdentity(decoder.videoWidth,decoder.videoHeight,{controlledSingle:pipeline.id==='full-frame-single'&&selection.correctionSource==='controlled-single-default',restartAfterLock:true});referenceKey=reference.manualKeyframeId;}
+      if(!cropping&&reference.manualKeyframeId!==referenceKey){identity=createFullFrameIdentity(decoder.videoWidth,decoder.videoHeight,{controlledSingle:pipeline.id==='full-frame-single'&&selection.correctionSource==='controlled-single-default',restartAfterLock:true});hipGuard=createHipOcclusionGuard(decoder.videoWidth,decoder.videoHeight);referenceKey=reference.manualKeyframeId;}
       const usedRoi=proposal.roi;
       if(proposal.resetModel){engine.close();engine=await createPoseEngine(asset.bytes);signal.throwIfAborted();proposal.roiUpdateReason+=':new-model-after-manual-confirmation';}
       canvas.width=usedRoi.width;canvas.height=usedRoi.height;
@@ -78,7 +81,9 @@ export async function analyze(url: string, filename: string, model: File | null,
       const fullResult=cropping?null:identity.observe(detected,sourceTimeMs,reference.roi);
       const {tracking,search}=fullResult?{tracking:fullResult.tracking,search:null}:controller.observe(detected,sourceTimeMs,proposal,searchCandidates,searchUnavailable);
       previousTrackingState=tracking.state;
-      const landmarks = fullResult?fullResult.landmarks:candidates.length===1?candidates[0]!.landmarks:[];
+      const detectedLandmarks = fullResult?fullResult.landmarks:candidates.length===1?candidates[0]!.landmarks:[];
+      // Raw model points stay in `candidates`; `landmarks` may carry an estimated hip (flagged, ADR-104).
+      const landmarks = tracking.accepted?hipGuard.observe(detectedLandmarks).landmarks:(hipGuard.reset(),detectedLandmarks);
       const subjectDecision=fullResult?.decision??{selectedIndex:tracking.accepted?0:null,proposedIndex:candidates.length===1?0:null,reason:'roi-primary-single-candidate'};
       const {rawAngles,automaticAngles}=measureKnees(landmarks,tracking,decoder.videoWidth,decoder.videoHeight);
       const rawPosture = measurePosture(landmarks,decoder.videoWidth,decoder.videoHeight);

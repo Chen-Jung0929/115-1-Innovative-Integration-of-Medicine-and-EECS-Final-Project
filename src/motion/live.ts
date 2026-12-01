@@ -7,6 +7,7 @@ import { createFullFrameIdentity } from '../tracking/identity';
 import { measureKnees, trackingPolicySnapshot } from './measure';
 import { poseQuality, type Torso } from '../biomechanics/poseQuality';
 import { kneeObservation } from '../biomechanics/jointQuality';
+import { createHipOcclusionGuard } from '../tracking/hipOcclusion';
 
 /** Target live inference rate. Same as uploaded video since ADR-081 (was higher than offline 5 Hz) so feedback feels immediate; identity gates are per-second. */
 export const LIVE_SAMPLING_HZ = 10;
@@ -28,6 +29,7 @@ export function createLiveAnalyzer(width: number, height: number, selection: Sub
   const identity = createFullFrameIdentity(width, height, { controlledSingle: selection.correctionSource === 'controlled-single-default' });
   const samples: Sample[] = [];
   const keyframeId = selection.keyframes[0]?.id ?? selection.id;
+  const hipGuard = createHipOcclusionGuard(width, height);
   let previous = -Infinity;
   return {
     samples: samples as readonly Sample[],
@@ -37,13 +39,15 @@ export function createLiveAnalyzer(width: number, height: number, selection: Sub
       if (!(sourceTimeMs > previous) || samples.length >= LIVE_MAX_SAMPLES) return null;
       const roi = { x: 0, y: 0, width, height };
       const result = identity.observe(candidateLandmarks, sourceTimeMs, selection.roi);
-      const { rawAngles, automaticAngles } = measureKnees(result.landmarks, result.tracking, width, height);
+      // ADR-104: same hip-occlusion guard as uploaded video; raw model points stay in `candidates`.
+      const landmarks = result.tracking.accepted ? hipGuard.observe(result.landmarks).landmarks : (hipGuard.reset(), result.landmarks);
+      const { rawAngles, automaticAngles } = measureKnees(landmarks, result.tracking, width, height);
       const sample: Sample = {
         sampleIndex: samples.length, requestedTimeMs: sourceTimeMs, sourceTimeMs,
         decode: { sourceTimeMs, timeBasis: 'presentation', method: 'callback', warnings: [] },
         roi, roiSource: 'full-frame', roiUpdateReason: 'original-source-image-no-crop', manualKeyframeId: keyframeId,
         resetModel: false, searchDue: false, targetReferenceRoi: selection.roi, subjectDecision: result.decision, search: null,
-        landmarks: result.landmarks, candidates: candidateLandmarks.map(landmarks => ({ cropLandmarks: landmarks, landmarks })),
+        landmarks, candidates: candidateLandmarks.map(landmarks => ({ cropLandmarks: landmarks, landmarks })),
         tracking: result.tracking, rawAngles, automaticAngles, ...automaticAngles,
       };
       samples.push(sample); previous = sourceTimeMs;

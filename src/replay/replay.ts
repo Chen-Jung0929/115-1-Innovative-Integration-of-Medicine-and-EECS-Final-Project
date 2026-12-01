@@ -1,4 +1,5 @@
 import type {Landmark,Sample,Session} from '../domain/analysis';
+import { createHipOcclusionGuard } from '../tracking/hipOcclusion';
 import {QC_POLICY,ANALYSIS_SCHEMA_VERSION} from '../domain/analysis';
 import {kneeObservation} from '../biomechanics/jointQuality';
 import {kneeAngle} from '../biomechanics/knee';
@@ -32,11 +33,14 @@ export function replaySession(original:Session,strategy:ReplayStrategy):ReplayRe
   let full=legacy?legacyIdentity(w,h):createFullFrameIdentity(w,h,{jointConfirmations:confirmations,controlledSingle,restartAfterLock:true});
   let target=legacy?legacyTarget(original.subjectSelection.roi,w,h):createTargetTracker(original.subjectSelection.roi,w,h,{jointConfirmations:confirmations});
   let key:string|null|undefined;
+  // ADR-104: re-run the hip-occlusion guard so replayed landmarks match what analysis stored (frozen v0.5.0 predates it).
+  let hipGuard=createHipOcclusionGuard(w,h);
   const changes:ReplayChange[]=[];
   const samples=original.samples.map(saved=>{
     if(saved.manualKeyframeId!==key){
       full=legacy?legacyIdentity(w,h):createFullFrameIdentity(w,h,{jointConfirmations:confirmations,controlledSingle,restartAfterLock:true});
       target=legacy?legacyTarget(saved.roi,w,h):createTargetTracker(saved.roi,w,h,{jointConfirmations:confirmations});
+      hipGuard=createHipOcclusionGuard(w,h);
       key=saved.manualKeyframeId;
     }
     const candidates=structuredClone(saved.candidates).map(c=>c.landmarks);
@@ -46,7 +50,8 @@ export function replaySession(original:Session,strategy:ReplayStrategy):ReplayRe
     }
     const result=crop?null:full.observe(candidates,saved.sourceTimeMs,saved.targetReferenceRoi??original.subjectSelection.roi);
     const tracking=result?.tracking??target.assess(candidates,saved.sourceTimeMs,saved.roi);
-    const landmarks=result?.landmarks??(candidates.length===1?candidates[0]!:[]);
+    const detected=result?.landmarks??(candidates.length===1?candidates[0]!:[]);
+    const landmarks=!legacy&&tracking.accepted?hipGuard.observe(detected).landmarks:(hipGuard.reset(),detected);
     const rawAngles={left:kneeAngle(landmarks,'left',w,h),right:kneeAngle(landmarks,'right',w,h)};
     const automaticAngles={left:gateAngle(rawAngles.left,tracking,'left'),right:gateAngle(rawAngles.right,tracking,'right')};
     const same=samePoints(saved.landmarks,landmarks);

@@ -14,9 +14,12 @@ export function Overlay({ sample, width, height, side, diagnostic = false, muted
     ctx.lineWidth = Math.max(2, width / 250); ctx.strokeStyle = sample.tracking.accepted && (!sample.review || sample.review.label === 'correct-target') ? '#35f1bc' : '#ff5050'; ctx.fillStyle = '#fff';
     for (const [a,b] of connections) if (a !== undefined && b !== undefined && shown(a) && shown(b) && good(a) && good(b)) {
       const p = sample.landmarks[a]!, q = sample.landmarks[b]!;
+      // Bones to an estimated hip (hidden behind the raised knee, ADR-104) are dashed.
+      ctx.setLineDash(p.estimated || q.estimated ? [ctx.lineWidth * 2, ctx.lineWidth * 1.5] : []);
       ctx.beginPath(); ctx.moveTo(p.x * width, p.y * height); ctx.lineTo(q.x * width, q.y * height); ctx.stroke();
     }
-    sample.landmarks.forEach((p,i) => { if (shown(i) && good(i)) { ctx.beginPath(); ctx.arc(p.x * width, p.y * height, Math.max(3,width/180), 0, 2*Math.PI); ctx.fill(); } });
+    ctx.setLineDash([]);
+    sample.landmarks.forEach((p,i) => { if (shown(i) && good(i)) { const r = Math.max(3,width/180); ctx.beginPath(); ctx.arc(p.x * width, p.y * height, r, 0, 2*Math.PI); if (p.estimated) { ctx.strokeStyle = '#fff'; ctx.stroke(); ctx.strokeStyle = sample.tracking.accepted && (!sample.review || sample.review.label === 'correct-target') ? '#35f1bc' : '#ff5050'; } else ctx.fill(); } });
   }, [sample, width, height, side, diagnostic, muted]);
   return <canvas ref={ref} width={width} height={height} className="overlay" aria-label="已分析影格的骨架疊圖" />;
 }

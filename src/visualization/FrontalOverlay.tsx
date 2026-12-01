@@ -116,6 +116,16 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
     if (lt && rt && lk && rk) label('腳尖線', { x: Math.max(lt.x, rt.x) + unit * 3, y: (Math.min(lk.y, rk.y) + Math.max(lt.y, rt.y)) / 2 }, hot.has('knee-left') || hot.has('knee-right') ? ALERT : TOE);
     for (const i of [L.leftShoulder, L.rightShoulder]) { const p = pt(i); if (p) dot(p, hot.has('shoulder') ? ALERT : '#fff', unit * 2); }
     for (const i of [L.leftHip, L.rightHip]) { const p = pt(i); if (p) dot(p, hot.has('pelvis') ? ALERT : '#fff', unit * 2); }
+    // Estimated hip (ADR-104): hollow ring + short note, so it is never mistaken for a detected point.
+    for (const i of [L.leftHip, L.rightHip]) {
+      const e = sample.landmarks[i];
+      if (!e?.estimated) continue;
+      const p = sourcePoint(sample.landmarks, i, width, height, true);
+      if (typeof p === 'string') continue;
+      ctx.setLineDash([unit * 1.2, unit * 0.9]); ctx.strokeStyle = '#101b1e'; ctx.lineWidth = unit * 1.3; ctx.beginPath(); ctx.arc(p.x, p.y, unit * 2.2, 0, 2 * Math.PI); ctx.stroke();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = unit * 0.7; ctx.beginPath(); ctx.arc(p.x, p.y, unit * 2.2, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+      label('髖點被膝蓋擋住（估計）', { x: p.x, y: p.y + unit * 7 }, '#fff', 'center');
+    }
     for (const i of [L.leftHeel, L.rightHeel]) { const p = pt(i); if (p) dot(p, BASE, unit * 1.3); }
     for (const i of [L.leftEar, L.rightEar, L.nose]) { const p = pt(i); if (p) dot(p, '#fff', unit * 1.1); }
     const h = headPoint(sample.landmarks, width, height);

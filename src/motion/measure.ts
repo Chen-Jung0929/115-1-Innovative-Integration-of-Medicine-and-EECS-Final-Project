@@ -7,6 +7,7 @@ import { LANDMARK_QUALITY_POLICY } from '../biomechanics/poseQuality';
 import { IDENTITY_POLICY, PLANTED_FEET_POLICY, SINGLE_RECOVERY_POLICY, STEADY_RESTART_POLICY } from '../tracking/identity';
 import { TRACKING_POLICY, JOINT_POLICY } from '../tracking/policy';
 import { FOLLOW_POLICY } from '../tracking/controller';
+import { HIP_OCCLUSION_POLICY } from '../tracking/hipOcclusion';
 
 /** One shared knee measurement step for uploaded video and live camera. */
 export function measureKnees(landmarks: readonly Landmark[], tracking: TrackingQuality, width: number, height: number): { rawAngles: { left: AngleValue; right: AngleValue }; automaticAngles: { left: AngleValue; right: AngleValue } } {
@@ -17,5 +18,5 @@ export function measureKnees(landmarks: readonly Landmark[], tracking: TrackingQ
 
 /** Policy snapshot stored with every session, identical for video and camera input. */
 export function trackingPolicySnapshot(): Readonly<Record<string, string | number | boolean>> {
-  return {...TRACKING_POLICY,identityPolicy:IDENTITY_POLICY,...Object.fromEntries(Object.entries(SINGLE_RECOVERY_POLICY).map(([key,value])=>[`controlled_${key}`,value])),...Object.fromEntries(Object.entries(PLANTED_FEET_POLICY).map(([key,value])=>[`planted_${key}`,value])),...Object.fromEntries(Object.entries(STEADY_RESTART_POLICY).map(([key,value])=>[`steady_${key}`,value])),jointPolicy:JOINT_POLICY.version,jointRecoveryConfirmations:JOINT_POLICY.recoveryConfirmations,...Object.fromEntries(Object.entries(JOINT_POLICY).map(([key,value])=>[`joint_${key}`,value])),landmarkQualityPolicy:LANDMARK_QUALITY_POLICY.version,...Object.fromEntries(Object.entries(FOLLOW_POLICY).map(([key,value])=>[`follow_${key}`,value]))};
+  return {...TRACKING_POLICY,identityPolicy:IDENTITY_POLICY,...Object.fromEntries(Object.entries(SINGLE_RECOVERY_POLICY).map(([key,value])=>[`controlled_${key}`,value])),...Object.fromEntries(Object.entries(PLANTED_FEET_POLICY).map(([key,value])=>[`planted_${key}`,value])),...Object.fromEntries(Object.entries(STEADY_RESTART_POLICY).map(([key,value])=>[`steady_${key}`,value])),jointPolicy:JOINT_POLICY.version,jointRecoveryConfirmations:JOINT_POLICY.recoveryConfirmations,...Object.fromEntries(Object.entries(JOINT_POLICY).map(([key,value])=>[`joint_${key}`,value])),landmarkQualityPolicy:LANDMARK_QUALITY_POLICY.version,...Object.fromEntries(Object.entries(FOLLOW_POLICY).map(([key,value])=>[`follow_${key}`,value])),...Object.fromEntries(Object.entries(HIP_OCCLUSION_POLICY).map(([key,value])=>[`hipOcclusion_${key}`,value]))};
 }

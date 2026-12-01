@@ -6,7 +6,9 @@ export type InvalidReason =
   | 'target-lost' | 'identity-uncertain' | 'out-of-range-confidence' | 'degenerate-geometry' | 'out-of-frame' | 'unsupported-view'
   | 'joint-landmark-invalid' | 'joint-temporal-discontinuity' | 'joint-recovery-pending'
   /** Frontal checks: no standing calibration / locked baseline yet. */
-  | 'baseline-pending';
+  | 'baseline-pending'
+  /** The point was replaced by the app (a hip hidden behind the raised knee, ADR-104), not seen by the model. */
+  | 'estimated-landmark';
 
 export type AngleValue =
   | { valid: true; rawAngleDeg: number; invalidReasons: readonly [] }

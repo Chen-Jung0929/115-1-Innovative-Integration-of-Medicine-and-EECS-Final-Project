@@ -65,7 +65,8 @@ export function trunkLean(landmarks: readonly Landmark[], width: number, height:
  * the line, and symmetric left/right. Meaningful only from a frontal view; assumes a level camera.
  */
 export function kneeToeOffset(landmarks: readonly Landmark[], side: AnatomicalSide, width: number, height: number): ScalarValue {
-  const p = sourcePoints(landmarks, KNEE_TOE_INDICES[side], width, height);
+  // Hips only scale the offset and say which way is medial, so an estimated hip is good enough (ADR-104).
+  const p = sourcePoints(landmarks, KNEE_TOE_INDICES[side], width, height, true);
   if (typeof p === 'string') return invalidScalar(p);
   const [leftHip, rightHip, knee, toe] = p as [Point, Point, Point, Point];
   const hipWidth = Math.hypot(leftHip.x - rightHip.x, leftHip.y - rightHip.y);

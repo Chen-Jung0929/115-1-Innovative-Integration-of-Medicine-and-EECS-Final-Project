@@ -103,7 +103,8 @@ export function feetCutOff(landmarks: readonly Landmark[]): boolean {
  */
 export function shinTilt(landmarks: readonly Landmark[], side: 'left' | 'right', width: number, height: number): ScalarValue {
   const idx = side === 'left' ? [23, 24, 25, 27] : [24, 23, 26, 28];
-  const p = sourcePoints(landmarks, idx, width, height);
+  // Hips only give the medial direction here, so an estimated hip is fine (ADR-104).
+  const p = sourcePoints(landmarks, idx, width, height, true);
   if (typeof p === 'string') return bad(p);
   const [H, O, K, A] = p as [Point, Point, Point, Point];
   if (Math.abs(O.x - H.x) < FRONTAL_POLICY.minHipWidthPx) return bad('degenerate-geometry');
@@ -121,9 +122,12 @@ export function headPoint(landmarks: readonly Landmark[], width: number, height:
 
 /** Torso frame shared by every frontal check, or why the pose is not a usable frontal view. */
 export function frontalFrame(landmarks: readonly Landmark[], width: number, height: number, minShoulderRatio: number = FRONTAL_POLICY.minFrontalShoulderRatio) {
-  const p = sourcePoints(landmarks, [11, 12, 23, 24], width, height);
+  // An estimated hip (ADR-104) still frames the torso for drawing and scaling; `hipEstimated` lets every
+  // check that needs the real hip position report it as invalid instead.
+  const p = sourcePoints(landmarks, [11, 12, 23, 24], width, height, true);
   if (typeof p === 'string') return p;
   const [ls, rs, lh, rh] = p as [Point, Point, Point, Point];
+  const hipEstimated = { left: !!landmarks[23]?.estimated, right: !!landmarks[24]?.estimated };
   const hipWidth = Math.hypot(lh.x - rh.x, lh.y - rh.y);
   if (!Number.isFinite(hipWidth)) return 'non-finite' as const;
   if (Math.abs(lh.x - rh.x) < FRONTAL_POLICY.minHipWidthPx) return 'degenerate-geometry' as const;
@@ -133,7 +137,7 @@ export function frontalFrame(landmarks: readonly Landmark[], width: number, heig
   if (Math.abs(ls.x - rs.x) / torso < minShoulderRatio) return 'unsupported-view' as const;
   /** +1 when the person's left is toward +x on screen. */
   const leftDir = Math.sign(lh.x - rh.x);
-  return { ls, rs, lh, rh, hipWidth, shoulderMid, hipMid, leftDir };
+  return { ls, rs, lh, rh, hipWidth, shoulderMid, hipMid, leftDir, hipEstimated };
 }
 
 /** Signed tilt of the line left→right point; + = left point lower (image y grows downward). */
@@ -158,13 +162,16 @@ export function measureFrontal(landmarks: readonly Landmark[], width: number, he
   const fromBaseline = (x: number) => baselineX === null || !Number.isFinite(baselineX) ? bad('baseline-pending') : ok((x - baselineX) * f.leftDir / f.hipWidth);
   const head = headPoint(landmarks, width, height);
   const up = f.hipMid.y - f.shoulderMid.y;
+  // Pelvis tilt, pelvis shift and trunk lean all hang on the hip positions: N/A while a hip is estimated.
+  const hidden = f.hipEstimated.left || f.hipEstimated.right;
+  const hip = (v: ScalarValue): ScalarValue => hidden ? bad('estimated-landmark') : v;
   return {
     // A cut-off head has squashed face points: no head check (it would read as a false sideways offset).
     head: headCutOff(landmarks, width, height) ? bad('out-of-frame') : typeof head === 'string' ? bad(head) : fromBaseline(head.x),
     shoulderTilt: ok(tilt(f.ls, f.rs)),
-    trunkSide: up <= 0 ? bad('degenerate-geometry') : ok(Math.atan2((f.shoulderMid.x - f.hipMid.x) * f.leftDir, up) * DEG),
-    shift: fromBaseline(f.hipMid.x),
-    pelvisTilt: ok(tilt(f.lh, f.rh)),
+    trunkSide: hip(up <= 0 ? bad('degenerate-geometry') : ok(Math.atan2((f.shoulderMid.x - f.hipMid.x) * f.leftDir, up) * DEG)),
+    shift: hip(fromBaseline(f.hipMid.x)),
+    pelvisTilt: hip(ok(tilt(f.lh, f.rh))),
     kneeToe,
     shinTilt: shin,
   };
