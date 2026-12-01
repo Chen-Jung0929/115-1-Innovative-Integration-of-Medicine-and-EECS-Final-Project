@@ -36,6 +36,12 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
       ctx.font = `700 ${Math.round(unit * 5)}px system-ui, sans-serif`; ctx.textAlign = align; ctx.textBaseline = 'middle';
       ctx.lineWidth = unit * 1.4; ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.strokeText(text, at.x, at.y); ctx.fillStyle = color; ctx.fillText(text, at.x, at.y);
     };
+    /** Label beside a vertical line at x: to its right, or to its left when it would run off the frame. */
+    const besideLine = (text: string, x: number, y: number, color: string) => {
+      ctx.font = `700 ${Math.round(unit * 5)}px system-ui, sans-serif`;
+      const w = ctx.measureText(text).width;
+      if (x + unit * 3 + w <= width) label(text, { x: x + unit * 3, y }, color); else label(text, { x: x - unit * 3, y }, color, 'right');
+    };
     /** Line through `c` at `tiltDeg` (+ = person's left side lower), half-length `half`. */
     const tilted = (c: Point, tiltDeg: number, half: number, leftDir: number): [Point, Point] => {
       const r = tiltDeg * Math.PI / 180, dx = Math.cos(r) * half * leftDir, dy = Math.sin(r) * half;
@@ -52,7 +58,7 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
       const sb = frame.sideBaseline;
       if (sb.state === 'locked' && frame.sideFootAway) {
         line({ x: sb.x, y: 0 }, { x: sb.x, y: Math.min(height, sb.heelY + unit * 8) }, OLD_BASE, unit * 0.9, [unit * 3, unit * 2.5]);
-        label(frame.sideCalibration === 'whole-video' ? WHOLE_VIDEO_AWAY : OLD_LABEL, { x: sb.x + unit * 3, y: unit * 6 }, 'rgba(255,255,255,.75)');
+        besideLine(frame.sideCalibration === 'whole-video' ? WHOLE_VIDEO_AWAY : OLD_LABEL, sb.x, unit * 6, 'rgba(255,255,255,.75)');
       } else if (sb.state === 'locked') {
         const bc = hot.has('side-plumb') ? ALERT : BASE;
         // Prompted: thicker, so the alert reads even though the alert red is close to the line red.
@@ -91,7 +97,7 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
     if (frame.view !== 'frontal' || typeof f === 'string') return;
     // Vertical baseline, locked at the standing calibration.
     const b = frame.baseline;
-    if (b.state === 'locked' && frame.footAway) { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, OLD_BASE, unit * 1, [unit * 3, unit * 2.5]); label(OLD_LABEL, { x: b.x + unit * 3, y: unit * 8 }, 'rgba(255,255,255,.75)'); }
+    if (b.state === 'locked' && frame.footAway) { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, OLD_BASE, unit * 1, [unit * 3, unit * 2.5]); besideLine(OLD_LABEL, b.x, unit * 8, 'rgba(255,255,255,.75)'); }
     else if (b.state === 'locked') { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, BASE, unit * 1.3); label('基準線', { x: b.x + unit * 3, y: unit * 8 }, BASE); }
 
     if (typeof f !== 'string') {
