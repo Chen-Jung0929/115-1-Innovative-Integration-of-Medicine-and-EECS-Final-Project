@@ -91,6 +91,42 @@ describe('hip-occlusion-guard-v1', () => {
     expect(g.observe(side).hips.right).toBe('unassessed');
   });
 
+  it('works for a left-knee raise too', () => {
+    const g = calibrated();
+    const r = g.observe(pose({ 25: [555, 560], 27: [550, 760], 23: [555, 480] }));
+    expect(r.hips).toEqual({ left: 'estimated', right: 'observed' });
+    expect(r.landmarks[23]!.x * W).toBeCloseTo(560, 0);
+    expect(r.landmarks[23]!.y * H).toBeCloseTo(520, 0);
+  });
+
+  it('is anatomical: the same result for a mirrored image or a person facing away', () => {
+    const mirror = (pts: Landmark[]) => pts.map(p => ({ ...p, x: 1 - p.x }));
+    const g = createHipOcclusionGuard(W, H);
+    for (let i = 0; i < 3; i++) g.observe(mirror(pose()));
+    const r = g.observe(mirror(pose(raisedRight(-40))));
+    expect(r.hips).toEqual({ left: 'observed', right: 'estimated' });
+    expect(r.landmarks[24]!.x * W).toBeCloseTo(560, 0);
+    expect(r.landmarks[24]!.y * H).toBeCloseTo(520, 0);
+  });
+
+  it('does not learn the pelvis shape from a frame whose hip already jumped', () => {
+    const g = calibrated();
+    // Knees still low (passes the standing test) but the right hip is 30 px high: must not enter the reference.
+    for (let i = 0; i < 10; i++) g.observe(pose({ 24: [440, 490] }));
+    expect(g.observe(pose(raisedRight(-40))).landmarks[24]!.y * H).toBeCloseTo(520, 0);
+  });
+
+  it('release() stops replacing but keeps the pelvis shape; reset() forgets it', () => {
+    const g = calibrated();
+    expect(g.observe(pose(raisedRight(-10))).hips.right).toBe('observed');
+    expect(g.observe(pose(raisedRight(-40))).hips.right).toBe('estimated');
+    g.release();
+    expect(g.observe(pose(raisedRight(-10))).hips.right).toBe('observed'); // hysteresis cleared
+    expect(g.observe(pose(raisedRight(-40))).hips.right).toBe('estimated'); // shape kept
+    g.reset();
+    expect(g.observe(pose(raisedRight(-40))).hips.right).toBe('unassessed');
+  });
+
   it('turns hip-dependent measurements into estimated-landmark instead of numbers', () => {
     const g = calibrated();
     const lm = g.observe(pose(raisedRight(-40))).landmarks;

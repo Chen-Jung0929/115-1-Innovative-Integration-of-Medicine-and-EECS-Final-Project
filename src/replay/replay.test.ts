@@ -66,3 +66,15 @@ it('reads session or comparison JSON and rejects missing candidates, duplicate t
  expect(()=>readReplayInput(replaySession(s,'separated-2').session)).toThrow();
  expect(()=>readReplayInput({bundle:{entries:[]}})).toThrow('沒有成功');
 });
+
+it('re-runs the hip-occlusion guard only for sessions analysed with it (ADR-104)',()=>{
+ const original=syntheticResearch();
+ const before=replaySession(original,'separated-2');
+ expect('hipOcclusion_version' in before.session.trackingPolicy).toBe(false);
+ const guarded=structuredClone(original);guarded.trackingPolicy={...guarded.trackingPolicy,hipOcclusion_version:'hip-occlusion-guard-v1'};
+ const after=replaySession(guarded,'separated-2');
+ expect(after.session.trackingPolicy.hipOcclusion_version).toBe('hip-occlusion-guard-v1');
+ // The synthetic clip has no knee raise: the guard must not change any landmark, so human labels keep matching.
+ expect(after.session.samples.map(s=>s.landmarks)).toEqual(before.session.samples.map(s=>s.landmarks));
+ expect(after.changes.every((c,i)=>c.sameEvaluatedLandmarks===before.changes[i]!.sameEvaluatedLandmarks)).toBe(true);
+});

@@ -83,7 +83,7 @@ export async function analyze(url: string, filename: string, model: File | null,
       previousTrackingState=tracking.state;
       const detectedLandmarks = fullResult?fullResult.landmarks:candidates.length===1?candidates[0]!.landmarks:[];
       // Raw model points stay in `candidates`; `landmarks` may carry an estimated hip (flagged, ADR-104).
-      const landmarks = tracking.accepted?hipGuard.observe(detectedLandmarks).landmarks:(hipGuard.reset(),detectedLandmarks);
+      const landmarks = tracking.accepted?hipGuard.observe(detectedLandmarks).landmarks:(hipGuard.release(),detectedLandmarks);
       const subjectDecision=fullResult?.decision??{selectedIndex:tracking.accepted?0:null,proposedIndex:candidates.length===1?0:null,reason:'roi-primary-single-candidate'};
       const {rawAngles,automaticAngles}=measureKnees(landmarks,tracking,decoder.videoWidth,decoder.videoHeight);
       const rawPosture = measurePosture(landmarks,decoder.videoWidth,decoder.videoHeight);

@@ -17,6 +17,11 @@ describe('session 3D poses', () => {
     expect(sessionFlexion(null, at(0), 'knee', 'left')).toBeNull();
   });
 
+  it('does not lift a frame with an estimated hip (ADR-104), so 3D never shows a number from it', () => {
+    const hidden = at(1); hidden.landmarks = hidden.landmarks.map((p, i) => i === 24 ? { ...p, estimated: 'hip-occlusion' as const } : p);
+    expect([...liftSession([at(0), hidden, at(2), at(3)], 640, 480).poses.keys()]).toEqual([0, 2, 3]);
+  });
+
   it('display pose moves between neighbouring lifted samples, never across a long gap', () => {
     const samples = [at(0), at(1)], poses = liftSession(samples, 640, 480).poses;
     const mid = poseAt(samples, poses, 100, samples[0], 250)!;

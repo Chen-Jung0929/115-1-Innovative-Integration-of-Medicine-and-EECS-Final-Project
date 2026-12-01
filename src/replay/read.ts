@@ -15,7 +15,7 @@ function validateSession(value:unknown):Session {
   if(!object(pipeline)||!['roi-crop','full-frame-single','full-frame-multi'].includes(String(pipeline.id))||(pipeline.id==='full-frame-multi'?![2,3].includes(Number(pipeline.numPoses)):pipeline.numPoses!==1)||(pipeline.id==='roi-crop')!==(value.run.inputSpace==='roi-crop'))throw new Error('Pipeline 與 inputSpace／numPoses 不一致');
   const roi=(r:unknown)=>object(r)&&['x','y','width','height'].every(k=>finite(r[k]))&&(r.width as number)>0&&(r.height as number)>0;
   if(!roi(value.subjectSelection.roi))throw new Error('缺少有效的原始選人參考框');
-  const points=(p:unknown)=>Array.isArray(p)&&p.every(l=>object(l)&&['x','y','visibility'].every(k=>l[k]===null||typeof l[k]==='number')&&(l.presence===undefined||l.presence===null||typeof l.presence==='number'));
+  const points=(p:unknown)=>Array.isArray(p)&&p.every(l=>object(l)&&['x','y','visibility'].every(k=>l[k]===null||typeof l[k]==='number')&&(l.presence===undefined||l.presence===null||typeof l.presence==='number')&&(l.estimated===undefined||l.estimated==='hip-occlusion'));
   let previous=-Infinity,index=-1;
   for(const s of value.samples){
     if(!object(s)||!finite(s.sourceTimeMs)||!finite(s.requestedTimeMs)||!finite(s.sampleIndex)||s.sourceTimeMs<0||s.sourceTimeMs<=previous||!Number.isInteger(s.sampleIndex)||s.sampleIndex<=index)throw new Error('樣本必須具有唯一遞增來源時間與 sampleIndex');

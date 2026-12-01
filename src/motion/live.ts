@@ -40,7 +40,7 @@ export function createLiveAnalyzer(width: number, height: number, selection: Sub
       const roi = { x: 0, y: 0, width, height };
       const result = identity.observe(candidateLandmarks, sourceTimeMs, selection.roi);
       // ADR-104: same hip-occlusion guard as uploaded video; raw model points stay in `candidates`.
-      const landmarks = result.tracking.accepted ? hipGuard.observe(result.landmarks).landmarks : (hipGuard.reset(), result.landmarks);
+      const landmarks = result.tracking.accepted ? hipGuard.observe(result.landmarks).landmarks : (hipGuard.release(), result.landmarks);
       const { rawAngles, automaticAngles } = measureKnees(landmarks, result.tracking, width, height);
       const sample: Sample = {
         sampleIndex: samples.length, requestedTimeMs: sourceTimeMs, sourceTimeMs,

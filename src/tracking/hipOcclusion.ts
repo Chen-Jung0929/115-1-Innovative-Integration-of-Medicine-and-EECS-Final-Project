@@ -12,6 +12,10 @@ import { confident } from '../biomechanics/poseQuality';
  * every measurement that needs that hip's real position reads it as invalid ('estimated-landmark'),
  * so no number is silently interpolated. The model's own output stays in `Sample.candidates`.
  *
+ * The pelvis shape is a running average over frames where both knees hang well below the hips and the
+ * left–right hip height difference has not jumped (not only the first stand). Estimated hips keep the
+ * model's visibility / z / world values; frames with one are not lifted to 3D (motion/world3d.ts).
+ *
  * Front-view, image-plane engineering screen. Thresholds are in shoulder widths and provisional; tuned
  * on a public front-view high-knees clip and checked against front squats (both knees bend together,
  * so the guard must stay off). A real pelvic drop/hike of the stance side is NOT corrected: only the
@@ -54,7 +58,10 @@ export function createHipOcclusionGuard(width: number, height: number, policy = 
     return { landmarks: [...landmarks], hips: { left: why, right: why } };
   };
   return {
+    /** Forget the learned pelvis shape (new person / identity restart). */
     reset() { ref = null; active.left = active.right = false; },
+    /** A frame that failed person QC: stop replacing, but keep the learned pelvis shape. */
+    release() { active.left = active.right = false; },
     observe(landmarks: readonly Landmark[]): HipGuardResult {
       const idx = [11, 12, 23, 24, 25, 26];
       if (!idx.every(i => confident(landmarks[i]))) return pass(landmarks);
@@ -75,7 +82,10 @@ export function createHipOcclusionGuard(width: number, height: number, policy = 
       const knee = { left: toFrame(px(KNEE.left)), right: toFrame(px(KNEE.right)) };
 
       const standing = (['left', 'right'] as const).every(s => knee[s].y - hip[s].y >= policy.standingKneeDrop);
-      if (standing) {
+      // A hip already dragged up makes its knee look further below it, so the start of a raise could pass
+      // as "standing": never learn while replacing, nor from a pelvis whose shape moved a lift threshold.
+      const shapeKept = !ref || ref.frames < policy.minReferenceFrames || Math.abs((hip.left.y - hip.right.y) - (ref.hip.left.y - ref.hip.right.y)) <= policy.minHipLift;
+      if (standing && shapeKept && !active.left && !active.right) {
         const w = ref ? policy.referenceWeight : 1;
         const blend = (a: number, b: number) => a + (b - a) * w;
         ref = {
@@ -109,7 +119,7 @@ export function createHipOcclusionGuard(width: number, height: number, policy = 
         out[HIP[s]] = { ...landmarks[HIP[s]]!, x: nx, y: ny, estimated: 'hip-occlusion' };
         hips[s] = 'estimated';
       }
-      // Both knees raised at once (hanging knee raise, deep squat) is not a single-leg occlusion.
+      // Both knees raised at once (hanging knee raise, deep squat) is not a single-leg occlusion (pass() clears both flags).
       if (hips.left === 'estimated' && hips.right === 'estimated') return pass(landmarks);
       return { landmarks: out, hips };
     },

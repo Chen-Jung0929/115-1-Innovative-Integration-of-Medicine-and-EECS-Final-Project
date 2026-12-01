@@ -1,5 +1,5 @@
 import type {Landmark,Sample,Session} from '../domain/analysis';
-import { createHipOcclusionGuard } from '../tracking/hipOcclusion';
+import { createHipOcclusionGuard, HIP_OCCLUSION_POLICY } from '../tracking/hipOcclusion';
 import {QC_POLICY,ANALYSIS_SCHEMA_VERSION} from '../domain/analysis';
 import {kneeObservation} from '../biomechanics/jointQuality';
 import {kneeAngle} from '../biomechanics/knee';
@@ -33,7 +33,9 @@ export function replaySession(original:Session,strategy:ReplayStrategy):ReplayRe
   let full=legacy?legacyIdentity(w,h):createFullFrameIdentity(w,h,{jointConfirmations:confirmations,controlledSingle,restartAfterLock:true});
   let target=legacy?legacyTarget(original.subjectSelection.roi,w,h):createTargetTracker(original.subjectSelection.roi,w,h,{jointConfirmations:confirmations});
   let key:string|null|undefined;
-  // ADR-104: re-run the hip-occlusion guard so replayed landmarks match what analysis stored (frozen v0.5.0 predates it).
+  // ADR-104: re-run the hip-occlusion guard only for sessions analysed with it (their policy snapshot records it),
+  // so replayed landmarks match what analysis stored; older sessions and frozen v0.5.0 replay without it.
+  const guarded=!legacy&&'hipOcclusion_version' in original.trackingPolicy;
   let hipGuard=createHipOcclusionGuard(w,h);
   const changes:ReplayChange[]=[];
   const samples=original.samples.map(saved=>{
@@ -51,7 +53,7 @@ export function replaySession(original:Session,strategy:ReplayStrategy):ReplayRe
     const result=crop?null:full.observe(candidates,saved.sourceTimeMs,saved.targetReferenceRoi??original.subjectSelection.roi);
     const tracking=result?.tracking??target.assess(candidates,saved.sourceTimeMs,saved.roi);
     const detected=result?.landmarks??(candidates.length===1?candidates[0]!:[]);
-    const landmarks=!legacy&&tracking.accepted?hipGuard.observe(detected).landmarks:(hipGuard.reset(),detected);
+    const landmarks=!guarded?detected:tracking.accepted?hipGuard.observe(detected).landmarks:(hipGuard.release(),detected);
     const rawAngles={left:kneeAngle(landmarks,'left',w,h),right:kneeAngle(landmarks,'right',w,h)};
     const automaticAngles={left:gateAngle(rawAngles.left,tracking,'left'),right:gateAngle(rawAngles.right,tracking,'right')};
     const same=samePoints(saved.landmarks,landmarks);
@@ -72,6 +74,7 @@ export function replaySession(original:Session,strategy:ReplayStrategy):ReplayRe
   delete session.run;
   session.qcReplay={strategy,originalSessionId:original.metadata.sessionId,usesSavedObservations:true,...(original.run?{detectionRun:structuredClone(original.run)}:{})};
   session.trackingPolicy=legacy?{...LEGACY_TRACKING_POLICY,identityPolicy:crop?'legacy-roi-controller':LEGACY_IDENTITY_POLICY,replayStrategy:strategy}:{...TRACKING_POLICY,identityPolicy:IDENTITY_POLICY,...Object.fromEntries(Object.entries(SINGLE_RECOVERY_POLICY).map(([key,value])=>[`controlled_${key}`,value])),...Object.fromEntries(Object.entries(PLANTED_FEET_POLICY).map(([key,value])=>[`planted_${key}`,value])),jointPolicy:JOINT_POLICY.version,jointRecoveryConfirmations:confirmations,...Object.fromEntries(Object.entries(JOINT_POLICY).map(([key,value])=>[`joint_${key}`,key==='recoveryConfirmations'?confirmations:value])),replayStrategy:strategy};
+  if(guarded)Object.assign(session.trackingPolicy,Object.fromEntries(Object.entries(HIP_OCCLUSION_POLICY).map(([key,value])=>[`hipOcclusion_${key}`,value])));
   return {strategy,session,changes,originalSessionId:original.metadata.sessionId};
 }
 

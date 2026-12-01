@@ -5,7 +5,9 @@ import { liftClip, flexion3D, rotationToUp, type LiftContext, type Vec3 } from '
 export type SessionPoses = ReadonlyMap<number, Vec3[]>;
 const sampleTime = (s: Sample) => s.decode.timeBasis === 'presentation' ? s.sourceTimeMs : s.requestedTimeMs;
 /** Only frames that passed subject QC (and were not reviewed as the wrong person) feed the lift. */
-const trusted = (s: Sample) => s.tracking.accepted && (!s.review || s.review.label === 'correct-target');
+// A frame with an app-estimated point (hip hidden behind the raised knee, ADR-104) is not lifted: its image
+// x/y and the model's world point would disagree, and the 3D view would print a number from an estimate.
+const trusted = (s: Sample) => s.tracking.accepted && (!s.review || s.review.label === 'correct-target') && !s.landmarks.some(p => p.estimated);
 
 export interface SessionLift {
   /** context (gravity, floorY, origin) stays in the lift's own frame; poses are additionally turned by uprightDeg. */
