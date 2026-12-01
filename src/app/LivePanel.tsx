@@ -9,12 +9,13 @@ import { coverage, nearestSample } from '../motion/series';
 import { createPerformanceRecorder } from '../motion/livePerformance';
 import type { LivePerformance } from '../domain/performance';
 import { flexionProxy } from '../biomechanics/knee';
+import { clinicalFlexion } from '../biomechanics/clinicalFlexion';
 import { downloadFile, toCsv } from '../export/csv';
 import { Overlay } from '../visualization/Overlay';
 import { AngleChart } from '../visualization/AngleChart';
 import pkg from '../../package.json';
 import { Metric } from './Metric';
-import { createNoticeHold, noticeText, showAngle, showFlexion, trackingCause, TRACKING_TEXT, type TrackingNotice } from './plain';
+import { clinicalFlexionDetail, createNoticeHold, noticeText, showAngle, showClinicalFlexion, SIGNED_FLEXION_HELP, trackingCause, TRACKING_TEXT, type TrackingNotice } from './plain';
 import { createPitchRecorder, pitchFromOrientation, pitchLabel, requestOrientationPermission } from '../motion/devicePitch';
 import { calibrationNote, liftSession } from '../motion/world3d';
 import { Skeleton3D } from '../visualization/Skeleton3D';
@@ -214,7 +215,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis 
     if (overlay?.width) ctx.drawImage(overlay, 0, 0, c.width, c.height);
     const s = latest.current;
     if (!s) return;
-    const text = `左膝彎曲 ${showFlexion(s.left, flexionProxy)}　右膝彎曲 ${showFlexion(s.right, flexionProxy)}　${(s.sourceTimeMs / 1000).toFixed(1)} 秒`;
+    const w = runInfo.current?.width ?? c.width, h = runInfo.current?.height ?? c.height;
+    const text = `左膝彎曲 ${showClinicalFlexion(clinicalFlexion(s.landmarks, w, h, 'knee', 'left', s.left))}　右膝彎曲 ${showClinicalFlexion(clinicalFlexion(s.landmarks, w, h, 'knee', 'right', s.right))}　${(s.sourceTimeMs / 1000).toFixed(1)} 秒`;
     const size = Math.max(14, Math.round(c.width / 40));
     ctx.font = `600 ${size}px system-ui, sans-serif`;
     ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, ctx.measureText(text).width + size, size * 1.8);
@@ -437,14 +439,15 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis 
         </div>
         {state === 'off' && <p className="live-placeholder">鏡頭尚未開啟。</p>}
         {live && measuring && livePerf && <p className="live-perf">{perfText(livePerf)}</p>}
-      </div><div className="readout"><div className="group"><h3 className="group-title">膝蓋</h3><div className="measurements">
+      </div><div className="readout"><div className="group"><h3 className="group-title">膝蓋</h3><p className="muted small">{SIGNED_FLEXION_HELP}</p><div className="measurements">
         {(['left', 'right'] as const).filter(s => side === 'both' || side === s).map(s => {
           const angle = sample?.[s];
-          return <Metric key={s} name={`${s === 'left' ? '左' : '右'}膝彎曲`} value={showFlexion(angle, flexionProxy)} note={angle?.valid ? '站直約 0°，蹲越低數字越大' : '尚未量到'}>
-            <p>膝彎曲 = 180° − 膝角（自訂，站直 0°）。膝角 = 髖–膝–踝在膝蓋的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定屈曲 proxy：{angle?.valid ? `${flexionProxy(angle)!.toFixed(1)}°` : 'N/A'}</p><p>本段有效比例：{pct(s)}</p></Metric>;
+          const f = sample ? clinicalFlexion(sample.landmarks, size.width, size.height, 'knee', s, angle) : null;
+          return <Metric key={s} name={`${s === 'left' ? '左' : '右'}膝彎曲`} value={showClinicalFlexion(f)} note={angle?.valid ? '站直約 0°，蹲越低數字越大' : '尚未量到'}>
+            <p>膝彎曲（臨床習慣：站直 0°、彎曲為正、過伸為負）：側面拍攝時依個案面向分正負，其他拍攝角度不分正負（= 180° − 膝角）。數值：{clinicalFlexionDetail(f)}。膝角 = 髖–膝–踝在膝蓋的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定屈曲 proxy：{angle?.valid ? `${flexionProxy(angle)!.toFixed(1)}°` : 'N/A'}</p><p>本段有效比例：{pct(s)}</p></Metric>;
         })}
       </div></div></div></div>
-      {live && recent.length > 1 && <><p className="muted small">最近 15 秒膝彎曲曲線（看不清楚的時間點會斷開，不補線）。</p><AngleChart samples={recent} side={side} timeMs={recent.at(-1)!.sourceTimeMs} /></>}
+      {live && recent.length > 1 && <><p className="muted small">最近 15 秒膝彎曲曲線（看不清楚的時間點會斷開，不補線）。</p><AngleChart samples={recent} side={side} timeMs={recent.at(-1)!.sourceTimeMs} size={size} /></>}
     </section>
     <section className="card" aria-labelledby="live-saved-title"><div className="card-head"><h2 id="live-saved-title">已保存的量測段與匯出</h2>
       {results.length > 1 && <label className="compact">選擇量測段<select value={shown} onChange={e => setShown(Number(e.target.value))}>{results.map((r, i) => <option key={r.metadata.sessionId} value={i}>{i === 0 ? '最新一段' : `前 ${i} 段`} · {(r.durationMs / 1000).toFixed(1)} 秒 · {r.samples.length} 個取樣</option>)}</select></label>}</div>
@@ -463,7 +466,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis 
           {outside && <p className="muted small">目前播放的位置不在這一段內（等待或其他段的時間），曲線與 3D 骨架停在最接近的取樣。</p>}
           <p className="muted small">這是整段錄影，已跳到這一段開始的位置（第 {offsetS.toFixed(1)} 秒）。播放或拖動時，下方曲線的直線和 3D 骨架會跟著影片時間移動（大約對齊，誤差約 0.1–0.2 秒）。</p>
         </div>}
-        <AngleChart samples={result.samples} side={side} timeMs={playMs === null ? (result.samples.at(-1)?.sourceTimeMs ?? 0) : Math.min(Math.max(playMs, 0), result.samples.at(-1)?.sourceTimeMs ?? 0)} />
+        <AngleChart samples={result.samples} side={side} size={{ width: result.metadata.sourceWidthPx, height: result.metadata.sourceHeightPx }} timeMs={playMs === null ? (result.samples.at(-1)?.sourceTimeMs ?? 0) : Math.min(Math.max(playMs, 0), result.samples.at(-1)?.sourceTimeMs ?? 0)} />
         {resultLift && resultLast && <Skeleton3D sample={resultLast} points={resultLift.poses.get(resultLast.sampleIndex)} note={calibrationNote(resultLift.context)} pitchText={pitchLabel(result.cameraPitch)} uprightDeg={resultLift.uprightDeg} />}
         <div className="actions">
           <button className="secondary" onClick={() => downloadFile(`knee-live-${result.metadata.sessionId}.csv`, toCsv(result), 'text/csv;charset=utf-8')}>下載 CSV</button>

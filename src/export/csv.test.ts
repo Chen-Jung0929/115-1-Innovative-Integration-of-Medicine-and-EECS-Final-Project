@@ -56,3 +56,27 @@ it('adds hip, trunk lean and knee–toe rows only when posture metrics exist',as
  expect(get(6).raw_angle_deg).toBe('');expect(get(6).metric_value).toBe('0');expect(get(6).metric_unit).toBe('hip-width');expect(get(6).ungated_metric_value).toBe('0');expect(get(6).angle_definition_version).toBe('knee-toe-plumb-offset-hip-width-image-v1');
  expect(get(1).metric_value).toBe(get(1).raw_angle_deg);
 });
+
+it('ADR-100: exports the clinical signed flexion next to the unchanged interior angle', async () => {
+ const {measurePosture}=await import('../biomechanics/posture');
+ const {kneeAngle}=await import('../biomechanics/knee');
+ const {sideViewPose}=await import('../test/fixtures');
+ const pose=sideViewPose({kneeFlexDeg:-5,hipFlexDeg:-10});
+ const raw=measurePosture(pose,1000,1000);
+ const angles={left:kneeAngle(pose,'left',1000,1000),right:{valid:false as const,rawAngleDeg:null,invalidReasons:['low-confidence'] as ['low-confidence']}};
+ const sample=makeSample({landmarks:pose,left:angles.left,right:angles.right,rawAngles:angles,automaticAngles:angles,posture:{raw,automatic:raw,final:raw}});
+ const big={...session,metadata:{...session.metadata,sourceWidthPx:1000,sourceHeightPx:1000},samples:[sample]};
+ const rows=toCsv(big).replace(/^﻿/,'').trim().split('\r\n').map(line=>[...line.matchAll(/"((?:[^"]|"")*)"(?:,|$)/g)].map(match=>match[1]!.replaceAll('""','"')));
+ const header=rows[0]!;const get=(r:number)=>Object.fromEntries(header.map((name,i)=>[name,rows[r]![i]]));
+ expect(header.slice(-3)).toEqual(['clinical_flexion_deg','clinical_flexion_signed','clinical_flexion_definition_version']);
+ expect(Number(get(1).raw_angle_deg)).toBeCloseTo(175,6);expect(Number(get(1).provisional_flexion_proxy_deg)).toBeCloseTo(5,6);
+ expect(Number(get(1).clinical_flexion_deg)).toBeCloseTo(-5,6);expect(get(1).clinical_flexion_signed).toBe('true');expect(get(1).clinical_flexion_definition_version).toBe('knee-flexion-clinical-signed-v1');
+ expect(get(2).clinical_flexion_deg).toBe('');expect(get(2).clinical_flexion_signed).toBe('');expect(get(2).clinical_flexion_definition_version).toBe('');
+ expect(Number(get(3).clinical_flexion_deg)).toBeCloseTo(-10,6);expect(get(3).clinical_flexion_definition_version).toBe('hip-flexion-clinical-signed-v1');
+ expect(get(5).clinical_flexion_deg).toBe('');expect(get(6).clinical_flexion_definition_version).toBe('');
+});
+it('ADR-100: a non-side view exports the unsigned value with the old proxy definition', () => {
+ const rows=toCsv(session).replace(/^﻿/,'').trim().split('\r\n').map(line=>[...line.matchAll(/"((?:[^"]|"")*)"(?:,|$)/g)].map(match=>match[1]!.replaceAll('""','"')));
+ const header=rows[0]!;const row=Object.fromEntries(header.map((name,i)=>[name,rows[1]![i]]));
+ expect(row.clinical_flexion_deg).toBe('180');expect(row.clinical_flexion_signed).toBe('false');expect(row.clinical_flexion_definition_version).toBe('knee-flexion-proxy-180-minus-interior-v1');
+});
