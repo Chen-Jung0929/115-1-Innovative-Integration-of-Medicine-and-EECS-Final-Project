@@ -25,6 +25,8 @@ build 仍有 bundle 大小警告。原始觀測、無效原因、模型 hash、�
 
 新增（feature/squat-angles）：髖角、上身（軀幹）前傾、膝蓋對腳尖線（膝蓋內夾）三項暫定 2D 指標，見下方「深蹲姿勢指標」及 [迭代紀錄](docs/updates/iteration-13-squat-posture-metrics.md)。
 
+新增（第 30 輪，ADR-100）：上傳影片改用 **Pose Landmarker Heavy**、即時鏡頭改用 **Full**（原本都是 Lite）；膝、髖彎曲改成**臨床習慣的有號角度**：站直 0°、彎曲為正，側面拍攝時伸直超過 0°（過伸）顯示為**負值**（正面、斜角不分正負）。研究資料仍存內角，CSV 多三欄有號值。見 [第 30 輪紀錄](docs/updates/iteration-30-heavy-model-signed-angles.md)與 [角度定義](docs/angle-definitions.md)。
+
 新增（第二版：醫學組正面檢查）：依 Movement analysis 講義在影片上畫點位、**基準線**（個案站直時的軀幹中線，站直約 1 秒後鎖定、不跟著身體晃；可切換成講義的兩腳跟中點）與兩肩線／骨盆線／腳尖線，偏離時出現白話提示；側面拍攝時自動改看膝蓋前移、上身前傾，並畫過外踝的側面基準線（講義 p.12），見下方「醫學組正面檢查」及 [迭代紀錄](docs/updates/iteration-15-frontal-checks.md)。
 
 ## v0.6.1 實測附件修正
@@ -70,7 +72,7 @@ npm ci --cache /workspace/.cache/npm
 正式建置使用 `npm run build`，`npm run preview` 可在本機檢查建置結果。
 ## 首次使用姿態辨識
 
-選取影片後按「開始分析」，或切到「即時鏡頭」按「開啟鏡頭」。看到「正在準備姿態辨識功能」時稍候即可。首次使用時，若本站沒有提供模型，瀏覽器會自動向 Google 取得固定版本的 Pose Landmarker Lite。影片、鏡頭影像與分析結果都在本機處理。
+選取影片後按「開始分析」，或切到「即時鏡頭」按「開啟鏡頭」。看到「正在準備姿態辨識功能」時稍候即可。首次使用時，若本站沒有提供模型，瀏覽器會自動向 Google 取得固定版本的模型：**上傳影片用 Pose Landmarker Heavy**（約 29 MB，最準但較慢），**即時鏡頭用 Pose Landmarker Full**（約 9 MB，能即時）；第 29 輪以前的分析用的是 Lite，研究 JSON 的模型來源與 SHA-256 可以區分（ADR-100、[第 30 輪](docs/updates/iteration-30-heavy-model-signed-angles.md)）。影片、鏡頭影像與分析結果都在本機處理。
 
 若看到「模型載入失敗，請確認網路後重試」，恢復網路後按重試即可。需使用指定模型的研究者，可在「上傳影片 → 進階設定：辨識模型」選取本機 .task。兩種輸入共用此選擇；研究 JSON 保存實際來源、套件版本與 SHA-256。詳見[模型與資源說明](docs/MODEL_SETUP.md)及[本次驗證紀錄](docs/updates/iteration-19.md)。
 
@@ -98,7 +100,7 @@ npm ci --cache /workspace/.cache/npm
 
 | 指標 | 依據 | 怎麼算（2D 影像平面） | 0 代表 | 適合拍攝角度 | CSV `joint` |
 |---|---|---|---|---|---|
-| 髖角（左右） | 自訂 | 肩–髖–膝在髖點的內角；暫定髖屈曲 proxy = 180° − 內角 | 內角 180° ≈ 站直 | 側面 | `hip` |
+| 髖角（左右） | 自訂 | 肩–髖–膝在髖點的內角；畫面上的「髖彎曲」= 大腿偏離肩→髖延長線的角度（側面拍攝時膝在後方為負，ADR-100；其他角度 = 180° − 內角） | 內角 180° ≈ 站直 | 側面 | `hip` |
 | 上身（軀幹）前傾 | 自訂 | 兩髖中點→兩肩中點連線與畫面垂直線的夾角 | 上身直立 | 側面 | `trunk_lean` |
 | 膝蓋對腳尖線（膝蓋內夾，dynamic knee valgus） | 講義 p.11 | 膝蓋離「過腳尖的鉛垂線」的水平距離，以骨盆寬為單位；+ = 膝在內側 | 膝蓋在腳尖線上 | 正面 | `knee_toe_offset` |
 
