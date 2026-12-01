@@ -41,7 +41,9 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
     const besideLine = (text: string, x: number, y: number, color: string) => {
       ctx.font = `700 ${Math.round(unit * 5)}px system-ui, sans-serif`;
       const w = ctx.measureText(text).width;
-      if (x + unit * 3 + w <= width) label(text, { x: x + unit * 3, y }, color); else label(text, { x: x - unit * 3, y }, color, 'right');
+      // Right of the line if it fits, else left of it; either way clamped inside the frame.
+      const left = x + unit * 3 + w <= width ? x + unit * 3 : x - unit * 3 - w;
+      label(text, { x: Math.max(unit, Math.min(width - w - unit, left)), y }, color);
     };
     /** Line through `c` at `tiltDeg` (+ = person's left side lower), half-length `half`. */
     const tilted = (c: Point, tiltDeg: number, half: number, leftDir: number): [Point, Point] => {
@@ -190,7 +192,7 @@ export function FrontalLegend({ view, oldBaseline = false, pelvis = false }: { v
     ['軀幹', TRUNK, true], ['腳尖鉛垂線', TOE, true], ['偏離（看提示）', ALERT, false],
   ];
   if (pelvis) items.push([PELVIS_LEGEND, PELVIS_COLOR, true]);
-  if (oldBaseline) items.splice(1, 0, ['淡色虛線：基準線原本的位置（腳已離開，暫不判斷）', OLD_BASE, true]);
+  if (oldBaseline) items.splice(1, 0, ['淡色虛線：腳不在這條基準線上，暫不判斷', OLD_BASE, true]);
   return <ul className="frontal-legend" aria-label="疊圖顏色說明">{items.map(([t, c, dashed]) =>
     <li key={t}><span className="swatch" style={{ borderTopColor: c, borderTopStyle: dashed ? 'dashed' : 'solid' }} />{t}</li>)}</ul>;
 }

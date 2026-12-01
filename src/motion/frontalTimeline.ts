@@ -202,8 +202,8 @@ export function frontalTimeline(samples: readonly Sample[], width: number, heigh
       sideCalibration = sideBaseline.state !== 'locked' ? null : useOfflineSide ? 'whole-video' : 'standing-lock';
       // Foot away from the line (about to relock, or not where the whole-video line was made): no offsets against it.
       // The whole-video line is a median over the clip, so it only counts while the ankle is within the lock tolerance of it.
+      // sideLock.away() is only ever true while the live line is locked.
       sideFootAway = useOfflineSide ? ok !== null && sideBaseline.state === 'locked' && Math.abs(ok.ankle.x - sideBaseline.x) / ok.shank > SIDE_BASELINE_POLICY.lockToleranceHipWidths : sideLock.away();
-      sideFootAway = sideBaseline.state === 'locked' && sideFootAway;
       const reason = gateReason(s.tracking, [near]) ?? (sideFootAway ? 'baseline-pending' as const : null);
       const m = measureSidePlumb(s.landmarks, width, height, near, sideBaseline.x);
       sidePlumb = reason ? { ear: blocked(reason), shoulder: blocked(reason), hip: blocked(reason) } : m;
