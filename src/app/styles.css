@@ -250,3 +250,5 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .shooting-tips-title { margin: 0 0 4px; font-weight: 600; }
 .shooting-tips ul { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: .92rem; }
 .shooting-tips li + li { margin-top: 2px; }
+.body-size { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 6px 0; }
+.body-size input { width: 6em; }

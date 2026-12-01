@@ -80,3 +80,13 @@ it('ADR-100: a non-side view exports the unsigned value with the old proxy defin
  const header=rows[0]!;const row=Object.fromEntries(header.map((name,i)=>[name,rows[1]![i]]));
  expect(row.clinical_flexion_deg).toBe('180');expect(row.clinical_flexion_signed).toBe('false');expect(row.clinical_flexion_definition_version).toBe('knee-flexion-proxy-180-minus-interior-v1');
 });
+it('ADR-101: optional pelvic tilt change rows carry the value, the body size used, and a reason when missing', () => {
+ const pelvic = new Map([[0, { changeDeg: 4.5, reason: null }]]);
+ const rows = toCsv(session, { pelvic, body: { heightCm: 172, massKg: 66 } }).replace(/^﻿/, '').trim().split('\r\n').map(line => [...line.matchAll(/"((?:[^"]|"")*)"(?:,|$)/g)].map(match => match[1]!.replaceAll('""', '"')));
+ const header = rows[0]!; const get = (r: number) => Object.fromEntries(header.map((name, i) => [name, rows[r]![i]]));
+ expect(get(3).joint).toBe('pelvic_tilt_change'); expect(get(3).metric_value).toBe('4.5'); expect(get(3).metric_unit).toBe('deg-change-from-standing');
+ expect(get(3).angle_definition_version).toBe('pelvic-tilt-change-from-standing-v1;height_cm=172;mass_kg=66'); expect(get(3).raw_angle_deg).toBe('');
+ const missing = toCsv(session, { pelvic: new Map([[0, { changeDeg: null, reason: 'not-side' as const }]]), body: { heightCm: 170, massKg: 65 } });
+ expect(missing).toContain('"pelvic_tilt_change","midline","","","false","unsupported-view"');
+ expect(toCsv(session)).not.toContain('pelvic_tilt_change');
+});
