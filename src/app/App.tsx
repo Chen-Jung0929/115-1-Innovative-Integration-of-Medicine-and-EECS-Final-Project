@@ -327,7 +327,7 @@ export function App() {
             <p>髖彎曲（站直 0°、彎曲為正、伸展為負）= 大腿偏離「肩→髖延長線」的角度；側面拍攝時依面向分正負（膝在延長線前方 = 彎曲），其他拍攝角度不分正負（= 180° − 髖角）。數值：{clinicalFlexionDetail(f)}。髖角 = 肩–髖–膝在髖的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定髖屈曲 proxy：{angle?.valid ? `${hipFlexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角）。</p><p>{qcStatus(angle, !!sample)}</p><p>3D 骨架（試驗）：{w === null ? 'N/A' : `${w.toFixed(1)}°`}（同一個肩–髖–膝角度改用 3D 骨架點計算，自訂）。3D 髖角只是近似值：MediaPipe 的髖點不是真正的髖關節中心，與 OpenCap 比對時不同受試者的偏差方向甚至相反（−14° 到 +25°），請勿當作臨床髖屈曲角。</p></Metric>;
         })}
         {frameSide && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} />}
-        {frameSide && <label className="compact pelvis-toggle"><input type="checkbox" checked={pelvisPoints} onChange={e => setPelvisPoints(e.target.checked)} />在影片上畫估計的骨盆前後點（只用來看轉動，不是骨頭的真實位置）</label>}
+        {frameSide && pelvic && <label className="compact pelvis-toggle"><input type="checkbox" checked={pelvisPoints} onChange={e => setPelvisPoints(e.target.checked)} /><span>在影片上畫估計的骨盆前後點：ASIS（髂前上棘）、PSIS（髂後上棘），<span style={{ color: '#8e6fd8' }}>淡紫色虛線圈與連線</span>。只用來看骨盆轉動，不是骨頭的真實位置。</span></label>}
         <Metric name="上身（軀幹）前傾" value={showAngle(sample?.posture?.final.trunkLean)} note={sample?.posture?.final.trunkLean.valid ? '0° = 上身直立' : plainReason(sample?.posture?.final.trunkLean, !!sample, trackNotice)}>
           <p>兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。</p><p>{qcStatus(sample?.posture?.final.trunkLean, !!sample)}</p></Metric>
         {sides.map(s => {

@@ -48,7 +48,7 @@ export function createPelvicTracker(weights: EnhancerWeights, body: BodySize, fi
   let last: PelvisWorld | null = null;
   return {
     reset() { lstm.reset(); prev = null; last = null; },
-    /** Pelvis points of the last successful push, back in MediaPipe world coordinates (drawing only, ADR-102). */
+    /** Pelvis points of the last successful push, back in MediaPipe world coordinates (drawing only, ADR-103). */
     lastPelvis(): PelvisWorld | null { return last; },
     /** timeMs: source time; returns tilt (deg) or null when this sample cannot be used (sequence restarts). */
     push(timeMs: number, sample: Pick<Sample, 'landmarks'> | null): number | null {

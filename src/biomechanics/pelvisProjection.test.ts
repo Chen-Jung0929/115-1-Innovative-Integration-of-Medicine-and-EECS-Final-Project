@@ -25,7 +25,7 @@ describe('world → image projection for the estimated pelvis points (ADR-103)',
     const fit = fitWorldToImage(posed(body), W, H)!;
     const q: [number, number, number] = [0.12, -0.05, 0.08]; // a point that is not one of the fitted landmarks (≈ ASIS)
     const want = project(A, q), got = project(fit, q);
-    expect(Math.hypot(got.x - want.x, got.y - want.y)).toBeLessThan(0.5); // pixels (tiny ridge bias only)
+    expect(Math.hypot(got.x - want.x, got.y - want.y)).toBeLessThan(3); // pixels (depth ridge bias only)
   });
   it('side view: only near-side points visible (almost no depth spread) still projects near-side points closely', () => {
     const near = Object.fromEntries(Object.entries(body).filter(([k]) => Number(k) % 2 === 1)) as Record<number, [number, number, number]>;
@@ -34,6 +34,18 @@ describe('world → image projection for the estimated pelvis points (ADR-103)',
     const q: [number, number, number] = [0.12, -0.05, 0.1]; // same depth as the near side
     const want = project(A, q), got = project(fit, q);
     expect(Math.hypot(got.x - want.x, got.y - want.y)).toBeLessThan(2);
+  });
+  it('side view with noisy model depth: the depth ridge keeps the projected point near the truth', () => {
+    const near = Object.fromEntries(Object.entries(body).filter(([k]) => Number(k) % 2 === 1)) as Record<number, [number, number, number]>;
+    const lm = posed(near);
+    // Depth noise of a few cm on the world points only (image points stay true), like MediaPipe's side-view depth.
+    const noise = [0.04, -0.03, 0.05, -0.04, 0.03, -0.05];
+    let k = 0;
+    const noisy = lm.map((p, i) => p.world && i % 2 === 1 ? { ...p, world: [p.world[0], p.world[1], p.world[2] + noise[k++ % noise.length]!] as [number, number, number] } : p);
+    const fit = fitWorldToImage(noisy, W, H)!;
+    const q: [number, number, number] = [0.12, -0.05, 0.1];
+    const want = project(A, q), got = project(fit, q);
+    expect(Math.hypot(got.x - want.x, got.y - want.y)).toBeLessThan(15); // pixels on an 810 × 1440 frame
   });
   it('too few confident points → null (nothing is drawn)', () => {
     const lm = posed(body).map((p, i) => FIT_LANDMARKS.slice(0, 7).includes(i as never) ? { ...p, visibility: 0.2 } : p);
