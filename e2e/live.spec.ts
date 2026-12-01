@@ -7,6 +7,7 @@ test.use({ permissions: ['camera'], launchOptions: { args: ['--use-fake-device-f
 test('live camera starts hands-free, ends a segment on a second person, restarts by itself, and exports', async ({ page }) => {
   await page.route('**/src/pose/mediapipe.ts', route => route.fulfill({ contentType: 'application/javascript', body: `
     export const MODEL_URL='https://example.invalid/synthetic';
+    export const LIVE_MODEL_URL='https://example.invalid/synthetic-live';
     export const MODEL_VERSION='synthetic-adapter-test';
     export const MODEL_LOAD_ERROR='模型載入失敗，請確認網路後重試';
     export async function modelBytes(){return {bytes:new Uint8Array(),hash:'synthetic',id:'synthetic'};}
@@ -117,6 +118,7 @@ test.describe('tablet with front and rear cameras', () => {
     });
     await page.route('**/src/pose/mediapipe.ts', route => route.fulfill({ contentType: 'application/javascript', body: `
       export const MODEL_URL='https://example.invalid/synthetic';
+    export const LIVE_MODEL_URL='https://example.invalid/synthetic-live';
       export const MODEL_VERSION='synthetic-adapter-test';
       export const MODEL_LOAD_ERROR='模型載入失敗，請確認網路後重試';
       export async function modelBytes(){return {bytes:new Uint8Array(),hash:'synthetic',id:'synthetic'};}
@@ -156,6 +158,7 @@ test.describe('tablet with front and rear cameras', () => {
     });
     await page.route('**/src/pose/mediapipe.ts', route => route.fulfill({ contentType: 'application/javascript', body: `
       export const MODEL_URL='https://example.invalid/synthetic';
+    export const LIVE_MODEL_URL='https://example.invalid/synthetic-live';
       export const MODEL_VERSION='synthetic-adapter-test';
       export const MODEL_LOAD_ERROR='模型載入失敗，請確認網路後重試';
       export async function modelBytes(){return {bytes:new Uint8Array(),hash:'synthetic',id:'synthetic'};}

@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { expectAlignedPicture, syntheticPose } from '../e2e/fixtures';
 import { verifySite } from './site';
 
-const official = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+const official = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task';
 // Generated with makeSyntheticVideo in e2e/fixtures.ts. Contains only two colour bars.
 const video = resolve('quality/fixtures/color-bars.mp4');
 
@@ -98,7 +98,7 @@ test('@smoke real SDK loads local WASM and rejects invalid model bytes', async (
   await expect(page.getByRole('button', { name: '重試分析' })).toBeEnabled();
 });
 
-test('@official real Google Lite download and MediaPipe inference on synthetic MP4', async ({ page }) => {
+test('@official real Google Heavy download and MediaPipe inference on synthetic MP4', async ({ page }) => {
   await page.goto('./');
   await page.getByLabel('影片檔：').setInputFiles(video);
   const downloaded = page.waitForResponse(r => r.url() === official && r.ok());
@@ -107,6 +107,6 @@ test('@official real Google Lite download and MediaPipe inference on synthetic M
   await expect(page.getByText('分析完成；', { exact: false })).toBeVisible({ timeout: 40_000 });
   const session = JSON.parse(await downloadText(page, /下載研究 JSON/));
   expect(session.metadata.model.assetId).toBe(official);
-  expect(session.metadata.model.assetSha256).toBe('59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a');
+  expect(session.metadata.model.assetSha256).toBe('64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b');
   expect(session.samples).toHaveLength(10);
 });

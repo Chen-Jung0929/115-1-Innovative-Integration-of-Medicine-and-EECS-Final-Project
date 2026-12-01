@@ -31,3 +31,26 @@ it('does not mask same-origin deployment permission errors with remote fallback'
   await expect(adapter.modelBytes(null,signal(),true)).rejects.toThrow(adapter.MODEL_LOAD_ERROR);expect(fetcher).toHaveBeenCalledTimes(1);
 });
 it('rejects empty model files', async () => { await expect(adapter.modelBytes(new File([],'x.task'),signal())).rejects.toThrow(adapter.MODEL_LOAD_ERROR); });
+it('uploaded video defaults to the Heavy model and the live camera can ask for Full', () => {
+  expect(adapter.MODEL_URL).toBe('https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task');
+  expect(adapter.LIVE_MODEL_URL).toBe('https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task');
+  expect(adapter.PROJECT_MODEL_URL).toMatch(/models\/pose_landmarker_heavy\.task$/);
+  expect(adapter.PROJECT_MODEL_URLS.full).toMatch(/models\/pose_landmarker_full\.task$/);
+  expect(adapter.MODEL_URLS.lite).toMatch(/pose_landmarker_lite\/float16\/1\/pose_landmarker_lite\.task$/);
+});
+it('caches each variant separately and fetches the variant-specific assets', async () => {
+  const fetcher=vi.fn().mockImplementation(()=>Promise.resolve(new Response('',{status:404}))).mockResolvedValueOnce(new Response('',{status:404})).mockResolvedValueOnce(binary()).mockResolvedValueOnce(new Response('',{status:404})).mockResolvedValueOnce(new Response('xyz',{status:200,headers:{'content-type':'application/octet-stream'}}));
+  vi.stubGlobal('fetch',fetcher);
+  const heavy=await adapter.modelBytes(null,signal());
+  const full=await adapter.modelBytes(null,signal(),true,'full');
+  expect(fetcher.mock.calls.map(c=>c[0])).toEqual([adapter.PROJECT_MODEL_URLS.heavy,adapter.MODEL_URLS.heavy,adapter.PROJECT_MODEL_URLS.full,adapter.MODEL_URLS.full]);
+  expect(heavy.id).toBe(adapter.MODEL_URLS.heavy); expect(full.id).toBe(adapter.MODEL_URLS.full); expect(full.hash).not.toBe(heavy.hash);
+  expect(await adapter.modelBytes(null,signal())).toBe(heavy);
+  expect(await adapter.modelBytes(null,signal(),true,'full')).toBe(full);
+  expect(fetcher).toHaveBeenCalledTimes(4);
+});
+it('a chosen local .task overrides the live Full model too', async () => {
+  const fetcher=vi.fn();vi.stubGlobal('fetch',fetcher);
+  const asset=await adapter.modelBytes(new File(['abc'],'mine.task'),signal(),true,'full');
+  expect(fetcher).not.toHaveBeenCalled(); expect(asset.id).toBe('local-task-file');
+});

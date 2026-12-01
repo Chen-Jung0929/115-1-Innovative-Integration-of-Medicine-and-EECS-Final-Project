@@ -299,7 +299,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis 
     setState('starting');
     try {
       const prepareStart = performance.now();
-      const asset = await modelBytes(model, controller.signal);
+      // ADR-100: the live camera uses Pose Landmarker Full (real-time budget); a chosen local .task still wins.
+      const asset = await modelBytes(model, controller.signal, true, 'full');
       const modelPreparationMs = performance.now() - prepareStart;
       stream.current = await openCamera(v, useFacing, controller.signal);
       // Count cameras after permission (labels and ids are filled then). Any device with 2+ cameras may switch.
