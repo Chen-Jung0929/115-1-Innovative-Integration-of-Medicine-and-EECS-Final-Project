@@ -9,6 +9,8 @@ import type { TrackingNotice } from '../app/plain';
 import { OBLIQUE_TIP } from '../app/shootingTips';
 
 const BASE = '#ff5a36', LINE = '#ffd166', ALERT = '#ff2d55', TRUNK = '#5ab0ff', TOE = '#7cf0c0';
+/** Locked baseline the feet have left (ADR-102): kept only as a faded old position until a new standing lock. */
+const OLD_BASE = 'rgba(255,90,54,.45)', OLD_LABEL = '舊位置，等重新站直', WHOLE_VIDEO_AWAY = '腳不在這條線上（整段影片的站姿位置）';
 
 /**
  * Draws the handout p.5 landmarks, the locked heel-midpoint baseline and the frontal check lines on
@@ -48,7 +50,10 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
       const kc = hot.has('side-knee') ? ALERT : TOE, tc = hot.has('side-trunk') ? ALERT : TRUNK;
       // Side baseline: locked vertical through the near ankle (≈ lateral malleolus), drawn first so the body lines sit on top.
       const sb = frame.sideBaseline;
-      if (sb.state === 'locked') {
+      if (sb.state === 'locked' && frame.sideFootAway) {
+        line({ x: sb.x, y: 0 }, { x: sb.x, y: Math.min(height, sb.heelY + unit * 8) }, OLD_BASE, unit * 0.9, [unit * 3, unit * 2.5]);
+        label(frame.sideCalibration === 'whole-video' ? WHOLE_VIDEO_AWAY : OLD_LABEL, { x: sb.x + unit * 3, y: unit * 6 }, 'rgba(255,255,255,.75)');
+      } else if (sb.state === 'locked') {
         const bc = hot.has('side-plumb') ? ALERT : BASE;
         // Prompted: thicker, so the alert reads even though the alert red is close to the line red.
         line({ x: sb.x, y: 0 }, { x: sb.x, y: Math.min(height, sb.heelY + unit * 8) }, bc, hot.has('side-plumb') ? unit * 2 : unit * 1.1);
@@ -86,7 +91,8 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
     if (frame.view !== 'frontal' || typeof f === 'string') return;
     // Vertical baseline, locked at the standing calibration.
     const b = frame.baseline;
-    if (b.state === 'locked') { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, BASE, unit * 1.3); label('基準線', { x: b.x + unit * 3, y: unit * 8 }, BASE); }
+    if (b.state === 'locked' && frame.footAway) { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, OLD_BASE, unit * 1, [unit * 3, unit * 2.5]); label(OLD_LABEL, { x: b.x + unit * 3, y: unit * 8 }, 'rgba(255,255,255,.75)'); }
+    else if (b.state === 'locked') { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, BASE, unit * 1.3); label('基準線', { x: b.x + unit * 3, y: unit * 8 }, BASE); }
 
     if (typeof f !== 'string') {
       const half = (a: Point, c: Point) => Math.hypot(a.x - c.x, a.y - c.y) / 2 * 1.6;
@@ -169,13 +175,14 @@ export function linesDrawn(frame: FrontalFrame | undefined): boolean {
 }
 
 /** Colour key for the frontal overlay. */
-export function FrontalLegend({ view }: { view: FrontalFrame['view'] | undefined }) {
+export function FrontalLegend({ view, oldBaseline = false }: { view: FrontalFrame['view'] | undefined; oldBaseline?: boolean }) {
   const items: [string, string, boolean][] = view === 'side' ? [
     ['基準線（過外踝，站直時鎖定）', BASE, false], ['腳尖鉛垂線（看膝蓋有沒有超過）', TOE, true], ['軀幹（髖→肩）', TRUNK, false], ['垂直參考線／小腿', '#ffffff', true], ['超過門檻（看提示）', ALERT, false],
   ] : [
     ['基準線（站直時的身體中線）', BASE, false], ['肩線／髖線', LINE, false], ['站直時的肩線／髖線', '#ffffff', true],
     ['軀幹', TRUNK, true], ['腳尖鉛垂線', TOE, true], ['偏離（看提示）', ALERT, false],
   ];
+  if (oldBaseline) items.splice(1, 0, ['淡色虛線：基準線原本的位置（腳已離開，暫不判斷）', OLD_BASE, true]);
   return <ul className="frontal-legend" aria-label="疊圖顏色說明">{items.map(([t, c, dashed]) =>
     <li key={t}><span className="swatch" style={{ borderTopColor: c, borderTopStyle: dashed ? 'dashed' : 'solid' }} />{t}</li>)}</ul>;
 }
