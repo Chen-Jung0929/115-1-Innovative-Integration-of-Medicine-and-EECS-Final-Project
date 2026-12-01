@@ -34,17 +34,19 @@ export function PelvisOverlay({ sample, pelvis, width, height }: { sample: Sampl
     }
     ctx.setLineDash([]);
     ctx.font = `600 ${Math.round(unit * 4.2)}px system-ui, sans-serif`; ctx.textBaseline = 'top';
-    // Labels go BELOW the points (the trunk-lean value sits above, beside the trunk), clamped inside the frame.
-    const text = (s: string, p: { x: number; y: number }, towardRight: boolean) => {
+    // PSIS label below its point (the trunk-lean value sits above and behind it); ASIS label above its point (the
+    // knee-forward value sits below it, near the knee at the bottom of a squat). Both clamped inside the frame.
+    const fontPx = Math.round(unit * 4.2);
+    const text = (s: string, p: { x: number; y: number }, towardRight: boolean, above: boolean) => {
       const w = ctx.measureText(s).width;
       const x = Math.max(unit, Math.min(width - w - unit, towardRight ? p.x + unit * 2 : p.x - unit * 2 - w));
-      const y = Math.min(height - unit * 6, p.y + unit * 3.5);
+      const y = above ? Math.max(unit, p.y - unit * 3.5 - fontPx) : Math.min(height - fontPx - unit, p.y + unit * 3.5);
       ctx.textAlign = 'left'; ctx.lineWidth = unit * 1.2; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(s, x, y);
       ctx.fillStyle = PELVIS_COLOR; ctx.fillText(s, x, y);
     };
     const asisRight = asis.x >= psis.x;
-    text('ASIS（估計）', asis, asisRight);
-    text('PSIS（估計）', psis, !asisRight);
+    text('ASIS（估計）', asis, asisRight, true);
+    text('PSIS（估計）', psis, !asisRight, false);
   }, [sample, pelvis, width, height]);
   return <canvas ref={ref} width={width} height={height} className="frontal-layer" aria-label="估計的骨盆前後點（僅供看變化）" />;
 }
