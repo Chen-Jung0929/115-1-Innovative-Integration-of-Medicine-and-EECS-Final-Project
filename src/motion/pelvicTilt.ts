@@ -43,13 +43,17 @@ export function createPelvicTracker(weights: EnhancerWeights, body: BodySize, fi
   const lstm = createLstm(weights);
   let prev: { t: number; w: Vec3[] } | null = null;
   const dists: number[] = [];
-  const stepAt = (w: readonly Vec3[], scale: number) => { const { x, midHip } = enhancerInput(w, scale, H, M, weights); return pelvisMarkers(lstm.step(x), midHip, H); };
+  let lastScale = 1;
+  const stepAt = (w: readonly Vec3[], scale: number) => { lastScale = scale; const { x, midHip } = enhancerInput(w, scale, H, M, weights); return pelvisMarkers(lstm.step(x), midHip, H); };
+  let last: PelvisWorld | null = null;
   return {
-    reset() { lstm.reset(); prev = null; },
+    reset() { lstm.reset(); prev = null; last = null; },
+    /** Pelvis points of the last successful push, back in MediaPipe world coordinates (drawing only, ADR-102). */
+    lastPelvis(): PelvisWorld | null { return last; },
     /** timeMs: source time; returns tilt (deg) or null when this sample cannot be used (sequence restarts). */
     push(timeMs: number, sample: Pick<Sample, 'landmarks'> | null): number | null {
       const w = sample ? upWorld(sample.landmarks) : null;
-      if (!w) { lstm.reset(); prev = null; return null; }
+      if (!w) { lstm.reset(); prev = null; last = null; return null; }
       if (fixedScale === null) { dists.push(shoulderAnkle(w)); if (dists.length > PELVIC_TILT_POLICY.maxScaleSamples) dists.shift(); }
       const scale = fixedScale ?? worldScale(dists, H);
       let markers;
@@ -67,6 +71,8 @@ export function createPelvicTracker(weights: EnhancerWeights, body: BodySize, fi
         }
       }
       prev = { t: timeMs, w };
+      const back = (p: Vec3): Vec3 => [p[0] / lastScale, -p[1] / lastScale, -p[2] / lastScale];
+      last = { RASIS: back(markers!.RASIS), LASIS: back(markers!.LASIS), RPSIS: back(markers!.RPSIS), LPSIS: back(markers!.LPSIS) };
       return sagittalTilt(markers!);
     },
   };
@@ -89,7 +95,9 @@ export function standingBaseline(points: readonly { tilt: number; knee: number |
 }
 
 export type PelvicReason = 'not-side' | 'not-tracked' | 'missing-landmark' | 'baseline-pending';
-export interface PelvicPoint { changeDeg: number | null; reason: PelvicReason | null }
+/** Estimated pelvis points in MediaPipe world coordinates (x right, y down, metres): drawing only, never a measurement. */
+export type PelvisWorld = Record<'RASIS' | 'LASIS' | 'RPSIS' | 'LPSIS', Vec3>;
+export interface PelvicPoint { changeDeg: number | null; reason: PelvicReason | null; pelvis?: PelvisWorld }
 
 /**
  * Whole clip (uploaded video or a saved live segment): change-from-standing per sample index.
@@ -102,10 +110,10 @@ function* sessionCore(samples: readonly Sample[], weights: EnhancerWeights, body
   const scale = worldScale(accepted.map(s => shoulderAnkle(upWorld(s.landmarks)!)), H);
   const tracker = createPelvicTracker(weights, body, scale);
   const t = (s: Sample) => s.decode.timeBasis === 'presentation' ? s.sourceTimeMs : s.requestedTimeMs;
-  let seg: { s: Sample; tilt: number; knee: number | null; side: boolean }[] = [];
+  let seg: { s: Sample; tilt: number; knee: number | null; side: boolean; pelvis: PelvisWorld }[] = [];
   const flush = () => {
     const base = standingBaseline(seg.filter(p => p.side));
-    for (const p of seg) out.set(p.s.sampleIndex, !p.side ? { changeDeg: null, reason: 'not-side' } : base === null ? { changeDeg: null, reason: 'baseline-pending' } : { changeDeg: p.tilt - base, reason: null });
+    for (const p of seg) out.set(p.s.sampleIndex, !p.side ? { changeDeg: null, reason: 'not-side' } : base === null ? { changeDeg: null, reason: 'baseline-pending', pelvis: p.pelvis } : { changeDeg: p.tilt - base, reason: null, pelvis: p.pelvis });
     seg = [];
   };
   let t0 = Date.now();
@@ -115,7 +123,7 @@ function* sessionCore(samples: readonly Sample[], weights: EnhancerWeights, body
     if (!usable(s)) { tracker.reset(); out.set(s.sampleIndex, { changeDeg: null, reason: 'not-tracked' }); continue; }
     const tilt = tracker.push(t(s), s);
     if (tilt === null) { out.set(s.sampleIndex, { changeDeg: null, reason: 'missing-landmark' }); continue; }
-    seg.push({ s, tilt, knee: nearKneeFlexion(s), side: isSide(s) });
+    seg.push({ s, tilt, knee: nearKneeFlexion(s), side: isSide(s), pelvis: tracker.lastPelvis()! });
   }
   flush();
 }
@@ -139,6 +147,25 @@ export async function sessionPelvicTiltAsync(samples: readonly Sample[], weights
     if (signal?.aborted) return null;
   }
   return out;
+}
+
+/**
+ * Drawing only (ADR-103): estimated pelvis points at a display time, linearly moved between the two analysed samples
+ * around it under the same conditions as smoothedSample (both tracked, both with points, gap <= maxGapMs); otherwise
+ * the points of `base` (the sample being shown).
+ */
+export function pelvisAtTime(samples: readonly Sample[], points: ReadonlyMap<number, PelvicPoint>, timeMs: number, base: Sample | undefined, maxGapMs: number): PelvisWorld | undefined {
+  if (!base) return undefined;
+  const own = points.get(base.sampleIndex)?.pelvis;
+  const t = (s: Sample) => s.decode.timeBasis === 'presentation' ? s.sourceTimeMs : s.requestedTimeMs;
+  let prev: Sample | undefined, next: Sample | undefined;
+  for (const s of samples) { if (t(s) <= timeMs) { if (!prev || t(s) > t(prev)) prev = s; } else if (!next || t(s) < t(next)) next = s; }
+  if (!prev || !next || t(next) - t(prev) > maxGapMs || !prev.tracking.accepted || !next.tracking.accepted) return own;
+  const a = points.get(prev.sampleIndex)?.pelvis, b = points.get(next.sampleIndex)?.pelvis;
+  const k = (timeMs - t(prev)) / (t(next) - t(prev));
+  if (!a || !b || !(k > 0 && k < 1)) return own;
+  const lerp = (p: Vec3, q: Vec3): Vec3 => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k];
+  return { RASIS: lerp(a.RASIS, b.RASIS), LASIS: lerp(a.LASIS, b.LASIS), RPSIS: lerp(a.RPSIS, b.RPSIS), LPSIS: lerp(a.LPSIS, b.LPSIS) };
 }
 
 /** Live: running standing baseline (median of standing samples seen so far in this segment). */

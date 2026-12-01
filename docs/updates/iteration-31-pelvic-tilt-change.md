@@ -36,6 +36,13 @@
 - `npx playwright test`（本機 Chrome）：5 個失敗、34 個未執行；同一指令在 base 分支 `feat/heavy-model-signed-angles` 上結果完全相同（本機沒有 Playwright 內建 Chromium、ffmpeg，假鏡頭開不起來），屬環境問題，e2e 未在本機驗證。
 - 真實畫面（截圖不放進 repo，`Desktop\pelvic-tilt-screens\`）：側面深蹲（多視角健身資料集 subject_002 side，Heavy 模型）卡片顯示 +2°（站直附近）、+5°（第 34 個取樣，膝最彎；這一下的骨盆前傾高點約晚 0.3 秒），曲線範圍約 −8° 到 +20°，CSV 309 列 `pelvic_tilt_change` 全部有值；正面影片顯示「髖線」標籤與「肩線／髖線」圖例，沒有骨盆前傾卡片。
 
+## 追加（同日，ADR-102、ADR-103）
+
+- **ADR-102** 腳離開已鎖定的基準線時（側面：腳踝離線 > 0.08 小腿長；正面：腳跟離開鎖定位置等待重新鎖定），紅線改畫淡色虛線，標「舊位置，等重新站直」（側面整段影片的線標「腳不在這條線上（整段影片的站姿位置）」），圖例多一項；文字超出畫面時改放線的左邊。例：subject_006 side（手持拍攝：鏡頭 8.5–9.5 秒晃動約 80–120 px，人約 9 秒往前約 0.3 小腿長；整段沒有站直 1 秒，用整段影片的線），12 秒時畫成淡色虛線。
+- **ADR-103** 側面拍攝時在影片上畫估計的 ASIS／PSIS 與連線（預設開、可關，只是圖，不產生數字）；投影見 ADR-103。新增 `src/biomechanics/pelvisProjection.ts`、`src/visualization/PelvisOverlay.tsx`，`pelvisAtTime` 讓點在播放時跟著骨架移動。即時鏡頭未畫。
+- 新增測試：投影（正確仿射可還原、只有近側點時仍準、點太少不畫）、追蹤器輸出的骨盆點在髖附近、播放內插規則、腳離線旗標（側面／正面）。
+- 截圖：`pelvis-points-standing.png`、`pelvis-points-bottom.png`、`old-baseline-subject006-12s.png`、`baseline-in-use-subject006-18s.png`。
+
 ## 限制
 
 - 只有 3 位實驗室受試者；marker-enhancer 用動捕資料訓練，未逐一確認訓練資料是否包含這些受試者。

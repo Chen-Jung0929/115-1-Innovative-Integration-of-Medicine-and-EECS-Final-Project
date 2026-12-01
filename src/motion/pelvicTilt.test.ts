@@ -49,7 +49,7 @@ describe('pelvic tilt change from standing (ADR-101)', () => {
     expect(m.get(30)).toEqual({ changeDeg: null, reason: 'not-tracked' });
     expect(m.get(31)).toEqual({ changeDeg: null, reason: 'missing-landmark' });
     const deep = fx.world.map((_, t) => sample(t, { left: { valid: true, rawAngleDeg: 90, invalidReasons: [] }, right: { valid: true, rawAngleDeg: 90, invalidReasons: [] } }));
-    expect(sessionPelvicTilt(deep, weights, body, () => true).get(10)).toEqual({ changeDeg: null, reason: 'baseline-pending' });
+    expect(sessionPelvicTilt(deep, weights, body, () => true).get(10)).toMatchObject({ changeDeg: null, reason: 'baseline-pending' });
   });
   it('live baseline waits for 3 standing side-view samples, then reports the change', () => {
     const b = createLiveBaseline();
