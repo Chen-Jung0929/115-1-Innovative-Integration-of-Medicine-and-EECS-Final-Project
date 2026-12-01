@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ReferenceLine } from 'recharts';
 import type { Sample } from '../domain/analysis';
 import { sessionFlexion, type SessionPoses } from '../motion/world3d';
@@ -8,9 +9,9 @@ const FLEX_MAX = (dataMax: number): number => Math.max(90, Math.ceil(dataMax / 3
 /** Signed 2D flexion (ADR-100) may dip slightly below 0 (hyperextension): extend the axis in 10° steps only when needed. */
 export const FLEX_MIN = (dataMin: number): number => Number.isFinite(dataMin) && dataMin < 0 ? Math.floor(dataMin / 10) * 10 : 0;
 export const CHART_METRICS: Record<ChartMetric, { label: string; aria: string; axis: string; domain: [number | 'auto' | ((dataMin: number) => number), number | 'auto' | ((dataMax: number) => number)]; bilateral: boolean }> = {
-  knee: { label: '膝彎曲', aria: '左右膝影像平面彎曲角時間曲線（站直 0°；側面拍攝時過伸為負值）；無效取樣為斷點', axis: '彎曲（°，站直 0）', domain: [FLEX_MIN, FLEX_MAX], bilateral: true },
+  knee: { label: '膝彎曲', aria: '左右膝影像平面彎曲角時間曲線（站直 0°；側面拍攝時過伸為負值）；無效取樣為斷點', axis: '彎曲（°，過伸為負）', domain: [FLEX_MIN, FLEX_MAX], bilateral: true },
   knee3d: { label: '膝彎曲（3D 骨架，試驗）', aria: '左右膝 3D 骨架彎曲角時間曲線（試驗）；無效取樣為斷點', axis: '彎曲（°，3D 骨架）', domain: [0, FLEX_MAX], bilateral: true },
-  hip: { label: '髖彎曲', aria: '左右髖影像平面彎曲角時間曲線（站直 0°；側面拍攝時伸展為負值）；無效取樣為斷點', axis: '彎曲（°，站直 0）', domain: [FLEX_MIN, FLEX_MAX], bilateral: true },
+  hip: { label: '髖彎曲', aria: '左右髖影像平面彎曲角時間曲線（站直 0°；側面拍攝時伸展為負值）；無效取樣為斷點', axis: '彎曲（°，伸展為負）', domain: [FLEX_MIN, FLEX_MAX], bilateral: true },
   hip3d: { label: '髖彎曲（3D 骨架，試驗）', aria: '左右髖 3D 骨架彎曲角時間曲線（試驗）；無效取樣為斷點', axis: '彎曲（°，3D 骨架）', domain: [0, FLEX_MAX], bilateral: true },
   trunkLean: { label: '上身（軀幹）前傾', aria: '上身（軀幹）前傾角時間曲線；無效取樣為斷點', axis: '與垂直線夾角（°）', domain: [0, 90], bilateral: false },
   kneeToe: { label: '膝蓋對腳尖線（膝蓋內夾）', aria: '左右膝相對腳尖鉛垂線位置時間曲線；無效取樣為斷點', axis: '骨盆寬（+ = 膝在內側）', domain: ['auto', 'auto'], bilateral: true },
@@ -30,7 +31,8 @@ function values(s: Sample, metric: ChartMetric, poses: SessionPoses | null | und
 }
 export function AngleChart({ samples, side, timeMs, metric = 'knee', poses, size }: { samples: Sample[]; side: 'left' | 'right' | 'both'; timeMs: number; metric?: ChartMetric; poses?: SessionPoses | null; size: SourceSize }) {
   const spec = CHART_METRICS[metric];
-  const data = samples.map(s => ({ seconds: s.sourceTimeMs / 1000, ...values(s, metric, poses, size) }));
+  // Recomputed only when the data changes, not on every playback time update.
+  const data = useMemo(() => samples.map(s => ({ seconds: s.sourceTimeMs / 1000, ...values(s, metric, poses, size) })), [samples, metric, poses, size.width, size.height]);
   const name = metric === 'hip' ? '髖' : '膝';
   return <div className="chart" role="img" aria-label={spec.aria}>
     <ResponsiveContainer width="100%" height={300}><LineChart data={data} margin={{ top: 15, right: 25, bottom: 25, left: 10 }}>

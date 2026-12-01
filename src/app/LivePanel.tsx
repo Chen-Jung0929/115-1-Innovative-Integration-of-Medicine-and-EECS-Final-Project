@@ -15,7 +15,7 @@ import { Overlay } from '../visualization/Overlay';
 import { AngleChart } from '../visualization/AngleChart';
 import pkg from '../../package.json';
 import { Metric } from './Metric';
-import { clinicalFlexionDetail, createNoticeHold, noticeText, showAngle, showClinicalFlexion, SIGNED_FLEXION_HELP, trackingCause, TRACKING_TEXT, type TrackingNotice } from './plain';
+import { clinicalFlexionDetail, UNSIGNED_FLEXION_HELP, createNoticeHold, noticeText, showAngle, showClinicalFlexion, SIGNED_KNEE_HELP, trackingCause, TRACKING_TEXT, type TrackingNotice } from './plain';
 import { createPitchRecorder, pitchFromOrientation, pitchLabel, requestOrientationPermission } from '../motion/devicePitch';
 import { calibrationNote, liftSession } from '../motion/world3d';
 import { Skeleton3D } from '../visualization/Skeleton3D';
@@ -301,7 +301,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis 
     setState('starting');
     try {
       const prepareStart = performance.now();
-      // ADR-100: the live camera uses Pose Landmarker Full (real-time budget); a chosen local .task still wins.
+      // ADR-100: the live camera uses Pose Landmarker Full (= LIVE_MODEL_VARIANT; written as a literal so the e2e
+      // module mocks need not export it). A chosen local .task still wins.
       const asset = await modelBytes(model, controller.signal, true, 'full');
       const modelPreparationMs = performance.now() - prepareStart;
       stream.current = await openCamera(v, useFacing, controller.signal);
@@ -439,7 +440,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis 
         </div>
         {state === 'off' && <p className="live-placeholder">鏡頭尚未開啟。</p>}
         {live && measuring && livePerf && <p className="live-perf">{perfText(livePerf)}</p>}
-      </div><div className="readout"><div className="group"><h3 className="group-title">膝蓋</h3><p className="muted small">{SIGNED_FLEXION_HELP}</p><div className="measurements">
+      </div><div className="readout"><div className="group"><h3 className="group-title">膝蓋</h3><p className="muted small">{sample && (['left', 'right'] as const).some(s => sample[s].valid) && !(['left', 'right'] as const).some(s => clinicalFlexion(sample.landmarks, size.width, size.height, 'knee', s, sample[s])?.signed) ? UNSIGNED_FLEXION_HELP : SIGNED_KNEE_HELP}</p><div className="measurements">
         {(['left', 'right'] as const).filter(s => side === 'both' || side === s).map(s => {
           const angle = sample?.[s];
           const f = sample ? clinicalFlexion(sample.landmarks, size.width, size.height, 'knee', s, angle) : null;

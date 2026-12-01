@@ -20,6 +20,18 @@ describe('signedFlexionDeg (pure geometry)', () => {
     expect(signedFlexionDeg(hipP, kneeP, { x: 100, y: 100 }, -1, 'posterior')).toBeCloseTo(90, 9); // facing −x: behind = +x
     expect(signedFlexionDeg(hipP, kneeP, { x: 100, y: 100 }, 1, 'anterior')).toBeCloseTo(90, 9); // hip: distal in front
   });
+  it('deep flexion near 180° does not wrap to a negative value', () => {
+    const hipP = { x: 0, y: 0 }, kneeP = { x: 0, y: 100 };
+    const at = (deg: number) => ({ x: kneeP.x - 100 * Math.sin(rad(deg)), y: kneeP.y + 100 * Math.cos(rad(deg)) });
+    expect(signedFlexionDeg(hipP, kneeP, at(175), 1, 'posterior')).toBeCloseTo(175, 6);
+    expect(signedFlexionDeg(hipP, kneeP, at(185), 1, 'posterior')).toBeCloseTo(175, 6); // folded past 180 → same magnitude, positive
+  });
+  it('a wrong facing during deep flexion (beyond 90°) cannot read as extension', () => {
+    const hipP = { x: 0, y: 0 }, kneeP = { x: 0, y: 100 };
+    const ankle = { x: -100 * Math.sin(rad(120)), y: 100 + 100 * Math.cos(rad(120)) };
+    expect(signedFlexionDeg(hipP, kneeP, ankle, 1, 'posterior')).toBeCloseTo(120, 6);
+    expect(signedFlexionDeg(hipP, kneeP, ankle, -1, 'posterior')).toBeCloseTo(120, 6);
+  });
   it('rejects degenerate and non-finite input', () => {
     expect(signedFlexionDeg({ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 1 }, 1, 'posterior')).toBeNull();
     expect(signedFlexionDeg({ x: 0, y: 0 }, { x: 0, y: 1 }, { x: Number.NaN, y: 1 }, 1, 'posterior')).toBeNull();
@@ -79,6 +91,12 @@ describe('unsigned fallback', () => {
     expect(r.definition).toBe(CLINICAL_FLEXION_POLICY.kneeUnsignedDefinition);
     expect(r.valueDeg).toBeCloseTo(5, 6);
     expect(facingDirection(lm, W, H)).toBeNull();
+  });
+  it('oblique view: unsigned', () => {
+    const lm = sidePose({ kneeFlexDeg: -5, view: 'oblique' });
+    expect(facingDirection(lm, W, H)).toBeNull();
+    expect(knee(lm)).toMatchObject({ signed: false });
+    expect(knee(lm)!.valueDeg).toBeCloseTo(5, 6);
   });
   it('foot too short to tell the facing → unsigned', () => {
     const r = knee(sidePose({ kneeFlexDeg: -5, foot: 20 }))!;

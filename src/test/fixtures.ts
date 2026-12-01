@@ -20,7 +20,7 @@ const rad = (d: number) => d * Math.PI / 180;
  * right = far side (0.6, still above the 0.5 landmark gate). kneeFlexDeg / hipFlexDeg follow the clinical
  * convention: positive = flexion, negative = hyperextension / extension.
  */
-export function sideViewPose({ kneeFlexDeg = 0, hipFlexDeg = 0, trunkLeanDeg = 0, facing = 1, view = 'side', foot = 70, noseAhead = 30 }: { kneeFlexDeg?: number; hipFlexDeg?: number; trunkLeanDeg?: number; facing?: 1 | -1; view?: 'side' | 'frontal'; foot?: number; noseAhead?: number } = {}): Landmark[] {
+export function sideViewPose({ kneeFlexDeg = 0, hipFlexDeg = 0, trunkLeanDeg = 0, facing = 1, view = 'side', foot = 70, noseAhead = 30 }: { kneeFlexDeg?: number; hipFlexDeg?: number; trunkLeanDeg?: number; facing?: 1 | -1; view?: 'side' | 'frontal' | 'oblique'; foot?: number; noseAhead?: number } = {}): Landmark[] {
   const hip = { x: 500, y: 500 }, thigh = 200, shank = 200, torso = 200;
   // Trunk leans forward (toward +x) by trunkLeanDeg; thigh is rotated forward from the trunk extension by hipFlexDeg.
   const trunkDir = { x: Math.sin(rad(trunkLeanDeg)), y: -Math.cos(rad(trunkLeanDeg)) }; // hip → shoulder
@@ -36,9 +36,9 @@ export function sideViewPose({ kneeFlexDeg = 0, hipFlexDeg = 0, trunkLeanDeg = 0
   const ear = { x: shoulder.x, y: shoulder.y - 50 }, nose = { x: ear.x + noseAhead, y: ear.y + 10 };
   const lm: Landmark[] = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, visibility: 0.1 }));
   const put = (i: number, p: { x: number; y: number }, visibility: number) => { lm[i] = { x: (facing === 1 ? p.x : 1000 - p.x) / 1000, y: p.y / 1000, visibility }; };
-  const spread = view === 'frontal' ? 90 : 3; // shoulder/hip half width in px → frontal or side view ratio
+  const spread = view === 'frontal' ? 90 : view === 'oblique' ? 42 : 3; // shoulder/hip half width in px → view ratio 0.9 / 0.42 / 0.015
   put(0, nose, 0.99); put(7, ear, 0.95); put(8, ear, 0.4);
-  for (const [i, p, v] of [[11, shoulder, 0.95], [23, hip, 0.95], [25, knee, 0.95], [27, ankle, 0.95], [29, heel, 0.95], [31, toe, 0.95]] as const) put(i, { x: p.x + (view === 'frontal' ? spread : 0), y: p.y }, v);
-  for (const [i, p, v] of [[12, shoulder, 0.6], [24, hip, 0.6], [26, knee, 0.6], [28, ankle, 0.6], [30, heel, 0.6], [32, toe, 0.6]] as const) put(i, { x: p.x + (view === 'frontal' ? -spread : spread), y: p.y }, v);
+  for (const [i, p, v] of [[11, shoulder, 0.95], [23, hip, 0.95], [25, knee, 0.95], [27, ankle, 0.95], [29, heel, 0.95], [31, toe, 0.95]] as const) put(i, { x: p.x + (view === 'side' ? 0 : spread), y: p.y }, v);
+  for (const [i, p, v] of [[12, shoulder, 0.6], [24, hip, 0.6], [26, knee, 0.6], [28, ankle, 0.6], [30, heel, 0.6], [32, toe, 0.6]] as const) put(i, { x: p.x + (view === 'side' ? spread : -spread), y: p.y }, v);
   return lm;
 }

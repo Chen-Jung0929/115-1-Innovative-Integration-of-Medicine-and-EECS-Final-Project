@@ -27,7 +27,7 @@ import { Metric } from './Metric';
 import { calibrationNote, liftSession, poseAt, sessionFlexion } from '../motion/world3d';
 import { MANUAL_PITCH_RANGE, manualPitch, pitchLabel } from '../motion/devicePitch';
 import { Skeleton3D } from '../visualization/Skeleton3D';
-import { clinicalFlexionDetail, kneeToeNote, kneeToeValue, lockedBannerText, plainReason, qcStatus, showAngle, showClinicalFlexion, SIGNED_FLEXION_HELP, trackingNotices } from './plain';
+import { clinicalFlexionDetail, kneeToeNote, kneeToeValue, lockedBannerText, plainReason, qcStatus, showAngle, showClinicalFlexion, SIGNED_FLEXION_HELP, trackingNotices, UNSIGNED_FLEXION_HELP } from './plain';
 import { frontalTimeline, type BaselineSource, type ViewChoice } from '../motion/frontalTimeline';
 import { FrontalOverlay, FrontalCuePanel, FrontalLegend, linesDrawn } from '../visualization/FrontalOverlay';
 import { CUE_POLICY } from '../motion/frontalCues';
@@ -288,7 +288,7 @@ export function App() {
         {session && <label className="scrub">逐格檢查<input aria-label="已分析取樣" type="range" min={0} max={session.samples.length-1} disabled={selecting} value={sampleIndex} onChange={e => jump(Number(e.target.value))} /><span className="muted">#{sampleIndex} / {session.samples.length-1}</span></label>}
         <p className="muted small">來源影格時間：{(timeMs/1000).toFixed(3)} 秒。{held ? `顯示最近的分析影格（取樣 #${held.sampleIndex}，相差 ${heldGapS.toFixed(2)} 秒；影片每秒分析 ${hz} 次）` : sample ? `對應取樣 #${sample.sampleIndex}` : '這附近沒有分析結果（可能在分析範圍外），骨架與角度不顯示。'}</p>
       </div><div className="readout">
-        <div className="group"><h3 className="group-title">膝蓋</h3>{(frontalFrame?.clipView ?? frontalFrame?.view) === 'frontal' && <p className="muted small">正面拍攝會低估膝彎曲；膝角度以側面拍攝較準。</p>}<p className="muted small">{SIGNED_FLEXION_HELP}</p><div className="measurements">
+        <div className="group"><h3 className="group-title">膝蓋</h3>{(frontalFrame?.clipView ?? frontalFrame?.view) === 'frontal' && <p className="muted small">正面拍攝會低估膝彎曲；膝角度以側面拍攝較準。</p>}{sample && sides.some(s => knee(s)?.valid) && <p className="muted small">{sides.some(s => flexOf('knee', s, knee(s))?.signed) ? SIGNED_FLEXION_HELP : UNSIGNED_FLEXION_HELP}</p>}<div className="measurements">
         {sides.map(s => {
           const angle = knee(s);
           const f = flexOf('knee', s, angle);

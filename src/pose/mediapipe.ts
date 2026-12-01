@@ -4,7 +4,8 @@ import pkg from '../../package.json';
 /**
  * Google Pose Landmarker variants (float16, version 1). ADR-100: uploaded-video analysis uses Heavy
  * (most accurate, offline so speed matters less); the live camera uses Full (real-time budget).
- * Lite stays selectable for comparisons with sessions made before ADR-100.
+ * Lite is no longer loaded by default; pick its .task as a local file to reproduce sessions made before
+ * ADR-100 (its official URL stays in the CSP and in MODEL_URLS for that reason).
  */
 export type ModelVariant = 'lite' | 'full' | 'heavy';
 const officialUrl = (v: ModelVariant) => `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_${v}/float16/1/pose_landmarker_${v}.task`;
