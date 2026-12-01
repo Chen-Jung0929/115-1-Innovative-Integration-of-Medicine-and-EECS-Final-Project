@@ -20,6 +20,9 @@ import { createPitchRecorder, pitchFromOrientation, pitchLabel, requestOrientati
 import { calibrationNote, liftSession } from '../motion/world3d';
 import { Skeleton3D } from '../visualization/Skeleton3D';
 import { LIVE_TIP_IDS, ShootingTips } from './shootingTips';
+import { classifyView } from '../biomechanics/lateral';
+import { clampBody, createLiveBaseline, createPelvicTracker, nearKneeFlexion, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
+import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
 
 type Side = 'left' | 'right' | 'both';
 type Analyzer = ReturnType<typeof createLiveAnalyzer>;
@@ -95,7 +98,7 @@ export type LiveKeep = { results: Session[]; recordings: CameraRecording[]; link
   notify?: (() => void) | undefined };
 export function createLiveKeep(): LiveKeep { return { results: [], recordings: [], links: {} }; }
 
-export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis }: { keep?: LiveKeep; model: File | null; side: Side; onSide: (side: Side) => void; disabled: boolean; onFullAnalysis?: (file: File) => void }) {
+export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis, body = clampBody({}), onBody = () => {} }: { keep?: LiveKeep; model: File | null; side: Side; onSide: (side: Side) => void; disabled: boolean; onFullAnalysis?: (file: File) => void; body?: BodySize; onBody?: (b: BodySize) => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const engine = useRef<PoseEngine | null>(null);
@@ -133,6 +136,19 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis 
   const [state, setState] = useState<'off' | 'starting' | 'live'>('off');
   const [size, setSize] = useState({ width: 640, height: 360 });
   const [sample, setSample] = useState<Sample | undefined>();
+  // ADR-101: experimental pelvic tilt change, side view only. Weights load when the camera first opens.
+  const [pelvicWanted, setPelvicWanted] = useState(false);
+  const pelvicWeights = usePelvicWeights(pelvicWanted);
+  const pelvicTracker = useRef<ReturnType<typeof createPelvicTracker> | null>(null);
+  // The frame loop is a long-lived closure: read the latest weights / body size through refs.
+  const pelvicRef = useRef({ weights: pelvicWeights, body });
+  pelvicRef.current = { weights: pelvicWeights, body };
+  // A changed height/weight takes effect immediately: the next sample starts a fresh (primed) tracker and baseline.
+  useEffect(() => { pelvicTracker.current = null; pelvicBase.current.reset(); }, [body.heightCm, body.massKg]);
+  const pelvicBase = useRef(createLiveBaseline());
+  /** Live view with persistence: a new view must hold 600 ms (same idea as view-hold-v1) before the card follows it. */
+  const pelvicView = useRef<{ stable: boolean; cand: boolean; since: number }>({ stable: false, cand: false, since: 0 });
+  const [livePelvic, setLivePelvic] = useState<{ side: boolean; point: PelvicPoint } | null>(null);
   const [recent, setRecent] = useState<Sample[]>([]);
   const [results, setResults] = useState<Session[]>(() => store.results);
   const [shown, setShown] = useState(0);
@@ -235,6 +251,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis 
     perf.current = createPerformanceRecorder({ userAgent: navigator.userAgent, delegate: 'CPU', width, height, warmUpMs: warmUpMs.current, sourceClockOffsetMs: mediaTimeMs });
     if (runInfo.current) runInfo.current = { ...runInfo.current, selection, width, height };
     analyzer.current = createLiveAnalyzer(width, height, selection);
+    pelvicTracker.current = null; pelvicBase.current.reset(); setLivePelvic(null); pelvicView.current = { stable: false, cand: false, since: 0 };
     segmentStart.current = performance.now(); lastSampleMs.current = null; pitchRec.current.reset();
     noticeHold.current = createNoticeHold('live', width, height); setLiveNotice(null);
     setSample(undefined); setRecent([]); setMeasuring(true); setLivePerf(null);
@@ -286,6 +303,18 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis 
     perf.current?.sample(next.sampleIndex, inferenceMs, performance.now() - (meta.captureTime ?? meta.presentationTime), basis);
     if (next.sampleIndex % LIVE_SAMPLING_HZ === 0) setLivePerf(perf.current?.summary() ?? null);
     latest.current = next; setSample(next); setLiveNotice(held);
+    const pw = pelvicRef.current.weights;
+    if (!pelvicTracker.current && pw && pw !== 'error') pelvicTracker.current = createPelvicTracker(pw, pelvicRef.current.body);
+    if (pelvicTracker.current) {
+      // About 6 model steps per 10 Hz sample (≈2 ms on a desktop, measured in Node; phones are likely 3–5× slower).
+      const tilt = pelvicTracker.current.push(next.sourceTimeMs, next.tracking.accepted ? next : null);
+      const now = classifyView(next.landmarks, runInfo.current?.width ?? 1, runInfo.current?.height ?? 1) === 'side', pv = pelvicView.current;
+      if (now !== pv.cand) { pv.cand = now; pv.since = next.sourceTimeMs; }
+      if (pv.cand !== pv.stable && next.sourceTimeMs - pv.since >= 600) pv.stable = pv.cand;
+      const sideView = pv.stable;
+      const change = tilt === null ? null : pelvicBase.current.update(tilt, nearKneeFlexion(next), sideView);
+      setLivePelvic({ side: sideView, point: { changeDeg: change, reason: change !== null ? null : !next.tracking.accepted ? 'not-tracked' : tilt === null ? 'missing-landmark' : sideView ? 'baseline-pending' : 'not-side' } });
+    }
     setRecent(previous => [...previous.filter(s => next.sourceTimeMs - s.sourceTimeMs <= CHART_WINDOW_MS), next]);
   }
 
@@ -298,7 +327,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis 
     if (reason) { setError(reason); return false; }
     opening.current?.abort();
     const controller = new AbortController(); opening.current = controller;
-    setState('starting');
+    setState('starting'); setPelvicWanted(true);
     try {
       const prepareStart = performance.now();
       // ADR-100: the live camera uses Pose Landmarker Full (= LIVE_MODEL_VARIANT; written as a literal so the e2e
@@ -373,6 +402,20 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis 
   const live = state === 'live';
   const pct = (s: 'left' | 'right') => { const value = analyzer.current ? coverage(analyzer.current.samples, s) : null; return value === null ? 'N/A' : `${(value * 100).toFixed(0)}%`; };
   const result = results[shown] ?? null;
+  // Saved segment: the same whole-clip computation as an uploaded video, for its CSV export (side-view samples only).
+  const [resultPelvic, setResultPelvic] = useState<Map<number, PelvicPoint> | null>(null);
+  useEffect(() => {
+    setResultPelvic(null);
+    // Never during live measurement: the whole-clip pass would compete with the camera loop.
+    if (!result || live || !pelvicWeights || pelvicWeights === 'error') return;
+    const W = result.metadata.sourceWidthPx, H = result.metadata.sourceHeightPx;
+    // Saved segment: fixed camera, so use the majority view of the segment (like an uploaded clip).
+    const views = result.samples.map(x => classifyView(x.landmarks, W, H)).filter(v => v !== null);
+    if (!views.length || views.filter(v => v === 'side').length < 0.6 * views.length) return;
+    const ctl = new AbortController();
+    void sessionPelvicTiltAsync(result.samples, pelvicWeights, body, () => true, ctl.signal).then(m => { if (m) setResultPelvic(m); });
+    return () => ctl.abort();
+  }, [result, live, pelvicWeights, body]);
   const recordings = store.recordings;
   const resultLink = result ? store.links[result.metadata.sessionId] : undefined;
   const resultRec = resultLink ? recordings.find(r => r.id === resultLink.recordingId) : undefined;
@@ -447,7 +490,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis 
           return <Metric key={s} name={`${s === 'left' ? '左' : '右'}膝彎曲`} value={showClinicalFlexion(f)} note={angle?.valid ? '站直約 0°，蹲越低數字越大' : '尚未量到'}>
             <p>膝彎曲（臨床習慣：站直 0°、彎曲為正、過伸為負）：側面拍攝時依個案面向分正負，其他拍攝角度不分正負（= 180° − 膝角）。數值：{clinicalFlexionDetail(f)}。膝角 = 髖–膝–踝在膝蓋的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定屈曲 proxy：{angle?.valid ? `${flexionProxy(angle)!.toFixed(1)}°` : 'N/A'}</p><p>本段有效比例：{pct(s)}</p></Metric>;
         })}
-      </div></div></div></div>
+      </div>{live && livePelvic?.side && <div className="measurements"><PelvicMetric point={livePelvic.point} state={pelvicWeights === 'error' ? 'error' : 'ready'} body={body} onBody={onBody} /></div>}</div></div></div>
       {live && recent.length > 1 && <><p className="muted small">最近 15 秒膝彎曲曲線（看不清楚的時間點會斷開，不補線）。</p><AngleChart samples={recent} side={side} timeMs={recent.at(-1)!.sourceTimeMs} size={size} /></>}
     </section>
     <section className="card" aria-labelledby="live-saved-title"><div className="card-head"><h2 id="live-saved-title">已保存的量測段與匯出</h2>
@@ -470,9 +513,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis 
         <AngleChart samples={result.samples} side={side} size={{ width: result.metadata.sourceWidthPx, height: result.metadata.sourceHeightPx }} timeMs={playMs === null ? (result.samples.at(-1)?.sourceTimeMs ?? 0) : Math.min(Math.max(playMs, 0), result.samples.at(-1)?.sourceTimeMs ?? 0)} />
         {resultLift && resultLast && <Skeleton3D sample={resultLast} points={resultLift.poses.get(resultLast.sampleIndex)} note={calibrationNote(resultLift.context)} pitchText={pitchLabel(result.cameraPitch)} uprightDeg={resultLift.uprightDeg} />}
         <div className="actions">
-          <button className="secondary" onClick={() => downloadFile(`knee-live-${result.metadata.sessionId}.csv`, toCsv(result), 'text/csv;charset=utf-8')}>下載 CSV</button>
+          <button className="secondary" onClick={() => downloadFile(`knee-live-${result.metadata.sessionId}.csv`, toCsv(result, resultPelvic ? { pelvic: resultPelvic, body } : undefined), 'text/csv;charset=utf-8')}>下載 CSV</button>
           <button className="secondary" onClick={() => downloadFile(`research-live-${result.metadata.sessionId}.json`, JSON.stringify(result, null, 2), 'application/json')}>下載研究 JSON（含 landmarks）</button>
-        </div>
+        {live && <p className="muted small">鏡頭開著時下載的 CSV 不含骨盆前傾變化（停止鏡頭後才計算，避免拖慢即時量測）。</p>}</div>
         {resultLink && !resultRec && <p className="muted small">這一段所屬的錄影已釋放（只保留最近 {MAX_RECORDINGS} 次開鏡頭的錄影），角度資料仍可下載。</p>}
         {resultRec?.status === 'recording' && <p className="muted small">鏡頭還在錄影，按「停止」關閉鏡頭後就能播放這一段。</p>}
         {resultRec?.status === 'processing' && <p className="muted small">影片處理中…</p>}

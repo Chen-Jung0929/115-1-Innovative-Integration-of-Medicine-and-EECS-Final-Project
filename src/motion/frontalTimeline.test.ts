@@ -44,6 +44,8 @@ describe('frontal timeline over analysed samples', () => {
     const t = frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, pose())).concat([6, 7, 8, 9, 10].map(i => at(i, stepped()))), 100, 100);
     expect(t[5]!.baseline.state).toBe('locked');
     expect(t[10]!.baseline.state).toBe('searching'); // feet moved > 0.35 hip widths for ≥ 600 ms
+    expect(t[6]!.footAway).toBe(true); // ADR-102: old position drawn faded while waiting
+    expect(t[5]!.footAway).toBe(false);
     expect(t[10]!.calibration).toBeNull();
     expect(t.slice(6).flatMap(f => f.cues).some(c => c.id === 'shift' || c.id === 'head')).toBe(false);
   });
@@ -156,11 +158,16 @@ describe('side view in the timeline', () => {
     expect(t[5]!.sidePlumb!.shoulder.valid).toBe(true);
     expect(t[6]!.sideCalibration).toBe('whole-video');
     expect(t[6]!.sidePlumb!.shoulder.invalidReasons).toEqual(['baseline-pending']); // 2 px / 15 px = 0.13 shank
+    // ADR-102: the overlay draws the line faded while the foot is off it.
+    expect(t[5]!.sideFootAway).toBe(false);
+    expect(t[6]!.sideFootAway).toBe(true);
   });
   it('side baseline: the foot moving pauses the offsets, relocks at the new place, never falls back to the whole-video line', () => {
     const t = frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, sidePose())).concat([6, 7, 8, 9, 10, 11, 12, 13, 14].map(i => at(i, moved(.05)))), 100, 100);
     expect(t[5]!.sideBaseline).toMatchObject({ state: 'locked', x: 50 });
     expect(t[6]!.sideBaseline.x).toBe(50); // 5 px = 0.33 shank away, waiting out 600 ms
+    expect(t[6]!.sideFootAway).toBe(true); // ADR-102: drawn faded as the old position
+    expect(t[9]!.sideFootAway).toBe(false); // searching: no line at all
     expect(t[6]!.sidePlumb!.shoulder.invalidReasons).toEqual(['baseline-pending']);
     expect(t[9]!.sideBaseline.state).toBe('searching');
     expect(t[9]!.sideCalibration).toBeNull();
