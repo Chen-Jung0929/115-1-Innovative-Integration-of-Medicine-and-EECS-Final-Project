@@ -25,6 +25,8 @@ build 仍有 bundle 大小警告。原始觀測、無效原因、模型 hash、�
 
 新增（feature/squat-angles）：髖角、上身（軀幹）前傾、膝蓋對腳尖線（膝蓋內夾）三項暫定 2D 指標，見下方「深蹲姿勢指標」及 [迭代紀錄](docs/updates/iteration-13-squat-posture-metrics.md)。
 
+新增（第 31 輪，ADR-101）：側面拍攝的深蹲多一個**「骨盆前傾變化（相對站直，試驗）」**：+ = 比站直時更往前傾、− = 往後捲；只顯示變化、不顯示骨盆本身的角度（與動捕比對 3 人，變化平均誤差約 4.6°）。可在卡片的「怎麼算？」填身高體重（選填，影響很小）。正面的「骨盆線」改稱「髖線」（兩髖關節的連線）。見 [第 31 輪紀錄](docs/updates/iteration-31-pelvic-tilt-change.md)。
+
 新增（第 30 輪，ADR-100）：上傳影片改用 **Pose Landmarker Heavy**、即時鏡頭改用 **Full**（原本都是 Lite）；膝、髖彎曲改成**臨床習慣的有號角度**：站直 0°、彎曲為正，側面拍攝時伸直超過 0°（過伸）顯示為**負值**（正面、斜角不分正負）。研究資料仍存內角，CSV 多三欄有號值。見 [第 30 輪紀錄](docs/updates/iteration-30-heavy-model-signed-angles.md)與 [角度定義](docs/angle-definitions.md)。
 
 新增（第二版：醫學組正面檢查）：依 Movement analysis 講義在影片上畫點位、**基準線**（個案站直時的軀幹中線，站直約 1 秒後鎖定、不跟著身體晃；可切換成講義的兩腳跟中點）與兩肩線／髖線／腳尖線，偏離時出現白話提示；側面拍攝時自動改看膝蓋前移、上身前傾，並畫過外踝的側面基準線（講義 p.12），見下方「醫學組正面檢查」及 [迭代紀錄](docs/updates/iteration-15-frontal-checks.md)。
