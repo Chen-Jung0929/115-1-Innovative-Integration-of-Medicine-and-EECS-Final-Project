@@ -25,7 +25,7 @@ describe('frontal prompts (provisional thresholds)', () => {
   });
   it('pelvis tilt (p.10) and knee inside the toe line (p.11)', () => {
     const m = { ...neutral(), pelvisTilt: n(-6), kneeToe: { left: n(0.6), right: n(0.1) } };
-    expect(instantCues(m, squat).map(c => c.text)).toEqual(['髖線往右傾（兩側髖關節不等高）', '左膝往內，沒有對準腳尖']);
+    expect(instantCues(m, squat).map(c => c.text)).toEqual(['髖關節連線往右傾（兩側髖關節不等高）', '左膝往內，沒有對準腳尖']);
   });
   it('knee prompts wait until the person is actually squatting', () => {
     const m = { ...neutral(), kneeToe: { left: n(0.6), right: n(0.6) } };

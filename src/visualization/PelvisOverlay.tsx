@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { Sample } from '../domain/analysis';
-import { nearSide } from '../biomechanics/lateral';
+import { LATERAL_INDICES, nearSide } from '../biomechanics/lateral';
+import { sourcePoint, type Point } from '../biomechanics/knee';
 import { fitWorldToImage, project } from '../biomechanics/pelvisProjection';
 import type { PelvisWorld } from '../motion/pelvicTilt';
 
@@ -34,19 +35,69 @@ export function PelvisOverlay({ sample, pelvis, width, height }: { sample: Sampl
     }
     ctx.setLineDash([]);
     ctx.font = `600 ${Math.round(unit * 4.2)}px system-ui, sans-serif`; ctx.textBaseline = 'top';
-    // PSIS label below its point (the trunk-lean value sits above and behind it); ASIS label above its point (the
-    // knee-forward value sits below it, near the knee at the bottom of a squat). Both clamped inside the frame.
+    // Label placement (ADR-105): keep clear of the side-view labels FrontalOverlay draws (700 weight, 5 units, middle
+    // baseline): trunk lean beside the hip–shoulder midpoint and knee-forward beside the knee, both on the side the person faces, shoulder-vs-line centred
+    // above the shoulder, 「腳尖線」 above the toe, baseline texts along the top edge; and of both pelvis circles.
+    // Both labels are placed together: least overlap first, then closest to their own point, ASIS on the front side
+    // and PSIS on the back side preferred, and never on top of each other. A short leader line marks a far label.
     const fontPx = Math.round(unit * 4.2);
-    const text = (s: string, p: { x: number; y: number }, towardRight: boolean, above: boolean) => {
-      const w = ctx.measureText(s).width;
-      const x = Math.max(unit, Math.min(width - w - unit, towardRight ? p.x + unit * 2 : p.x - unit * 2 - w));
-      const y = above ? Math.max(unit, p.y - unit * 3.5 - fontPx) : Math.min(height - fontPx - unit, p.y + unit * 3.5);
-      ctx.textAlign = 'left'; ctx.lineWidth = unit * 1.2; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(s, x, y);
-      ctx.fillStyle = PELVIS_COLOR; ctx.fillText(s, x, y);
+    type Box = { x: number; y: number; w: number; h: number };
+    const m = unit; // keep about one unit of space between boxes
+    const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) + m - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) + m - Math.max(a.y, b.y));
+    const busy: Box[] = [];
+    const [S, H, K, Ank, E, T] = LATERAL_INDICES[near].map(i => { const q = sourcePoint(sample.landmarks, i, width, height); return typeof q === 'string' ? null : q; });
+    ctx.font = `700 ${Math.round(unit * 5)}px system-ui, sans-serif`;
+    const front = T && E ? (Math.sign(T.x - E.x) || 1) : 1; // same rule as FrontalOverlay's side labels
+    const valueBox = (text: string, x: number, yMid: number, align: 'left' | 'right' | 'center' = 'left') => {
+      const w = ctx.measureText(text).width, h = unit * 6.5;
+      const left = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
+      busy.push({ x: left - unit, y: yMid - h / 2, w: w + unit * 2, h });
     };
-    const asisRight = asis.x >= psis.x;
-    text('ASIS（估計）', asis, asisRight, true);
-    text('PSIS（估計）', psis, !asisRight, false);
+    if (H && S) valueBox('上身前傾 -00°', front > 0 ? Math.max(H.x, S.x) + unit * 4 : Math.min(H.x, S.x) - unit * 4, (H.y + S.y) / 2, front > 0 ? 'left' : 'right');
+    if (K) valueBox('膝超過腳尖 000%小腿長', K.x + front * unit * 5, K.y, front > 0 ? 'left' : 'right');
+    if (S) valueBox('肩在線前 000%小腿長', S.x, S.y - unit * 7, 'center');
+    if (T) valueBox('腳尖線', T.x + unit * 3, T.y - unit * 6);
+    for (const d of [S, H, K, Ank]) if (d) busy.push({ x: d.x - unit * 2.5, y: d.y - unit * 2.5, w: unit * 5, h: unit * 5 }); // joint dots
+    busy.push({ x: 0, y: 0, w: width, h: unit * 10 }); // 基準線（外踝）／舊位置 texts near the top edge
+    for (const c of [asis, psis]) busy.push({ x: c.x - unit * 3.4, y: c.y - unit * 3.4, w: unit * 6.8, h: unit * 6.8 });
+    ctx.font = `600 ${fontPx}px system-ui, sans-serif`; ctx.textBaseline = 'top';
+    const frontDir = asis.x >= psis.x ? 1 : -1;
+    const candidates = (s: string, p: Point): Box[] => {
+      const w = ctx.measureText(s).width, h = fontPx, out: Box[] = [];
+      for (const r of [unit * 4, unit * 8, unit * 12]) for (let k = 0; k < 12; k++) {
+        const a = k * Math.PI / 6, cx = p.x + Math.cos(a) * (r + w / 2), cy = p.y + Math.sin(a) * (r + h / 2);
+        out.push({ x: Math.max(unit, Math.min(width - w - unit, cx - w / 2)), y: Math.max(unit, Math.min(height - h - unit, cy - h / 2)), w, h });
+      }
+      return out;
+    };
+    const distTo = (b: Box, p: Point) => Math.hypot(Math.max(b.x - p.x, 0, p.x - b.x - b.w), Math.max(b.y - p.y, 0, p.y - b.y - b.h));
+    const cost = (b: Box, p: Point, wantDir: number) => {
+      const over = busy.reduce((sum, o) => sum + overlap(b, o), 0);
+      const wrongSide = Math.sign(b.x + b.w / 2 - p.x) === -wantDir ? unit * 6 : 0;
+      return over * 10 + distTo(b, p) + wrongSide;
+    };
+    const aC = candidates('ASIS（估計）', asis), pC = candidates('PSIS（估計）', psis);
+    let best: { a: Box; p: Box; c: number } | null = null;
+    for (const pb of pC) {
+      const pc = cost(pb, psis, -frontDir);
+      if (best && pc >= best.c) continue;
+      for (const ab of aC) {
+        const c = pc + cost(ab, asis, frontDir) + overlap(ab, pb) * 100;
+        if (!best || c < best.c) best = { a: ab, p: pb, c };
+      }
+    }
+    if (!best) return;
+    const draw = (s: string, b: Box, p: Point) => {
+      if (distTo(b, p) > unit * 4.5) {
+        const tx = Math.max(b.x, Math.min(b.x + b.w, p.x)), ty = Math.max(b.y, Math.min(b.y + b.h, p.y));
+        const d = Math.hypot(tx - p.x, ty - p.y), sx = p.x + (tx - p.x) / d * unit * 3.2, sy = p.y + (ty - p.y) / d * unit * 3.2;
+        ctx.lineWidth = unit * 1.4; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(tx, ty); ctx.stroke();
+        ctx.lineWidth = unit * 0.7; ctx.strokeStyle = PELVIS_COLOR; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(tx, ty); ctx.stroke();
+      }
+      ctx.textAlign = 'left'; ctx.lineWidth = unit * 1.2; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(s, b.x, b.y);
+      ctx.fillStyle = PELVIS_COLOR; ctx.fillText(s, b.x, b.y);
+    };
+    draw('PSIS（估計）', best.p, psis); draw('ASIS（估計）', best.a, asis);
   }, [sample, pelvis, width, height]);
   return <canvas ref={ref} width={width} height={height} className="frontal-layer" aria-label="估計的骨盆前後點（僅供看變化）" />;
 }

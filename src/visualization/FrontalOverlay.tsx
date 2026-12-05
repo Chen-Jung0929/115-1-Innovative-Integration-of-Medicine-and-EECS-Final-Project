@@ -57,6 +57,8 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
       const lat = frame.lateral;
       const [S, H, K, A, E, T] = LATERAL_INDICES[lat.side].map(i => pt(i));
       const kc = hot.has('side-knee') ? ALERT : TOE, tc = hot.has('side-trunk') ? ALERT : TRUNK;
+      // Value labels go on the side the person faces (heel → toe), so they never run back across the hip (ADR-105).
+      const front = T && E ? (Math.sign(T.x - E.x) || 1) : 1;
       // Side baseline: locked vertical through the near ankle (≈ lateral malleolus), drawn first so the body lines sit on top.
       const sb = frame.sideBaseline;
       if (sb.state === 'locked' && frame.sideFootAway) {
@@ -83,12 +85,12 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
         const len = Math.hypot(S.x - H.x, S.y - H.y);
         line(H, { x: H.x, y: H.y - len }, 'rgba(255,255,255,.9)', unit * 0.7, [unit * 2.5, unit * 2]);
         line(H, S, tc, unit * 1.2);
-        if (lat.trunkLean.valid) label(`上身前傾 ${Math.round(lat.trunkLean.value)}°`, { x: Math.max(H.x, S.x) + unit * 4, y: (H.y + S.y) / 2 }, tc);
+        if (lat.trunkLean.valid) label(`上身前傾 ${Math.round(lat.trunkLean.value)}°`, { x: front > 0 ? Math.max(H.x, S.x) + unit * 4 : Math.min(H.x, S.x) - unit * 4, y: (H.y + S.y) / 2 }, tc, front > 0 ? 'left' : 'right');
       }
       if (A && K) line(A, K, 'rgba(255,255,255,.75)', unit * 0.8);
       if (K && lat.kneeForward.valid) {
         const v = lat.kneeForward.value;
-        label(v > 0 ? `膝超過腳尖 ${Math.round(v * 100)}%小腿長` : '膝在腳尖後方', { x: K.x + unit * 5, y: K.y }, kc);
+        label(v > 0 ? `膝超過腳尖 ${Math.round(v * 100)}%小腿長` : '膝在腳尖後方', { x: K.x + front * unit * 5, y: K.y }, kc, front > 0 ? 'left' : 'right');
       }
       for (const q of [S, H, A, E]) if (q) dot(q, '#fff', unit * 1.6);
       if (K) dot(K, hot.has('side-knee') ? ALERT : '#fff', unit * 2.2);
@@ -114,7 +116,7 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
       const [s1, s2] = tilted(f.shoulderMid, Math.atan2(f.ls.y - f.rs.y, Math.abs(f.ls.x - f.rs.x)) * 180 / Math.PI, half(f.ls, f.rs), f.leftDir);
       const sc = hot.has('shoulder') ? ALERT : LINE; line(s1, s2, sc, unit); label('肩線', { x: sideX(s1, s2), y: f.shoulderMid.y }, sc);
       const [p1, p2] = tilted(f.hipMid, Math.atan2(f.lh.y - f.rh.y, Math.abs(f.lh.x - f.rh.x)) * 180 / Math.PI, half(f.lh, f.rh), f.leftDir);
-      const pc = hot.has('pelvis') ? ALERT : LINE; line(p1, p2, pc, unit); label('髖線', { x: sideX(p1, p2), y: f.hipMid.y }, pc);
+      const pc = hot.has('pelvis') ? ALERT : LINE; line(p1, p2, pc, unit); label('髖關節連線', { x: sideX(p1, p2), y: f.hipMid.y }, pc);
       const tc = hot.has('trunk') ? ALERT : TRUNK; line(f.hipMid, f.shoulderMid, tc, unit, [unit * 3, unit * 2]);
       dot(f.shoulderMid, LINE); // ≈ 胸骨上緣
       dot(f.hipMid, LINE); // ≈ 恥骨聯合
@@ -188,7 +190,7 @@ export function FrontalLegend({ view, oldBaseline = false, pelvis = false }: { v
   const items: [string, string, boolean][] = view === 'side' ? [
     ['基準線（過外踝，站直時鎖定）', BASE, false], ['腳尖鉛垂線（看膝蓋有沒有超過）', TOE, true], ['軀幹（髖→肩）', TRUNK, false], ['垂直參考線／小腿', '#ffffff', true], ['超過門檻（看提示）', ALERT, false],
   ] : [
-    ['基準線（站直時的身體中線）', BASE, false], ['肩線／髖線', LINE, false], ['站直時的肩線／髖線', '#ffffff', true],
+    ['基準線（站直時的身體中線）', BASE, false], ['肩線／髖關節連線', LINE, false], ['站直時的肩線／髖關節連線', '#ffffff', true],
     ['軀幹', TRUNK, true], ['腳尖鉛垂線', TOE, true], ['偏離（看提示）', ALERT, false],
   ];
   if (pelvis) items.push([PELVIS_LEGEND, PELVIS_COLOR, true]);

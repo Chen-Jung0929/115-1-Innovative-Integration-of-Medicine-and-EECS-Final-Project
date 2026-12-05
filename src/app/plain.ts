@@ -55,7 +55,7 @@ export const showClinicalFlexion = (f: ClinicalFlexion | null | undefined): stri
   return r === 0 ? '0°' : r < 0 ? `−${-r}°` : `${r}°`;
 };
 /** One line under the knee / hip cards (ADR-100). No new cue or threshold: only how to read a negative value. */
-export const SIGNED_FLEXION_HELP = '膝、髖彎曲：側面拍攝時，伸直超過 0°（過伸）顯示為負值；接近 0° 的小負值在模型誤差內，持續出現才視為真的過伸。';
+export const SIGNED_FLEXION_HELP = '膝、髖彎曲：側面拍攝時，伸直超過 0°（過伸）顯示為負值；接近 0° 的小負值在模型誤差內。膝持續出現負值才視為真的過伸；髖角是大腿相對上身（肩到髖）的角度，站直時上身往後仰也會變成負值，不一定是髖過伸。';
 /** Live page has only knee readouts. */
 export const SIGNED_KNEE_HELP = '膝彎曲：側面拍攝時，伸直超過 0°（過伸）顯示為負值；接近 0° 的小負值在模型誤差內，持續出現才視為真的過伸。';
 /** Shown instead when the displayed values are not signed (frontal / oblique / facing unknown): no negative values there. */
