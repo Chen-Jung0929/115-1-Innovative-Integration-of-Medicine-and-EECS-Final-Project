@@ -105,7 +105,7 @@ export const SIDE_PLUMB_INDICES = {
   right: { ear: 8, shoulder: 12, hip: 24, knee: 26, ankle: 28, heel: 30, toe: 32 },
 } as const;
 
-/** Near-side ankle (≈ lateral malleolus), shank length and forward direction (+1 = toes toward +x), or why not. */
+/** Near-side MediaPipe ankle point (stand-in for the lateral malleolus, ~2 cm anterior in a true side view), shank length and forward direction (+1 = toes toward +x), or why not. */
 export function sideAnchor(landmarks: readonly Landmark[], width: number, height: number, side: 'left' | 'right'): { ankle: Point; shank: number; forward: number } | InvalidReason {
   const i = SIDE_PLUMB_INDICES[side];
   const p = sourcePoints(landmarks, [i.knee, i.ankle, i.heel, i.toe], width, height);

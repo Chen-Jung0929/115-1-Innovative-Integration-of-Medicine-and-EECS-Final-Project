@@ -44,7 +44,7 @@ export const OBLIQUE_MIN_SHOULDER_RATIO = LATERAL_POLICY.sideMaxRatio;
 export const OBLIQUE_SPLIT_RATIO = (LATERAL_POLICY.sideMaxRatio + LATERAL_POLICY.frontalMinRatio) / 2;
 /**
  * Side-view baseline lock (side-ankle-baseline-lock-v1, 2026-11-24 team decision): a vertical line through the
- * near ankle (≈ lateral malleolus) locked like the frontal line — near knee straight (flexion proxy ≤ 20°)
+ * near MediaPipe ankle point, a stand-in for the lateral malleolus (~2 cm anterior in a true side view) locked like the frontal line — near knee straight (flexion proxy ≤ 20°)
  * and ankle still for about a second; redrawn only when the foot clearly moves. In this policy the
  * "HipWidths" fields are measured in SHANK lengths (≈ 2 hip widths): lock tolerance 0.08 (frontal 0.15),
  * relock distance 0.2 (frontal 0.35). Provisional.
@@ -83,7 +83,7 @@ export interface FrontalFrame {
   approximate: boolean;
   /** The line was drawn before but the feet moved or tracking paused: waiting for a new standing lock. */
   relocking: boolean;
-  /** Side view only: vertical line through the near ankle (≈ lateral malleolus); 'searching' otherwise. */
+  /** Side view only: vertical line through the near MediaPipe ankle point, a stand-in for the lateral malleolus (~2 cm anterior in a true side view); 'searching' otherwise. */
   sideBaseline: BaselineState;
   /** Side view: the near foot has left the locked side baseline; the line is kept only as the old position (ADR-102). */
   sideFootAway: boolean;

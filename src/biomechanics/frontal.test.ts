@@ -21,7 +21,7 @@ describe('handout p.5 landmarks', () => {
     const p = frontal(); p[30] = v(.58, .95, .2);
     expect(heelMidpoint(p, 200, 100)).toBe('low-confidence');
   });
-  it('head point is the eye midpoint (≈ 眉心), falling back to the nose', () => {
+  it('head point is the eye midpoint (left–right stand-in for 眉心), falling back to the nose', () => {
     expect(headPoint(frontal(), 100, 100)).toEqual({ x: 50, y: 10 });
     const p = frontal(); p[2] = v(.48, .1, .1); p[0] = v(.25, .12);
     expect(headPoint(p, 100, 100)).toEqual({ x: 25, y: 12 });

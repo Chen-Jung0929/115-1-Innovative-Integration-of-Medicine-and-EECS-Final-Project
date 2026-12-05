@@ -58,7 +58,7 @@ export function PelvisOverlay({ sample, pelvis, width, height }: { sample: Sampl
     if (S) valueBox('肩在線前 000%小腿長', S.x, S.y - unit * 7, 'center');
     if (T) valueBox('腳尖線', T.x + unit * 3, T.y - unit * 6);
     for (const d of [S, H, K, Ank]) if (d) busy.push({ x: d.x - unit * 2.5, y: d.y - unit * 2.5, w: unit * 5, h: unit * 5 }); // joint dots
-    busy.push({ x: 0, y: 0, w: width, h: unit * 10 }); // 基準線（外踝）／舊位置 texts near the top edge
+    busy.push({ x: 0, y: 0, w: width, h: unit * 10 }); // 基準線（腳踝）／舊位置 texts near the top edge
     for (const c of [asis, psis]) busy.push({ x: c.x - unit * 3.4, y: c.y - unit * 3.4, w: unit * 6.8, h: unit * 6.8 });
     ctx.font = `600 ${fontPx}px system-ui, sans-serif`; ctx.textBaseline = 'top';
     const frontDir = asis.x >= psis.x ? 1 : -1;

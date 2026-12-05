@@ -24,7 +24,7 @@ export const CUE_POLICY = {
   kneeForwardShank: 0.6,
   /** Side view trunk forward lean vs vertical, degrees. */
   trunkForwardDeg: 45,
-  /** Side view: shoulder in front of the ankle (lateral malleolus) baseline, in shank lengths, while squatting. */
+  /** Side view: shoulder in front of the ankle-point baseline, in shank lengths, while squatting. */
   sideShoulderForwardShank: 0.4,
   // --- ADR-098: filled from the literature (SOMA 2025, FMS overhead squat). 暫定, PT review pending. ---
   // Only checks that had no threshold before; none of the values above were changed.
@@ -89,7 +89,7 @@ export function instantCues(m: FrontalMetrics, kneeFlexionDeg: { left: number | 
   }
   if (head !== null && !headFromTrunk) cues.push({ id: 'head', page: 7, text: `頭偏離中線（往${side(head)}）`, parts: ['head'] });
   if (shoulder !== null && !shoulderFromTrunk) cues.push({ id: 'shoulder', page: 8, text: `${shoulder > 0 ? '左' : '右'}肩比較低（兩肩不平）`, parts: ['shoulder'] });
-  if (over(m.shift, p.shiftHipWidths) && trunk === null) cues.push({ id: 'shift', page: 9, text: `重心往${side(m.shift.value!)}偏`, parts: ['trunk'] });
+  if (over(m.shift, p.shiftHipWidths) && trunk === null) cues.push({ id: 'shift', page: 9, text: `骨盆往${side(m.shift.value!)}偏`, parts: ['trunk'] });
   return cues;
 }
 
@@ -102,15 +102,15 @@ export function lateralCues(m: LateralMetrics, nearKneeFlexionDeg: number | null
   const bottom = deepEnough(m, p) || (nearKneeFlexionDeg !== null && nearKneeFlexionDeg >= p.trunkTibiaMinKneeFlexionDeg);
   if (bottom && m.trunkLean.valid && m.tibiaLean.valid && m.trunkLean.value - m.tibiaLean.value > p.trunkTibiaMarginDeg)
     cues.push({ id: 'trunk-tibia', page: 12, source: 'literature-soma-2025', text: '上身比小腿更往前倒（上身應與小腿大致平行）', parts: ['side-trunk'] });
-  // Shoulder far in front of the ankle baseline = weight shifted forward (merged with the lean for display: mergeSideCues).
-  if (bent && plumb && plumb.shoulder.valid && plumb.shoulder.value > p.sideShoulderForwardShank) cues.push({ id: 'side-forward', page: 12, text: '重心偏前（肩膀超過外踝基準線太多）', parts: ['side-plumb'] });
+  // Shoulder far in front of the ankle baseline = upper body too far forward (merged with the lean for display: mergeSideCues).
+  if (bent && plumb && plumb.shoulder.valid && plumb.shoulder.value > p.sideShoulderForwardShank) cues.push({ id: 'side-forward', page: 12, text: '肩膀比腳踝線前面很多（上身太往前）', parts: ['side-plumb'] });
   if (nearKneeFlexionDeg !== null && nearKneeFlexionDeg >= p.kneeMinFlexionDeg && m.kneeForward.valid && m.kneeForward.value > p.kneeForwardShank)
     cues.push({ id: 'knee-forward', page: 12, text: '膝蓋超過腳尖太多', parts: ['side-knee'] });
   return cues;
 }
 
 /**
- * Leaning too far forward is the usual cause of the weight shifting forward, so when both debounced side
+ * Leaning too far forward is the usual cause of the shoulder being far in front of the ankle line, so when both debounced side
  * prompts are shown they become one (same idea as the frontal cause merging). Applied AFTER debouncing so
  * each condition keeps its own hold timer.
  */
@@ -119,7 +119,7 @@ export function mergeSideCues(cues: readonly Cue[]): Cue[] {
   let out = cues.some(c => c.id === 'trunk-forward') ? cues.filter(c => c.id !== 'trunk-tibia') : [...cues];
   const lean = out.find(c => c.id === 'trunk-forward' || c.id === 'trunk-tibia'), fwd = out.find(c => c.id === 'side-forward');
   if (!lean || !fwd) return out;
-  const text = lean.id === 'trunk-forward' ? '上身前傾太多（肩膀超過基準線，重心偏前）' : '上身比小腿更往前倒（肩膀超過基準線，重心偏前）';
+  const text = lean.id === 'trunk-forward' ? '上身前傾太多（肩膀也超過腳踝線很多）' : '上身比小腿更往前倒（肩膀也超過腳踝線很多）';
   out = out.filter(c => c !== fwd).map(c => c === lean ? { ...lean, text, parts: ['side-trunk', 'side-plumb'] } : c);
   return out;
 }

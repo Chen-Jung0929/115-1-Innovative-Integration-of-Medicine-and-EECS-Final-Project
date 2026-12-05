@@ -59,7 +59,7 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
       const kc = hot.has('side-knee') ? ALERT : TOE, tc = hot.has('side-trunk') ? ALERT : TRUNK;
       // Value labels go on the side the person faces (heel → toe), so they never run back across the hip (ADR-105).
       const front = T && E ? (Math.sign(T.x - E.x) || 1) : 1;
-      // Side baseline: locked vertical through the near ankle (≈ lateral malleolus), drawn first so the body lines sit on top.
+      // Side baseline: locked vertical through the near MediaPipe ankle point, a stand-in for the lateral malleolus (~2 cm anterior in a true side view), drawn first so the body lines sit on top.
       const sb = frame.sideBaseline;
       if (sb.state === 'locked' && frame.sideFootAway) {
         line({ x: sb.x, y: 0 }, { x: sb.x, y: Math.min(height, sb.heelY + unit * 8) }, OLD_BASE, unit * 0.9, [unit * 3, unit * 2.5]);
@@ -68,7 +68,7 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
         const bc = hot.has('side-plumb') ? ALERT : BASE;
         // Prompted: thicker, so the alert reads even though the alert red is close to the line red.
         line({ x: sb.x, y: 0 }, { x: sb.x, y: Math.min(height, sb.heelY + unit * 8) }, bc, hot.has('side-plumb') ? unit * 2 : unit * 1.1);
-        label('基準線（外踝）', { x: sb.x + unit * 3, y: unit * 6 }, bc);
+        label('基準線（腳踝）', { x: sb.x + unit * 3, y: unit * 6 }, bc);
         const ear = pt(SIDE_PLUMB_INDICES[lat.side].ear);
         if (ear) dot(ear, '#fff', unit * 1.6);
         const sh = frame.sidePlumb?.shoulder;
@@ -118,8 +118,8 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
       const [p1, p2] = tilted(f.hipMid, Math.atan2(f.lh.y - f.rh.y, Math.abs(f.lh.x - f.rh.x)) * 180 / Math.PI, half(f.lh, f.rh), f.leftDir);
       const pc = hot.has('pelvis') ? ALERT : LINE; line(p1, p2, pc, unit); label('髖關節連線', { x: sideX(p1, p2), y: f.hipMid.y }, pc);
       const tc = hot.has('trunk') ? ALERT : TRUNK; line(f.hipMid, f.shoulderMid, tc, unit, [unit * 3, unit * 2]);
-      dot(f.shoulderMid, LINE); // ≈ 胸骨上緣
-      dot(f.hipMid, LINE); // ≈ 恥骨聯合
+      dot(f.shoulderMid, LINE); // left–right stand-in for 胸骨上緣 (height not verified; ~1–4 cm below sternum markers in mocap)
+      dot(f.hipMid, LINE); // left–right stand-in for 恥骨聯合 (height not verified)
     }
     // Toe plumb lines (handout p.11): vertical through each toe up to above the knee.
     for (const [toe, knee, part] of [[L.leftToe, L.leftKnee, 'knee-left'], [L.rightToe, L.rightKnee, 'knee-right']] as const) {
@@ -188,7 +188,7 @@ export function linesDrawn(frame: FrontalFrame | undefined): boolean {
 /** Colour key for the frontal overlay. */
 export function FrontalLegend({ view, oldBaseline = false, pelvis = false }: { view: FrontalFrame['view'] | undefined; oldBaseline?: boolean; pelvis?: boolean }) {
   const items: [string, string, boolean][] = view === 'side' ? [
-    ['基準線（過外踝，站直時鎖定）', BASE, false], ['腳尖鉛垂線（看膝蓋有沒有超過）', TOE, true], ['軀幹（髖→肩）', TRUNK, false], ['垂直參考線／小腿', '#ffffff', true], ['超過門檻（看提示）', ALERT, false],
+    ['基準線（過腳踝點，約在外踝前方；站直時鎖定）', BASE, false], ['腳尖鉛垂線（看膝蓋有沒有超過）', TOE, true], ['軀幹（髖→肩）', TRUNK, false], ['垂直參考線／小腿', '#ffffff', true], ['超過門檻（看提示）', ALERT, false],
   ] : [
     ['基準線（站直時的身體中線）', BASE, false], ['肩線／髖關節連線', LINE, false], ['站直時的肩線／髖關節連線', '#ffffff', true],
     ['軀幹', TRUNK, true], ['腳尖鉛垂線', TOE, true], ['偏離（看提示）', ALERT, false],

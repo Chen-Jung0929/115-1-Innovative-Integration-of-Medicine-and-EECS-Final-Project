@@ -16,7 +16,7 @@ export const CHART_METRICS: Record<ChartMetric, { label: string; aria: string; a
   hip3d: { label: '髖彎曲（3D 骨架，試驗）', aria: '左右髖 3D 骨架彎曲角時間曲線（試驗）；無效取樣為斷點', axis: '彎曲（°，3D 骨架）', domain: [0, FLEX_MAX], bilateral: true },
   trunkLean: { label: '上身（軀幹）前傾', aria: '上身（軀幹）前傾角時間曲線；無效取樣為斷點', axis: '與垂直線夾角（°）', domain: [0, 90], bilateral: false },
   pelvicTilt: { label: '骨盆前傾變化（相對站直，試驗）', aria: '骨盆前傾相對站直時的變化時間曲線（試驗，只在正側面拍攝）；+ = 更往前傾，− = 往後捲；無效取樣為斷點', axis: '相對站直（°，+ 前傾）', domain: ['auto', 'auto'], bilateral: false },
-  kneeToe: { label: '膝蓋對腳尖線（膝蓋內夾）', aria: '左右膝相對腳尖鉛垂線位置時間曲線；無效取樣為斷點', axis: '骨盆寬（+ = 膝在內側）', domain: ['auto', 'auto'], bilateral: true },
+  kneeToe: { label: '膝蓋對腳尖線（膝蓋內夾）', aria: '左右膝相對腳尖鉛垂線位置時間曲線；無效取樣為斷點', axis: '髖寬（+ = 膝在內側）', domain: ['auto', 'auto'], bilateral: true },
 };
 /** Source frame size for the signed flexion (aspect-corrected pixels). */
 export interface SourceSize { width: number; height: number }
