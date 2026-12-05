@@ -36,15 +36,15 @@ export const FRONTAL_LANDMARKS = {
 } as const;
 
 export interface FrontalMetrics {
-  /** Head (eye midpoint ≈ 眉心, else nose) offset from the baseline, in hip widths. p.7 */
+  /** Head (eye midpoint, else nose; stands in for 眉心 left–right only — it sits below the glabella) offset from the baseline, in hip widths. p.7 */
   head: ScalarValue;
-  /** Shoulder line tilt in degrees; + = left shoulder lower. p.8 (shoulder joint ≈ acromion) */
+  /** Shoulder line tilt in degrees; + = left shoulder lower. p.8 (MediaPipe shoulder ≈ shoulder-joint level, ~5–6 cm below the acromion in mocap; fine for tilt, not an acromion point) */
   shoulderTilt: ScalarValue;
   /** Hip-mid→shoulder-mid vs image vertical, degrees; + = leaning to the left. p.9 */
   trunkSide: ScalarValue;
   /** Pelvis midpoint offset from the baseline in hip widths (horizontal shift). p.9 */
   shift: ScalarValue;
-  /** Hip-joint line tilt in degrees; + = left side lower. p.10 (hip joints ≈ ASIS line) */
+  /** Hip-joint line tilt in degrees; + = left side lower. p.10 (MediaPipe hips ≈ hip-joint level; NOT the ASIS line, which sits ~8–14 cm higher in mocap) */
   pelvisTilt: ScalarValue;
   /** Knee vs toe plumb line in hip widths; + = medial (inside). p.11, from posture.ts. */
   kneeToe: { left: ScalarValue; right: ScalarValue };
@@ -112,7 +112,7 @@ export function shinTilt(landmarks: readonly Landmark[], side: 'left' | 'right',
   return ok(Math.atan2((K.x - A.x) * medial, up) * DEG);
 }
 
-/** Head reference point: eye midpoint (≈ 眉心) when both eyes are reliable, otherwise the nose. */
+/** Head reference point: eye midpoint (left–right stand-in for 眉心) when both eyes are reliable, otherwise the nose. */
 export function headPoint(landmarks: readonly Landmark[], width: number, height: number): Point | InvalidReason {
   const eyes = sourcePoints(landmarks, [FRONTAL_LANDMARKS.leftEye, FRONTAL_LANDMARKS.rightEye], width, height);
   if (typeof eyes !== 'string') return mid(eyes[0]!, eyes[1]!);

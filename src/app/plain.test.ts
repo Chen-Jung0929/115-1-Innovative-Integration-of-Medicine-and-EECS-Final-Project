@@ -117,3 +117,14 @@ describe('framing hints on tracked frames and the knee-to-toe note', () => {
     expect(kneeToeNote(missing('out-of-frame'), 'frontal', true, { cause: 'feet-cut', blocking: false, locked: false, text: '' })).toBe('腳沒有完整入鏡');
   });
 });
+
+describe('ADR-100 signed flexion display', () => {
+  it('shows a real minus sign, never "-0°", and N/A when invalid', async () => {
+    const { showClinicalFlexion, clinicalFlexionDetail } = await import('./plain');
+    expect(showClinicalFlexion({ valueDeg: -5.2, signed: true, definition: 'knee-flexion-clinical-signed-v1' })).toBe('−5°');
+    expect(showClinicalFlexion({ valueDeg: -0.4, signed: true, definition: 'knee-flexion-clinical-signed-v1' })).toBe('0°');
+    expect(showClinicalFlexion({ valueDeg: 89.6, signed: true, definition: 'knee-flexion-clinical-signed-v1' })).toBe('90°');
+    expect(showClinicalFlexion(null)).toBe('N/A');
+    expect(clinicalFlexionDetail({ valueDeg: 5, signed: false, definition: 'knee-flexion-proxy-180-minus-interior-v1' })).toContain('不分正負');
+  });
+});

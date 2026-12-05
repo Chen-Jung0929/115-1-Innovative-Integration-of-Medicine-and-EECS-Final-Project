@@ -11,11 +11,14 @@
 
 ## Model selection
 
-預設官方候選：Google Pose Landmarker Lite，float16，asset version 1。
-官方 URL：
-https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task
+預設官方模型（ADR-100，取代 Lite 預設）：Google Pose Landmarker，float16，asset version 1。
+- 上傳影片（analyze.ts、compare.ts）：**Heavy**（30,664,242 bytes，SHA-256 `64437af8…fcbc7b`）
+  https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task
+- 即時鏡頭（LivePanel.tsx）：**Full**（9,398,198 bytes，SHA-256 `5134a3aa…9011b1`）
+  https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task
+- 第 29 輪以前的預設：Lite（5,777,746 bytes，SHA-256 `59929e1d…690d574a`），只用於重現舊結果（以本機 .task 選取）。
 
-順序：明確選取本機 File → 本站 BASE_URL + models/pose_landmarker_lite.task →
+順序（每種模型各自快取）：明確選取本機 File（兩種輸入都用它）→ 本站 BASE_URL + models/pose_landmarker_{heavy|full}.task →
 固定版本的 Google 官方 URL。啟動分析才讀取模型，影片與鏡頭皆預設允許下載。
 404 或 SPA 的 HTML fallback 判為不存在；403／其他部署錯誤不偷偷 fallback。
 檔案限 50 MB；讀取內容計算 SHA-256 並記錄於每次 session。hash 表示內容識別，
@@ -28,7 +31,7 @@ https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_
 模型檔缺失不影響網頁啟動、選片與播放；分析提供可恢復的明確錯誤。
 模型與 WASM 同站點時不需外部連線。未啟用 service worker，不保證關閉伺服器後仍能開啟網站。
 「離線」是本地檔案分析，非 PWA 離線安裝承諾。自動下載只傳模型 GET，
-不傳影片、landmarks 或量測值。頁面的 connect-src 限制外部連線至固定模型網址，阻擋套件內建的紀錄端點。
+不傳影片、landmarks 或量測值。頁面的 connect-src 限制外部連線至固定的三個模型網址（Heavy、Full、Lite），阻擋套件內建的紀錄端點。
 如把模型放 public，build 會複製到 dist，發布靜態站點前須先確認模型再分發條款。
 
 ## 0.3.0 follow-up（2026-11-17）
