@@ -1,0 +1,6 @@
+# Local only: never commit videos, landmarks, model files or results made from participant data.
+cache/
+models/
+demo_data/
+outputs/
+outputs_*/
