@@ -1,0 +1,123 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob:">
+<title>深蹲｜正面與側面動作對齊</title>
+<style>
+:root{color-scheme:light;font:16px system-ui,sans-serif;color:#14293a;background:#edf4f5}*{box-sizing:border-box}body{margin:0}main{max-width:1120px;margin:auto;padding:34px 22px 60px}header{margin-bottom:22px}h1{margin:.25em 0;font-size:clamp(1.8rem,5vw,3.1rem);letter-spacing:-.045em}h2{margin:0 0 12px;font-size:1.2rem}p{line-height:1.6;margin:.5em 0}.eyebrow{color:#00665f;font-weight:700}.hint,.file-status{color:#405665}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}section{background:white;border:1px solid #cbdada;border-radius:15px;padding:16px}video{width:100%;display:block;aspect-ratio:16/9;background:#112736;margin:12px 0;border-radius:8px;object-fit:contain}input[type=file]{max-width:100%}button{font:inherit;font-size:.93rem;padding:7px 10px;border:1px solid #799b9a;border-radius:8px;background:#f3fbfa;color:#143f3c;cursor:pointer}button[aria-pressed=true]{background:#00665f;color:white}button:disabled,input:disabled{opacity:.52;cursor:not-allowed}button:focus-visible,input:focus-visible{outline:3px solid #216fa0;outline-offset:2px}.row{display:flex;flex-wrap:wrap;gap:7px;align-items:center}.sync{margin-top:16px}.bar{display:flex;align-items:center;gap:12px}input[type=range]{width:100%;accent-color:#00665f}.mode{margin-top:10px;color:#6d4100}.stamp{font-variant-numeric:tabular-nums}.measure{min-height:1.55em}@media(max-width:720px){.grid{grid-template-columns:1fr}}
+</style></head><body><main>
+<header><div class="eyebrow">桌面原型 · 單次深蹲 · BB v0.1</div><h1>同一個動作階段，兩個視角</h1><p>各選一支正面與側面原片，在每支標出<b>開始下蹲、最低點、回到站姿</b>。拖動共同進度，程式會把兩邊跳到對應階段。可用原片播放列找標記，也可微移 0.05 秒。</p><p class="hint">只在本機讀檔。不是同一時刻同步、角度融合或臨床量測。只選一次完整深蹲；無法辨認事件時不要強行對齊。</p></header>
+<div class="grid">
+<section><h2>正面影片</h2><label>選擇正面原片 <input id="file0" type="file" accept="video/*,.mov,.m4v"></label><video id="video0" controls muted playsinline></video><p class="file-status" id="fileStatus0">尚未選檔</p><div class="row" id="marks0"></div><p class="stamp measure" id="time0">—</p></section>
+<section><h2>側面影片</h2><label>選擇側面原片 <input id="file1" type="file" accept="video/*,.mov,.m4v"></label><video id="video1" controls muted playsinline></video><p class="file-status" id="fileStatus1">尚未選檔</p><div class="row" id="marks1"></div><p class="stamp measure" id="time1">—</p></section>
+</div>
+<section class="sync"><h2>共同動作進度</h2><div class="bar"><input id="phase" aria-label="共同動作進度" type="range" min="0" max="100" value="0" step=".25" disabled><output id="progress" for="phase">0%</output></div>
+<div class="row"><button id="start" disabled>0% 開始</button><button id="bottom" disabled>50% 最低點</button><button id="end" disabled>100% 站回</button><button id="step" disabled>逐步預覽</button><button id="edit">回原片調整標記</button></div>
+<p id="state" class="mode" role="status" aria-live="polite">請分別標出兩支影片的三個動作點。</p></section>
+</main>
+<script id="phase-core">
+"use strict";
+function validAnchors(a, duration) {
+  return Array.isArray(a) && a.length===3 && Number.isFinite(duration) && duration>0 &&
+    a.every(t=>Number.isFinite(t) && t>=0 && t<=duration) && a[0]<a[1] && a[1]<a[2];
+}
+function phaseTime(percent, anchors, duration) {
+  if (!validAnchors(anchors, duration) || !Number.isFinite(percent) || percent<0 || percent>100) throw new RangeError("無效的動作階段或影片標記");
+  const [s,b,e] = anchors;
+  return percent<=50 ? s+(b-s)*percent/50 : b+(e-b)*(percent-50)/50;
+}
+</script>
+<script>
+"use strict";
+const el=id=>document.getElementById(id), phase=el("phase"), progress=el("progress"), state=el("state");
+const labels=["開始下蹲","最低點","回到站姿"];
+let timer=null, mode="edit", desired=null;
+const slots=[0,1].map(i=>({i,v:el("video"+i),file:el("file"+i),status:el("fileStatus"+i),time:el("time"+i),bar:el("marks"+i),a:[null,null,null],url:null,ready:false,error:false,buttons:[]}));
+const ready=()=>slots.every(s=>s.ready&&!s.error&&validAnchors(s.a,s.v.duration));
+function stop(){if(timer!==null){clearInterval(timer);timer=null;} el("step").textContent="逐步預覽";}
+function syncUi(){
+  const ok=ready();
+  for(const id of ["phase","start","bottom","end","step"]) el(id).disabled=!ok;
+  if(!ok){
+    stop(); mode="edit"; desired=null;
+    state.textContent=slots.some(s=>s.ready&&s.a.every(Number.isFinite)&&!validAnchors(s.a,s.v.duration))
+      ?"標記順序不正確：開始必須早於最低點，最低點必須早於站回。"
+      :"請分別標出兩支影片的三個動作點。";
+  }else if(mode==="edit") state.textContent="標記完成。可拖動共用進度或跳到最低點。";
+  for(const s of slots){
+    s.buttons.forEach((b,j)=>{
+      b.disabled=!s.ready||s.error;
+      if(j<3) {
+        b.textContent=labels[j]+(s.a[j]===null?"":" "+s.a[j].toFixed(2)+"s");
+        b.setAttribute("aria-pressed",String(s.a[j]!==null));
+      }
+    });
+    s.time.textContent=s.ready&&!s.error
+      ?"原片 "+s.v.currentTime.toFixed(2)+" 秒"+(mode==="pair"&&desired?" · 目標 "+desired[s.i].toFixed(2)+" 秒":"")
+      :"—";
+  }
+}
+function draw(){
+  if(mode!=="pair"||!desired||!ready()) return;
+  let pending=false;
+  slots.forEach(s=>{
+    if(s.v.seeking){pending=true;return;}
+    const goal=desired[s.i];
+    if(Math.abs(s.v.currentTime-goal)>0.004){s.v.currentTime=goal;pending=true;}
+  });
+  state.textContent=pending?"正在跳到兩支影片對應的畫面…":"兩支影片顯示同一動作階段；時間為各自原片秒數。";
+  syncUi();
+}
+function go(p){
+  if(!ready())return;
+  mode="pair";
+  desired=slots.map(s=>phaseTime(p,s.a,s.v.duration));
+  slots.forEach(s=>s.v.pause());
+  phase.value=String(p);progress.value=p+"%";draw();
+}
+function edit(){stop();mode="edit";desired=null;syncUi();}
+function button(host,label,action){const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=action;host.append(b);return b;}
+for(const s of slots){
+  s.buttons = labels.map((label,i)=>button(s.bar,label,()=>{
+    s.v.pause();
+    if(s.v.seeking){s.status.textContent="請等原片跳轉完成，再標記。";return;}
+    s.a[i]=s.v.currentTime; s.status.textContent="標記使用原片時間。";edit();
+  }));
+  for(const dt of [-.05,.05])s.buttons.push(button(s.bar,dt<0?"−0.05 秒":"+0.05 秒",()=>{
+    edit();s.v.pause();s.v.currentTime=Math.max(0,Math.min(s.v.duration,s.v.currentTime+dt));
+  }));
+  s.buttons.push(button(s.bar,"清除本片標記",()=>{s.a=[null,null,null];edit();}));
+  s.file.onchange=()=>{
+    const file=s.file.files?.[0];if(!file)return;
+    s.file.value="";
+    edit();s.v.pause();s.ready=false;s.error=false;s.a=[null,null,null];
+    const previous=s.url;s.url=URL.createObjectURL(file);
+    s.v.src=s.url;s.v.load();if(previous)URL.revokeObjectURL(previous);
+    s.status.textContent="正在讀取影片…";syncUi();
+  };
+  s.v.addEventListener("loadedmetadata",()=>{
+    s.ready=Number.isFinite(s.v.duration)&&s.v.duration>0;
+    s.status.textContent=s.ready?"可標記 · 片長 "+s.v.duration.toFixed(2)+" 秒":"無法取得有效片長，請試另一個檔案。";
+    syncUi();
+  });
+  s.v.addEventListener("error",()=>{s.error=true;s.ready=false;s.status.textContent="瀏覽器無法播放此檔。請試 H.264 編碼的 MP4。";edit();});
+  s.v.addEventListener("play",edit);
+  s.v.addEventListener("seeked",()=>draw());
+  s.v.addEventListener("timeupdate",syncUi);
+}
+phase.oninput=()=>{stop();go(Number(phase.value));};
+for(const [id,p] of [["start",0],["bottom",50],["end",100]])el(id).onclick=()=>{stop();go(p);};
+el("edit").onclick=edit;
+el("step").onclick=()=>{
+  if(timer!==null){stop();return;}
+  if(!ready())return;
+  go(Number(phase.value)>=100?0:Number(phase.value));
+  el("step").textContent="停止預覽";
+  timer=setInterval(()=>{
+    if(!ready()){stop();return;}
+    if(slots.some(s=>s.v.seeking))return;
+    const next=Math.min(100,Number(phase.value)+1.25);
+    go(next);if(next===100)stop();
+  },140);
+};
+window.addEventListener("pagehide",e=>{if(!e.persisted){stop();slots.forEach(s=>s.url&&URL.revokeObjectURL(s.url));}});
+syncUi();
+</script></body></html>
