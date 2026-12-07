@@ -10,15 +10,17 @@ deviations over all training frames); no video, image or per-person landmark is 
 
 | Source | Used for | Licence status (as checked by the team) |
 |---|---|---|
-| OpenCap LabValidation dataset (Uhlrich et al., 2023, "OpenCap: Human movement dynamics from smartphone videos", PLOS Comput Biol): 4 people, squat and sit-to-stand videos with motion capture | input landmarks; **targets = projected mocap markers** | to be confirmed from the dataset page before public release |
-| "Multi-View Fitness Exercise Video Dataset" (26 people, 7 exercises, front/side/diagonal): most of the input frames | input landmarks; targets from the teacher below | the copy's README states no licence; to be confirmed |
+| OpenCap LabValidation dataset (Uhlrich et al., 2023, "OpenCap: Human movement dynamics from smartphone videos", PLOS Comput Biol): 4 people, squat and sit-to-stand videos with motion capture | input landmarks; **targets = projected mocap markers** | "Apache 2.0 Use Agreement" (SimTK project `opencap`, LabValidation_withVideos.zip) |
+| "Multi-View Fitness Exercise Video Dataset" (26 people, 7 exercises, front/side/diagonal): most of the input frames | input landmarks; targets from the teacher below | CC BY 4.0 (Mendeley Data, DOI 10.17632/kgbb3yn47p) |
 | HSMR (Xia et al., 2025, "Reconstructing Humans with a Biomechanically Accurate Skeleton", CVPR) | teacher model that produced virtual markers | code: MIT licence |
-| SKEL body model (Keller et al., 2023, "From Skin to Skeleton", SIGGRAPH Asia), used inside HSMR | teacher body model | MPI licence for non-commercial research (check terms) |
+| SKEL body model (Keller et al., 2023, "From Skin to Skeleton", SIGGRAPH Asia), used inside HSMR | teacher body model | MPI "non-commercial scientific research" licence |
 | OSSO (Keller et al., 2022, "OSSO: Obtaining Skeletal Shape from Outside", CVPR) | locating bony landmarks on the teacher body | "Software Copyright License for non-commercial scientific research purposes" |
 
-Academic proof of concept only. Because the teacher labels come from non-commercial research models and the dataset
-licences are not yet confirmed, the team must confirm that publishing these derived weights is allowed before this
-file is merged into a public branch or used outside the course.
+**Use restriction: non-commercial scientific research and education only.** SKEL and OSSO are licensed for
+non-commercial research/education and forbid using them to train networks for commercial, military, surveillance or
+defamatory use; their files are not redistributed here (this file holds only a small network trained partly on labels
+derived with them). Do not use this model commercially. Academic proof of concept for the NTU course
+醫學電資創意整合專題; published by the team after reviewing the licences above (2026-12-08).
 
 ## Accuracy
 
