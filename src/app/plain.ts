@@ -1,3 +1,4 @@
+import type { ClinicalFlexion } from '../biomechanics/clinicalFlexion';
 import type { AngleValue, InvalidReason, ScalarValue } from '../domain/measurement';
 import type { Landmark, Sample } from '../domain/analysis';
 import { feetCutOff, headCutOff } from '../biomechanics/frontal';
@@ -46,6 +47,23 @@ export const showFlexion = (angle: AngleValue | undefined, toFlexion: (a: AngleV
   const f = angle?.valid ? toFlexion(angle) : null;
   return f === null || f === undefined ? 'N/A' : `${f.toFixed(0)}°`;
 };
+
+/** Big number for the clinical signed flexion (ADR-100): "−5°" for hyperextension, "0°" never "-0°", N/A when invalid. */
+export const showClinicalFlexion = (f: ClinicalFlexion | null | undefined): string => {
+  if (!f) return 'N/A';
+  const r = Math.round(f.valueDeg);
+  return r === 0 ? '0°' : r < 0 ? `−${-r}°` : `${r}°`;
+};
+/** One line under the knee / hip cards (ADR-100). No new cue or threshold: only how to read a negative value. */
+export const SIGNED_FLEXION_HELP = '膝、髖彎曲：側面拍攝時，伸直超過 0°（過伸）顯示為負值；接近 0° 的小負值在模型誤差內。膝持續出現負值才視為真的過伸；髖角是大腿相對上身（肩到髖）的角度，站直時上身往後仰也會變成負值，不一定是髖過伸。';
+/** Live page has only knee readouts. */
+export const SIGNED_KNEE_HELP = '膝彎曲：側面拍攝時，伸直超過 0°（過伸）顯示為負值；接近 0° 的小負值在模型誤差內，持續出現才視為真的過伸。';
+/** Shown instead when the displayed values are not signed (frontal / oblique / facing unknown): no negative values there. */
+export const UNSIGNED_FLEXION_HELP = '不是正側面拍攝（或看不出面向）：彎曲不分正負，過伸也顯示為正值。';
+/** Detail line: whether this value is signed, and which definition produced it. */
+export const clinicalFlexionDetail = (f: ClinicalFlexion | null | undefined): string => !f ? 'N/A'
+  : f.signed ? `${f.valueDeg.toFixed(1)}°（${f.definition}，側面拍攝，依面向分正負）`
+  : `${f.valueDeg.toFixed(1)}°（${f.definition}，不分正負：不是側面拍攝或看不出面向，過伸也顯示為正值）`;
 
 /**
  * Why the person in a sample was not tracked, or what about the framing makes a check impossible, in

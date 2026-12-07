@@ -7,14 +7,21 @@ import { deepEnough, type BodyPart } from '../motion/frontalCues';
 import { OBLIQUE_MIN_SHOULDER_RATIO, type FrontalFrame } from '../motion/frontalTimeline';
 import type { TrackingNotice } from '../app/plain';
 import { OBLIQUE_TIP } from '../app/shootingTips';
+import { PELVIS_COLOR, PELVIS_LEGEND } from './PelvisOverlay';
 
 const BASE = '#ff5a36', LINE = '#ffd166', ALERT = '#ff2d55', TRUNK = '#5ab0ff', TOE = '#7cf0c0';
+/** Locked baseline the feet have left (ADR-102): kept only as a faded old position until a new standing lock. */
+const OLD_BASE = 'rgba(255,90,54,.45)', OLD_LABEL = '舊位置，等重新站直', WHOLE_VIDEO_AWAY = '腳不在這條線上（整段影片的站姿位置）';
 
 /**
  * Draws the handout p.5 landmarks, the locked heel-midpoint baseline and the frontal check lines on
  * top of the video. Drawing only: every number comes from motion/frontalTimeline.ts.
  */
-export function FrontalOverlay({ sample, frame, width, height }: { sample: Sample | undefined; frame: FrontalFrame | undefined; width: number; height: number }) {
+/**
+ * `shoulderLabelForward` (ADR-107): when the point model draws C7, it sits just above and behind the shoulder, where the
+ * centred 「肩在線前／後」 value would go, so the value starts at the shoulder and runs toward the front instead.
+ */
+export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForward = false }: { sample: Sample | undefined; frame: FrontalFrame | undefined; width: number; height: number; shoulderLabelForward?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d'); if (!ctx) return;
@@ -34,6 +41,14 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
       ctx.font = `700 ${Math.round(unit * 5)}px system-ui, sans-serif`; ctx.textAlign = align; ctx.textBaseline = 'middle';
       ctx.lineWidth = unit * 1.4; ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.strokeText(text, at.x, at.y); ctx.fillStyle = color; ctx.fillText(text, at.x, at.y);
     };
+    /** Label beside a vertical line at x: to its right, or to its left when it would run off the frame. */
+    const besideLine = (text: string, x: number, y: number, color: string) => {
+      ctx.font = `700 ${Math.round(unit * 5)}px system-ui, sans-serif`;
+      const w = ctx.measureText(text).width;
+      // Right of the line if it fits, else left of it; either way clamped inside the frame.
+      const left = x + unit * 3 + w <= width ? x + unit * 3 : x - unit * 3 - w;
+      label(text, { x: Math.max(unit, Math.min(width - w - unit, left)), y }, color);
+    };
     /** Line through `c` at `tiltDeg` (+ = person's left side lower), half-length `half`. */
     const tilted = (c: Point, tiltDeg: number, half: number, leftDir: number): [Point, Point] => {
       const r = tiltDeg * Math.PI / 180, dx = Math.cos(r) * half * leftDir, dy = Math.sin(r) * half;
@@ -46,19 +61,31 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
       const lat = frame.lateral;
       const [S, H, K, A, E, T] = LATERAL_INDICES[lat.side].map(i => pt(i));
       const kc = hot.has('side-knee') ? ALERT : TOE, tc = hot.has('side-trunk') ? ALERT : TRUNK;
-      // Side baseline: locked vertical through the near ankle (≈ lateral malleolus), drawn first so the body lines sit on top.
+      // Value labels go on the side the person faces (heel → toe), so they never run back across the hip (ADR-105).
+      const front = T && E ? (Math.sign(T.x - E.x) || 1) : 1;
+      // Side baseline: locked vertical through the near MediaPipe ankle point, a stand-in for the lateral malleolus (~2 cm anterior in a true side view), drawn first so the body lines sit on top.
       const sb = frame.sideBaseline;
-      if (sb.state === 'locked') {
+      if (sb.state === 'locked' && frame.sideFootAway) {
+        line({ x: sb.x, y: 0 }, { x: sb.x, y: Math.min(height, sb.heelY + unit * 8) }, OLD_BASE, unit * 0.9, [unit * 3, unit * 2.5]);
+        besideLine(frame.sideCalibration === 'whole-video' ? WHOLE_VIDEO_AWAY : OLD_LABEL, sb.x, unit * 6, 'rgba(255,255,255,.75)');
+      } else if (sb.state === 'locked') {
         const bc = hot.has('side-plumb') ? ALERT : BASE;
         // Prompted: thicker, so the alert reads even though the alert red is close to the line red.
         line({ x: sb.x, y: 0 }, { x: sb.x, y: Math.min(height, sb.heelY + unit * 8) }, bc, hot.has('side-plumb') ? unit * 2 : unit * 1.1);
-        label('基準線（外踝）', { x: sb.x + unit * 3, y: unit * 6 }, bc);
+        label('基準線（腳踝）', { x: sb.x + unit * 3, y: unit * 6 }, bc);
         const ear = pt(SIDE_PLUMB_INDICES[lat.side].ear);
         if (ear) dot(ear, '#fff', unit * 1.6);
         const sh = frame.sidePlumb?.shoulder;
         if (S && sh?.valid) {
           line({ x: sb.x, y: S.y }, S, bc, unit * 0.7, [unit * 1.5, unit * 1.5]);
-          label(`肩${sh.value >= 0 ? '在線前' : '在線後'} ${Math.round(Math.abs(sh.value) * 100)}%小腿長`, { x: S.x, y: S.y - unit * 7 }, bc, 'center');
+          const shText = `肩${sh.value >= 0 ? '在線前' : '在線後'} ${Math.round(Math.abs(sh.value) * 100)}%小腿長`;
+          if (shoulderLabelForward) {
+            // Start a little in front of the shoulder (clear of the C7 circle), kept inside the frame.
+            ctx.font = `700 ${Math.round(unit * 5)}px system-ui, sans-serif`;
+            const w = ctx.measureText(shText).width;
+            const x = front > 0 ? Math.min(S.x + unit * 4, width - w - unit) : Math.max(S.x - unit * 4, w + unit);
+            label(shText, { x, y: S.y - unit * 7 }, bc, front > 0 ? 'left' : 'right');
+          } else label(shText, { x: S.x, y: S.y - unit * 7 }, bc, 'center');
         }
       }
       if (T && K) {
@@ -69,12 +96,12 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
         const len = Math.hypot(S.x - H.x, S.y - H.y);
         line(H, { x: H.x, y: H.y - len }, 'rgba(255,255,255,.9)', unit * 0.7, [unit * 2.5, unit * 2]);
         line(H, S, tc, unit * 1.2);
-        if (lat.trunkLean.valid) label(`上身前傾 ${Math.round(lat.trunkLean.value)}°`, { x: Math.max(H.x, S.x) + unit * 4, y: (H.y + S.y) / 2 }, tc);
+        if (lat.trunkLean.valid) label(`上身前傾 ${Math.round(lat.trunkLean.value)}°`, { x: front > 0 ? Math.max(H.x, S.x) + unit * 4 : Math.min(H.x, S.x) - unit * 4, y: (H.y + S.y) / 2 }, tc, front > 0 ? 'left' : 'right');
       }
       if (A && K) line(A, K, 'rgba(255,255,255,.75)', unit * 0.8);
       if (K && lat.kneeForward.valid) {
         const v = lat.kneeForward.value;
-        label(v > 0 ? `膝超過腳尖 ${Math.round(v * 100)}%小腿長` : '膝在腳尖後方', { x: K.x + unit * 5, y: K.y }, kc);
+        label(v > 0 ? `膝超過腳尖 ${Math.round(v * 100)}%小腿長` : '膝在腳尖後方', { x: K.x + front * unit * 5, y: K.y }, kc, front > 0 ? 'left' : 'right');
       }
       for (const q of [S, H, A, E]) if (q) dot(q, '#fff', unit * 1.6);
       if (K) dot(K, hot.has('side-knee') ? ALERT : '#fff', unit * 2.2);
@@ -86,7 +113,8 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
     if (frame.view !== 'frontal' || typeof f === 'string') return;
     // Vertical baseline, locked at the standing calibration.
     const b = frame.baseline;
-    if (b.state === 'locked') { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, BASE, unit * 1.3); label('基準線', { x: b.x + unit * 3, y: unit * 8 }, BASE); }
+    if (b.state === 'locked' && frame.footAway) { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, OLD_BASE, unit * 1, [unit * 3, unit * 2.5]); besideLine(OLD_LABEL, b.x, unit * 8, 'rgba(255,255,255,.75)'); }
+    else if (b.state === 'locked') { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, BASE, unit * 1.3); label('基準線', { x: b.x + unit * 3, y: unit * 8 }, BASE); }
 
     if (typeof f !== 'string') {
       const half = (a: Point, c: Point) => Math.hypot(a.x - c.x, a.y - c.y) / 2 * 1.6;
@@ -99,10 +127,10 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
       const [s1, s2] = tilted(f.shoulderMid, Math.atan2(f.ls.y - f.rs.y, Math.abs(f.ls.x - f.rs.x)) * 180 / Math.PI, half(f.ls, f.rs), f.leftDir);
       const sc = hot.has('shoulder') ? ALERT : LINE; line(s1, s2, sc, unit); label('肩線', { x: sideX(s1, s2), y: f.shoulderMid.y }, sc);
       const [p1, p2] = tilted(f.hipMid, Math.atan2(f.lh.y - f.rh.y, Math.abs(f.lh.x - f.rh.x)) * 180 / Math.PI, half(f.lh, f.rh), f.leftDir);
-      const pc = hot.has('pelvis') ? ALERT : LINE; line(p1, p2, pc, unit); label('骨盆線', { x: sideX(p1, p2), y: f.hipMid.y }, pc);
+      const pc = hot.has('pelvis') ? ALERT : LINE; line(p1, p2, pc, unit); label('髖關節連線', { x: sideX(p1, p2), y: f.hipMid.y }, pc);
       const tc = hot.has('trunk') ? ALERT : TRUNK; line(f.hipMid, f.shoulderMid, tc, unit, [unit * 3, unit * 2]);
-      dot(f.shoulderMid, LINE); // ≈ 胸骨上緣
-      dot(f.hipMid, LINE); // ≈ 恥骨聯合
+      dot(f.shoulderMid, LINE); // left–right stand-in for 胸骨上緣 (height not verified; ~1–4 cm below sternum markers in mocap)
+      dot(f.hipMid, LINE); // left–right stand-in for 恥骨聯合 (height not verified)
     }
     // Toe plumb lines (handout p.11): vertical through each toe up to above the knee.
     for (const [toe, knee, part] of [[L.leftToe, L.leftKnee, 'knee-left'], [L.rightToe, L.rightKnee, 'knee-right']] as const) {
@@ -120,7 +148,7 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
     for (const i of [L.leftEar, L.rightEar, L.nose]) { const p = pt(i); if (p) dot(p, '#fff', unit * 1.1); }
     const h = headPoint(sample.landmarks, width, height);
     if (typeof h !== 'string') dot(h, hot.has('head') ? ALERT : '#fff', unit * 2.2);
-  }, [sample, frame, width, height]);
+  }, [sample, frame, width, height, shoulderLabelForward]);
   return <canvas ref={ref} width={width} height={height} className="frontal-layer" aria-label="姿勢檢查疊圖：點位、基準線與檢查線" />;
 }
 
@@ -169,13 +197,15 @@ export function linesDrawn(frame: FrontalFrame | undefined): boolean {
 }
 
 /** Colour key for the frontal overlay. */
-export function FrontalLegend({ view }: { view: FrontalFrame['view'] | undefined }) {
+export function FrontalLegend({ view, oldBaseline = false, pelvis = false }: { view: FrontalFrame['view'] | undefined; oldBaseline?: boolean; pelvis?: boolean }) {
   const items: [string, string, boolean][] = view === 'side' ? [
-    ['基準線（過外踝，站直時鎖定）', BASE, false], ['腳尖鉛垂線（看膝蓋有沒有超過）', TOE, true], ['軀幹（髖→肩）', TRUNK, false], ['垂直參考線／小腿', '#ffffff', true], ['超過門檻（看提示）', ALERT, false],
+    ['基準線（過腳踝點，約在外踝前方；站直時鎖定）', BASE, false], ['腳尖鉛垂線（看膝蓋有沒有超過）', TOE, true], ['軀幹（髖→肩）', TRUNK, false], ['垂直參考線／小腿', '#ffffff', true], ['超過門檻（看提示）', ALERT, false],
   ] : [
-    ['基準線（站直時的身體中線）', BASE, false], ['肩線／骨盆線', LINE, false], ['站直時的肩線／骨盆線', '#ffffff', true],
+    ['基準線（站直時的身體中線）', BASE, false], ['肩線／髖關節連線', LINE, false], ['站直時的肩線／髖關節連線', '#ffffff', true],
     ['軀幹', TRUNK, true], ['腳尖鉛垂線', TOE, true], ['偏離（看提示）', ALERT, false],
   ];
+  if (pelvis) items.push([PELVIS_LEGEND, PELVIS_COLOR, true]);
+  if (oldBaseline) items.splice(1, 0, ['淡色虛線：腳不在這條基準線上，暫不判斷', OLD_BASE, true]);
   return <ul className="frontal-legend" aria-label="疊圖顏色說明">{items.map(([t, c, dashed]) =>
     <li key={t}><span className="swatch" style={{ borderTopColor: c, borderTopStyle: dashed ? 'dashed' : 'solid' }} />{t}</li>)}</ul>;
 }

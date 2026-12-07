@@ -44,6 +44,8 @@ describe('frontal timeline over analysed samples', () => {
     const t = frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, pose())).concat([6, 7, 8, 9, 10].map(i => at(i, stepped()))), 100, 100);
     expect(t[5]!.baseline.state).toBe('locked');
     expect(t[10]!.baseline.state).toBe('searching'); // feet moved > 0.35 hip widths for ≥ 600 ms
+    expect(t[6]!.footAway).toBe(true); // ADR-102: old position drawn faded while waiting
+    expect(t[5]!.footAway).toBe(false);
     expect(t[10]!.calibration).toBeNull();
     expect(t.slice(6).flatMap(f => f.cues).some(c => c.id === 'shift' || c.id === 'head')).toBe(false);
   });
@@ -136,7 +138,7 @@ describe('side view in the timeline', () => {
     expect(t[8]!.sideBaseline.x).toBe(50);
     expect(t[8]!.sidePlumb!.shoulder.value).toBeCloseTo(10 / 15, 8);
     // Knee 70°, hip above the knee: not the bottom of the squat, so the ADR-098 trunk–shin check does not apply.
-    expect(t[7]!.cues.map(c => c.text)).toEqual(['重心偏前（肩膀超過外踝基準線太多）']);
+    expect(t[7]!.cues.map(c => c.text)).toEqual(['肩膀比腳踝線前面很多（上身太往前）']);
   });
   const bentK = { valid: true as const, rawAngleDeg: 110, invalidReasons: [] as [] };
   const halfK = { valid: true as const, rawAngleDeg: 155, invalidReasons: [] as [] };
@@ -156,11 +158,16 @@ describe('side view in the timeline', () => {
     expect(t[5]!.sidePlumb!.shoulder.valid).toBe(true);
     expect(t[6]!.sideCalibration).toBe('whole-video');
     expect(t[6]!.sidePlumb!.shoulder.invalidReasons).toEqual(['baseline-pending']); // 2 px / 15 px = 0.13 shank
+    // ADR-102: the overlay draws the line faded while the foot is off it.
+    expect(t[5]!.sideFootAway).toBe(false);
+    expect(t[6]!.sideFootAway).toBe(true);
   });
   it('side baseline: the foot moving pauses the offsets, relocks at the new place, never falls back to the whole-video line', () => {
     const t = frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, sidePose())).concat([6, 7, 8, 9, 10, 11, 12, 13, 14].map(i => at(i, moved(.05)))), 100, 100);
     expect(t[5]!.sideBaseline).toMatchObject({ state: 'locked', x: 50 });
     expect(t[6]!.sideBaseline.x).toBe(50); // 5 px = 0.33 shank away, waiting out 600 ms
+    expect(t[6]!.sideFootAway).toBe(true); // ADR-102: drawn faded as the old position
+    expect(t[9]!.sideFootAway).toBe(false); // searching: no line at all
     expect(t[6]!.sidePlumb!.shoulder.invalidReasons).toEqual(['baseline-pending']);
     expect(t[9]!.sideBaseline.state).toBe('searching');
     expect(t[9]!.sideCalibration).toBeNull();
@@ -174,12 +181,12 @@ describe('side view in the timeline', () => {
     expect(t[6]!.sideBaseline.state).toBe('searching');
     expect(t[6]!.sideCalibration).toBeNull();
   });
-  it('side prompts: adding the trunk lean to "weight forward" merges them without the prompt disappearing', () => {
+  it('side prompts: adding the trunk lean to "shoulder in front of the ankle line" merges them without the prompt disappearing', () => {
     const t = frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, sidePose()))
       .concat([6, 7].map(i => at(i, sidePose(.1), { left: bentK, right: bentK })), [8, 9].map(i => at(i, sidePose(.4), { left: bentK, right: bentK }))), 100, 100);
-    expect(t[7]!.cues.map(c => c.text)).toEqual(['重心偏前（肩膀超過外踝基準線太多）']);
-    expect(t[8]!.cues.map(c => c.text)).toEqual(['重心偏前（肩膀超過外踝基準線太多）']); // lean still debouncing, forward prompt stays
-    expect(t[9]!.cues.map(c => c.text)).toEqual(['上身前傾太多（肩膀超過基準線，重心偏前）']);
+    expect(t[7]!.cues.map(c => c.text)).toEqual(['肩膀比腳踝線前面很多（上身太往前）']);
+    expect(t[8]!.cues.map(c => c.text)).toEqual(['肩膀比腳踝線前面很多（上身太往前）']); // lean still debouncing, forward prompt stays
+    expect(t[9]!.cues.map(c => c.text)).toEqual(['上身前傾太多（肩膀也超過腳踝線很多）']);
   });
   it('a frontal clip never draws a side baseline', () => {
     const t = frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, pose())), 100, 100);

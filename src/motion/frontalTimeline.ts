@@ -44,7 +44,7 @@ export const OBLIQUE_MIN_SHOULDER_RATIO = LATERAL_POLICY.sideMaxRatio;
 export const OBLIQUE_SPLIT_RATIO = (LATERAL_POLICY.sideMaxRatio + LATERAL_POLICY.frontalMinRatio) / 2;
 /**
  * Side-view baseline lock (side-ankle-baseline-lock-v1, 2026-11-24 team decision): a vertical line through the
- * near ankle (≈ lateral malleolus) locked like the frontal line — near knee straight (flexion proxy ≤ 20°)
+ * near MediaPipe ankle point, a stand-in for the lateral malleolus (~2 cm anterior in a true side view) locked like the frontal line — near knee straight (flexion proxy ≤ 20°)
  * and ankle still for about a second; redrawn only when the foot clearly moves. In this policy the
  * "HipWidths" fields are measured in SHANK lengths (≈ 2 hip widths): lock tolerance 0.08 (frontal 0.15),
  * relock distance 0.2 (frontal 0.35). Provisional.
@@ -83,8 +83,12 @@ export interface FrontalFrame {
   approximate: boolean;
   /** The line was drawn before but the feet moved or tracking paused: waiting for a new standing lock. */
   relocking: boolean;
-  /** Side view only: vertical line through the near ankle (≈ lateral malleolus); 'searching' otherwise. */
+  /** Side view only: vertical line through the near MediaPipe ankle point, a stand-in for the lateral malleolus (~2 cm anterior in a true side view); 'searching' otherwise. */
   sideBaseline: BaselineState;
+  /** Side view: the near foot has left the locked side baseline; the line is kept only as the old position (ADR-102). */
+  sideFootAway: boolean;
+  /** Frontal view: the heels have left the locked baseline position; the line is the old position until a new standing lock (ADR-102). */
+  footAway: boolean;
   /** Gated ear/shoulder/hip offsets from the side baseline (shank lengths, + = forward); null unless side view. */
   sidePlumb: SidePlumb | null;
   /** How the side baseline was found, as for `calibration`. */
@@ -160,7 +164,8 @@ export function frontalTimeline(samples: readonly Sample[], width: number, heigh
     const raw = useOffline ? gated(measureFrontal(s.landmarks, width, height, offline.baseline.x, ratio), s) : liveRaw;
     const rel = relative(raw, useOffline ? offline.neutral : neutral);
     // Feet moved away from the locked line: the line is about to be redrawn, so no shift/head prompts against it.
-    const metrics = !useOffline && anchor.away() ? { ...rel, shift: blocked('baseline-pending'), head: blocked('baseline-pending') } : rel;
+    const footAway = !useOffline && baseline.state === 'locked' && anchor.away();
+    const metrics = footAway ? { ...rel, shift: blocked('baseline-pending'), head: blocked('baseline-pending') } : rel;
     const calibration = baseline.state !== 'locked' ? null : useOffline ? 'whole-video' as const : 'standing-lock' as const;
     const rawView = usable ? classifyView(s.landmarks, width, height) : null;
     if (rawView !== null) {
@@ -184,7 +189,7 @@ export function frontalTimeline(samples: readonly Sample[], width: number, heigh
       lateral = reason ? { side: m.side, kneeForward: blocked(reason), trunkLean: blocked(reason), tibiaLean: blocked(reason), hipDepth: blocked(reason) } : m;
     }
     // Side baseline: fed only in a side view so a frontal clip never locks it (no observation → lost after 2 s).
-    let sideBaseline = SEARCHING, sidePlumb: SidePlumb | null = null, sideCalibration: FrontalFrame['sideCalibration'] = null;
+    let sideBaseline = SEARCHING, sidePlumb: SidePlumb | null = null, sideCalibration: FrontalFrame['sideCalibration'] = null, sideFootAway = false;
     if (usable && view === 'side') {
       const near = lateral?.side ?? nearSide(s.landmarks);
       const a = sideAnchor(s.landmarks, width, height, near);
@@ -197,8 +202,9 @@ export function frontalTimeline(samples: readonly Sample[], width: number, heigh
       sideCalibration = sideBaseline.state !== 'locked' ? null : useOfflineSide ? 'whole-video' : 'standing-lock';
       // Foot away from the line (about to relock, or not where the whole-video line was made): no offsets against it.
       // The whole-video line is a median over the clip, so it only counts while the ankle is within the lock tolerance of it.
-      const footAway = useOfflineSide ? ok !== null && sideBaseline.state === 'locked' && Math.abs(ok.ankle.x - sideBaseline.x) / ok.shank > SIDE_BASELINE_POLICY.lockToleranceHipWidths : sideLock.away();
-      const reason = gateReason(s.tracking, [near]) ?? (footAway ? 'baseline-pending' as const : null);
+      // sideLock.away() is only ever true while the live line is locked.
+      sideFootAway = useOfflineSide ? ok !== null && sideBaseline.state === 'locked' && Math.abs(ok.ankle.x - sideBaseline.x) / ok.shank > SIDE_BASELINE_POLICY.lockToleranceHipWidths : sideLock.away();
+      const reason = gateReason(s.tracking, [near]) ?? (sideFootAway ? 'baseline-pending' as const : null);
       const m = measureSidePlumb(s.landmarks, width, height, near, sideBaseline.x);
       sidePlumb = reason ? { ear: blocked(reason), shoulder: blocked(reason), hip: blocked(reason) } : m;
     } else sideLock.update({ timeMs: s.sourceTimeMs, heel: null, hipWidthPx: null });
@@ -206,7 +212,7 @@ export function frontalTimeline(samples: readonly Sample[], width: number, heigh
     // Side prompts are debounced separately, then merged for display, so adding the trunk lean does not restart the hold.
     const tracked = tracker.update(s.sourceTimeMs, instant);
     const cues = view === 'side' ? mergeSideCues(tracked) : tracked;
-    return { sampleIndex: s.sampleIndex, tracked: usable, baseline, metrics, neutral: useOffline ? offline.neutral : neutral, view, lateral, cues, calibration, clipView, approximate, relocking: liveOnly && baseline.state !== 'locked', sideBaseline, sidePlumb, sideCalibration, manual };
+    return { sampleIndex: s.sampleIndex, tracked: usable, baseline, metrics, neutral: useOffline ? offline.neutral : neutral, view, lateral, cues, calibration, clipView, approximate, relocking: liveOnly && baseline.state !== 'locked', sideBaseline, sidePlumb, sideCalibration, manual, sideFootAway, footAway };
   });
 }
 
