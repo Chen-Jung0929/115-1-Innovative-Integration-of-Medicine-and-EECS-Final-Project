@@ -17,7 +17,11 @@ const OLD_BASE = 'rgba(255,90,54,.45)', OLD_LABEL = '舊位置，等重新站直
  * Draws the handout p.5 landmarks, the locked heel-midpoint baseline and the frontal check lines on
  * top of the video. Drawing only: every number comes from motion/frontalTimeline.ts.
  */
-export function FrontalOverlay({ sample, frame, width, height }: { sample: Sample | undefined; frame: FrontalFrame | undefined; width: number; height: number }) {
+/**
+ * `shoulderLabelForward` (ADR-107): when the point model draws C7, it sits just above and behind the shoulder, where the
+ * centred 「肩在線前／後」 value would go, so the value starts at the shoulder and runs toward the front instead.
+ */
+export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForward = false }: { sample: Sample | undefined; frame: FrontalFrame | undefined; width: number; height: number; shoulderLabelForward?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d'); if (!ctx) return;
@@ -74,7 +78,14 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
         const sh = frame.sidePlumb?.shoulder;
         if (S && sh?.valid) {
           line({ x: sb.x, y: S.y }, S, bc, unit * 0.7, [unit * 1.5, unit * 1.5]);
-          label(`肩${sh.value >= 0 ? '在線前' : '在線後'} ${Math.round(Math.abs(sh.value) * 100)}%小腿長`, { x: S.x, y: S.y - unit * 7 }, bc, 'center');
+          const shText = `肩${sh.value >= 0 ? '在線前' : '在線後'} ${Math.round(Math.abs(sh.value) * 100)}%小腿長`;
+          if (shoulderLabelForward) {
+            // Start a little in front of the shoulder (clear of the C7 circle), kept inside the frame.
+            ctx.font = `700 ${Math.round(unit * 5)}px system-ui, sans-serif`;
+            const w = ctx.measureText(shText).width;
+            const x = front > 0 ? Math.min(S.x + unit * 4, width - w - unit) : Math.max(S.x - unit * 4, w + unit);
+            label(shText, { x, y: S.y - unit * 7 }, bc, front > 0 ? 'left' : 'right');
+          } else label(shText, { x: S.x, y: S.y - unit * 7 }, bc, 'center');
         }
       }
       if (T && K) {
@@ -137,7 +148,7 @@ export function FrontalOverlay({ sample, frame, width, height }: { sample: Sampl
     for (const i of [L.leftEar, L.rightEar, L.nose]) { const p = pt(i); if (p) dot(p, '#fff', unit * 1.1); }
     const h = headPoint(sample.landmarks, width, height);
     if (typeof h !== 'string') dot(h, hot.has('head') ? ALERT : '#fff', unit * 2.2);
-  }, [sample, frame, width, height]);
+  }, [sample, frame, width, height, shoulderLabelForward]);
   return <canvas ref={ref} width={width} height={height} className="frontal-layer" aria-label="姿勢檢查疊圖：點位、基準線與檢查線" />;
 }
 
