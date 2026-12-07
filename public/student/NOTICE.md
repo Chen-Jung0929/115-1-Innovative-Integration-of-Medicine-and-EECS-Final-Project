@@ -10,10 +10,10 @@ deviations over all training frames); no video, image or per-person landmark is 
 
 | Source | Used for | Licence status (as checked by the team) |
 |---|---|---|
-| OpenCap LabValidation dataset (Uhlrich et al., 2023, "OpenCap: Human movement dynamics from smartphone videos", PLOS Comput Biol): 4 people, squat and sit-to-stand videos with motion capture | input landmarks; **targets = projected mocap markers** | "Apache 2.0 Use Agreement" (SimTK project `opencap`, LabValidation_withVideos.zip) |
-| "Multi-View Fitness Exercise Video Dataset" (26 people, 7 exercises, front/side/diagonal): most of the input frames | input landmarks; targets from the teacher below | CC BY 4.0 (Mendeley Data, DOI 10.17632/kgbb3yn47p) |
+| OpenCap LabValidation dataset (Uhlrich et al., 2023, "OpenCap: Human movement dynamics from smartphone videos", PLOS Comput Biol): 4 people, squat and sit-to-stand videos with motion capture | input landmarks; **targets = projected mocap markers** | labelled "Apache 2.0 Use Agreement" on the SimTK download page (project `opencap`, LabValidation_withVideos.zip); full agreement text not reviewed |
+| "Multi-View Fitness Exercise Video Dataset" (26 people, 7 exercises, front/side/diagonal): most of the input frames | input landmarks; targets from the teacher below | CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); Duddela Sai Prashanth, Priya Kamath, Rakshith Bhandary, S Ashlesh Pai, Pratham PN, Advith P, Abhishek Mashetty, Mendeley Data, v3, DOI 10.17632/kgbb3yn47p.3 |
 | HSMR (Xia et al., 2025, "Reconstructing Humans with a Biomechanically Accurate Skeleton", CVPR) | teacher model that produced virtual markers | code: MIT licence |
-| SKEL body model (Keller et al., 2023, "From Skin to Skeleton", SIGGRAPH Asia), used inside HSMR | teacher body model | MPI "non-commercial scientific research" licence |
+| SKEL body model (Keller et al., 2023, "From Skin to Skeleton", SIGGRAPH Asia), used inside HSMR | teacher body model | "Software Copyright License for non-commercial scientific research purposes" |
 | OSSO (Keller et al., 2022, "OSSO: Obtaining Skeletal Shape from Outside", CVPR) | locating bony landmarks on the teacher body | "Software Copyright License for non-commercial scientific research purposes" |
 
 **Use restriction: non-commercial scientific research and education only.** SKEL and OSSO are licensed for
