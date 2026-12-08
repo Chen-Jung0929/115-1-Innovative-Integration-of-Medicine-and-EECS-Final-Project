@@ -103,20 +103,58 @@ def find_squat_peaks(t: np.ndarray, y: np.ndarray, min_prominence: float = 20.0,
     return idx
 
 
-def compare_peaks(t: np.ndarray, est: np.ndarray, ref: np.ndarray, window_s: float = 0.75,
-                  min_valid: float = 0.5) -> list[dict]:
-    """For each reference squat peak, the estimate's maximum within +/- window: time and amplitude diff.
-    Both signals are on the same (synced) video time grid. A peak is left empty (None) when fewer than
-    `min_valid` of the frames in the window are valid, because the maximum of a few frames is not a peak."""
+def compare_cycles(t: np.ndarray, est: np.ndarray, ref: np.ndarray, peak_idx: np.ndarray,
+                   window_s: float = 0.75, min_valid: float = 0.5) -> list[dict]:
+    """Per squat cycle (cycles are defined by the reference KNEE peaks, so every joint uses the same squats).
+
+    - Peak Angle Error = estimate maximum within +/- window_s of the reference peak time - reference value at
+      that peak; also the time difference of the two maxima.
+    - ROM Error = (max - min of the estimate in the cycle) - (max - min of the reference in the cycle).
+      A cycle runs from the midpoint with the previous peak to the midpoint with the next one.
+    Values are None when fewer than `min_valid` of the frames in the window/cycle are valid.
+    """
     rows = []
-    for k, i in enumerate(find_squat_peaks(t, ref), start=1):
-        w = (t >= t[i] - window_s) & (t <= t[i] + window_s) & np.isfinite(est)
-        row = {"peak": k, "t_ref": float(t[i]), "ref_peak": float(ref[i]),
-               "t_est": None, "est_peak": None, "time_diff_s": None, "amp_diff_deg": None,
-               "est_valid_in_window": float(w.sum() / max(1, ((t >= t[i] - window_s) & (t <= t[i] + window_s)).sum()))}
-        if w.any() and row["est_valid_in_window"] >= min_valid:
+    peak_idx = np.asarray(peak_idx, dtype=int)
+    if len(peak_idx) == 0:
+        return rows
+    tp = t[peak_idx]
+    half = float(np.median(np.diff(tp)) / 2) if len(tp) > 1 else 1.5
+    for k, i in enumerate(peak_idx):
+        lo = (tp[k - 1] + tp[k]) / 2 if k > 0 else tp[k] - half
+        hi = (tp[k] + tp[k + 1]) / 2 if k + 1 < len(tp) else tp[k] + half
+        row = {"cycle": k + 1, "t_ref": float(t[i]), "ref_peak": float(ref[i]) if np.isfinite(ref[i]) else None,
+               "t_est": None, "est_peak": None, "time_diff_s": None, "peak_angle_error_deg": None,
+               "ref_rom": None, "est_rom": None, "rom_error_deg": None}
+        win = (t >= t[i] - window_s) & (t <= t[i] + window_s)
+        w = win & np.isfinite(est)
+        row["est_valid_in_window"] = float(w.sum() / max(1, win.sum()))
+        if w.any() and row["est_valid_in_window"] >= min_valid and row["ref_peak"] is not None:
             j = np.flatnonzero(w)[np.argmax(est[w])]
             row.update(t_est=float(t[j]), est_peak=float(est[j]), time_diff_s=float(t[j] - t[i]),
-                       amp_diff_deg=float(est[j] - ref[i]))
+                       peak_angle_error_deg=float(est[j] - ref[i]))
+        cyc = (t >= lo) & (t < hi)
+        rc, ec = ref[cyc], est[cyc]
+        if np.isfinite(rc).sum() >= 2:
+            row["ref_rom"] = float(np.nanmax(rc) - np.nanmin(rc))
+            if cyc.sum() and np.isfinite(ec).mean() >= min_valid:
+                row["est_rom"] = float(np.nanmax(ec) - np.nanmin(ec))
+                row["rom_error_deg"] = row["est_rom"] - row["ref_rom"]
         rows.append(row)
     return rows
+
+
+def cycle_summary(rows: list[dict]) -> dict:
+    """Means over cycles for metrics.csv (None when no cycle had a value)."""
+    def mean(key, absolute=False):
+        v = [r[key] for r in rows if r.get(key) is not None]
+        if not v:
+            return None
+        v = np.abs(v) if absolute else np.asarray(v)
+        return float(np.mean(v))
+    return {"n_cycles": len(rows),
+            "n_cycles_peak": sum(r["peak_angle_error_deg"] is not None for r in rows),
+            "peak_angle_error_mean": mean("peak_angle_error_deg"),
+            "peak_angle_error_abs_mean": mean("peak_angle_error_deg", True),
+            "peak_time_diff_mean_s": mean("time_diff_s"),
+            "rom_error_mean": mean("rom_error_deg"),
+            "rom_error_abs_mean": mean("rom_error_deg", True)}

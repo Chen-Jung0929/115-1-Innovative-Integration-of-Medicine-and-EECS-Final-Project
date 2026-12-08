@@ -15,6 +15,12 @@ JREF_ZH = {
     "ankle": "踝背屈",
 }
 SIDE_ZH = {"left": "左", "right": "右"}
+MODEL_ORDER = {"lite": 0, "full": 1, "heavy": 2}
+
+
+def _order_key(joint_ref, model, method):
+    j = list(JREF_ZH).index(joint_ref) if joint_ref in JREF_ZH else 9
+    return (j, MODEL_ORDER.get(model, 9), METHOD_ORDER.index(method) if method in METHOD_ORDER else 9)
 
 
 def _f(v, nd=1, pct=False):
@@ -68,24 +74,29 @@ def trial_summary(out_dir: Path, subject, trial, ref, metrics: pd.DataFrame, pea
         L += ["「需以疊圖確認」：深蹲為重複動作，另有時間差之 r 與最佳值相近；程式採最接近 0 之時間差，"
               "應以該鏡頭疊圖確認各次深蹲已對齊。", ""]
 
-    # 2. knee peaks
+    # 2. per squat cycle: Peak Angle Error, ROM Error (cycles = reference knee peaks)
     if not peaks.empty:
-        L += ["## 2. 膝屈曲：各次深蹲最低點之時間差與幅度差", "",
-              "時間差＝MediaPipe 最低點時間 − 參考最低點時間（秒，正值為較晚）；幅度差＝MediaPipe 峰值 − 參考峰值（度，正值為高估）。"
-              "表內為各次深蹲之平均（括號內為次數）。整體時間差已於第 1 節扣除，此處為剩餘之逐次差異。", ""]
-        for model in models:
-            pm = peaks[peaks.model == model]
-            if pm.empty:
-                continue
-            rows = []
-            for (cam, side), g in pm.groupby(["camera", "side"]):
-                r = [cam, SIDE_ZH[side]]
-                for method in ("2d", "3d_world"):
-                    h = g[g.method == method]
-                    n = int(h["time_diff_s"].notna().sum())
-                    r += [f"{_f(h['time_diff_s'].mean(), 2)} ({n})", _f(h["amp_diff_deg"].mean())]
-                rows.append(r)
-            L += [f"**模型 {model}**", "", _table(["鏡頭", "側", "2D 時間差 s", "2D 幅度差 °", "3D 時間差 s", "3D 幅度差 °"], rows), ""]
+        L += ["## 2. 各次深蹲：Peak Angle Error 與 ROM Error", "",
+              "深蹲週期以參考膝屈曲之峰值界定，三個關節使用相同週期。時間差＝MediaPipe 峰值時間 − 參考峰值時間（秒，正值為較晚）；"
+              "Peak Angle Error＝MediaPipe 峰值 − 參考峰值；ROM Error＝MediaPipe 週期內活動範圍 − 參考活動範圍（度，正值為高估）。"
+              "表內為各週期之平均（括號內為有效週期數）。整體時間差已於第 1 節扣除，此處為剩餘之逐次差異。", ""]
+        for jr in [j for j in JREF_ZH if j in set(peaks.joint_ref)]:
+            L += [f"### {JREF_ZH[jr]}", ""]
+            for model in models:
+                pm = peaks[(peaks.model == model) & (peaks.joint_ref == jr)]
+                if pm.empty:
+                    continue
+                methods = [m for m in METHOD_ORDER if (pm.method == m).any()]
+                rows = []
+                for (cam, side), g in pm.sort_values("view_deg").groupby(["camera", "side"], sort=False):
+                    r = [cam, SIDE_ZH[side]]
+                    for method in methods:
+                        h = g[g.method == method]
+                        n = int(h["peak_angle_error_deg"].notna().sum())
+                        r += [f"{_f(h['time_diff_s'].mean(), 2)} ({n})", _f(h["peak_angle_error_deg"].mean()), _f(h["rom_error_deg"].mean())]
+                    rows.append(r)
+                header = ["鏡頭", "側"] + [f"{METHOD_ZH[m]} {k}" for m in methods for k in ("時間差 s", "Peak Angle Error °", "ROM Error °")]
+                L += [f"**模型 {model}**", "", _table(header, rows), ""]
 
     # 3. errors
     L += ["## 3. 誤差（同步後逐格比對）", "",
@@ -137,6 +148,30 @@ def overview(out_root: Path) -> None:
         for (model, method), g in sorted(piv.groupby(["model", "method"]), key=lambda kv: (order.get(kv[0][0], 9), METHOD_ORDER.index(kv[0][1]))):
             rows.append([model, METHOD_ZH[method]] + [_f(g[g.camera == c]["MAE"].mean()) for c in cams.camera])
         L += [f"## {JREF_ZH[jr]}", "", _table(["模型", "方法"] + [f"{c} ({int(v):+d}°)" for c, v in zip(cams.camera, cams.view_deg)], rows), ""]
+    agg = used.groupby(["joint_ref", "model", "method"])[["MAE", "RMSE", "Bias", "peak_angle_error_abs_mean", "rom_error_abs_mean"]].mean().reset_index()
+    if not agg.empty:
+        agg["_k"] = agg.apply(lambda r: _order_key(r.joint_ref, r.model, r.method), axis=1)
+        agg = agg.sort_values("_k")
+        L += ["## 各指標彙總（所有鏡頭平均）", "",
+              "Peak Angle Error 與 ROM Error 之絕對值為各深蹲週期絕對誤差之平均（度）。", "",
+              _table(["關節", "模型", "方法", "MAE", "RMSE", "Bias", "Peak Angle Error 絕對值", "ROM Error 絕對值"],
+                     [[JREF_ZH.get(r.joint_ref, r.joint_ref), r.model, METHOD_ZH[r.method], _f(r.MAE), _f(r.RMSE), _f(r.Bias),
+                       _f(r.peak_angle_error_abs_mean), _f(r.rom_error_abs_mean)] for r in agg.itertuples()]), ""]
+    rec = []
+    for (jr, model, cam), g in used.groupby(["joint_ref", "model", "camera"]):
+        mae = g.groupby("method")["MAE"].mean().dropna()
+        if len(mae) < 2:
+            continue
+        best = mae.idxmin()
+        rec.append([JREF_ZH.get(jr, jr), model, f"{cam} ({int(g.view_deg.iloc[0]):+d}°)",
+                    " / ".join(f"{METHOD_ZH[k]} {_f(v)}" for k, v in mae.reindex([x for x in METHOD_ORDER if x in mae.index]).items()),
+                    METHOD_ZH[best], _f(float(mae.drop(best).min() - mae[best]))])
+    rec.sort(key=lambda r: (list(JREF_ZH.values()).index(r[0]) if r[0] in JREF_ZH.values() else 9,
+                            MODEL_ORDER.get(r[1], 9), r[2]))
+    if rec:
+        L += ["## 各視角 MAE 最低之方法", "",
+              "依 MAE（左右側與各試次平均）比較同一視角下之計算方法；差距為第二低 MAE 減最低 MAE（度）。此為描述性比較，未做統計檢定。", "",
+              _table(["關節", "模型", "鏡頭", "MAE", "MAE 最低", "差距 °"], rec), ""]
     q = m[m.method == "2d"].groupby(["model", "camera"])[["valid_rate", "jump_rate"]].mean().reset_index()
     L += ["## 追蹤品質（2D，各關節與左右側平均）", "",
           _table(["模型", "鏡頭", "有效率", "跳動率"], [[r.model, r.camera, _f(r.valid_rate, pct=True), _f(r.jump_rate, pct=True)] for r in q.itertuples()]), "",

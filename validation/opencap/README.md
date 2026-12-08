@@ -6,7 +6,7 @@
    - **2D**：與網站相同之影像平面角度（PR #22 有號屈曲，站立＝0°）；
    - **3D world**：與網站「3D 骨架」相同之 world landmarks 三維角度。
 2. 讀取同一試次之 Mocap → OpenSim IK 關節角度作為參考值。
-3. 以膝屈曲曲線之互相關估計影片與參考值之時間差，完成時間同步後，計算每次深蹲最低點之時間差與幅度差，以及逐影格之 MAE、RMSE、Bias、Bland–Altman 一致性界限、有效率（visibility ≥ 0.5）與跳動率（相鄰有效影格差 > 10°）。
+3. 以膝屈曲曲線之互相關估計影片與參考值之時間差，完成時間同步後，計算每次深蹲最低點之時間差與幅度差，以及逐影格之 MAE、RMSE、Bias、Bland–Altman 一致性界限、有效率（visibility ≥ 0.5）與跳動率（相鄰有效影格差 > 10°）；並以參考膝屈曲峰值界定深蹲週期，計算各週期之 Peak Angle Error 與 ROM Error（髖、膝、踝共用同一週期）。
 4. 輸出 CSV、圖表與摘要（`summary.md`）。
 
 影片、關鍵點、模型檔與分析結果僅保存於本機（`cache/`、`models/`、`demo_data/`、`outputs*/` 已列入 `.gitignore`）。
@@ -94,11 +94,11 @@ Heavy 模型推論時間較長（10 秒影片於一般筆電約 1–3 分鐘）�
 
 | 檔案 | 內容 |
 |---|---|
-| `overview.md` / `all_metrics.csv` | 所有受試者與試次之 MAE 彙總 |
-| `<受試者>_<試次>/summary.md` | 單一試次摘要：時間同步、深蹲最低點比較、誤差指標、追蹤品質、解讀限制 |
+| `overview.md` / `all_metrics.csv` | 所有受試者與試次之彙總：MAE 表、各指標平均、各視角 MAE 最低之方法 |
+| `<受試者>_<試次>/summary.md` | 單一試次摘要：時間同步、各週期 Peak Angle Error 與 ROM Error、誤差指標、追蹤品質、解讀限制 |
 | `sync.csv` | 各鏡頭之時間差（秒）與相關係數 r；r < 0.8 標示為不可靠 |
-| `peaks.csv` | 每次深蹲最低點之參考值、MediaPipe 值、時間差與幅度差 |
-| `metrics.csv` | 鏡頭 × 模型 × 方法 × 關節 × 側別之全部指標 |
+| `peaks.csv` | 各深蹲週期：峰值時間差、Peak Angle Error、ROM Error（每個關節、方法、側別） |
+| `metrics.csv` | 鏡頭 × 模型 × 方法 × 關節 × 側別之全部指標（含 Peak Angle Error、ROM Error 之週期平均） |
 | `frames/<鏡頭>_<模型>.csv` | 逐影格角度與對應參考值 |
 | `charts/overlay_<鏡頭>_<模型>.png` | 角度曲線疊圖（黑：參考值；藍：2D；橘：3D world；綠：踝之小腿前傾） |
 | `charts/mae_<關節>.png` | 各鏡頭 MAE 長條圖（左右側平均） |

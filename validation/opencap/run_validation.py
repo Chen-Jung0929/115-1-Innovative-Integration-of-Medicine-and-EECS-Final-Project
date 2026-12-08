@@ -163,19 +163,23 @@ def run_trial(args, subject: str, trial: str, models, joints, cams_wanted, log) 
                     est = df[f"{joint}_{side}_{method}"].to_numpy(dtype=float)
                     q = analysis.quality(est, df["pose_detected"].to_numpy())
                     signed_rate = float(df[f"{joint}_{side}_signed"].mean()) if method == "2d" else None
+                    knee_ref = df[f"ref_knee_{side}"].to_numpy(dtype=float) if f"ref_knee_{side}" in df else None
+                    peak_idx = analysis.find_squat_peaks(t, knee_ref) if (lag is not None and knee_ref is not None) else []
                     for joint_ref, refcol in ref_pairs(joint):
                         col = f"ref_{refcol}_{side}"
-                        refv = df[col].to_numpy(dtype=float) if col in df else np.full(len(df), np.nan)
-                        m = analysis.error_metrics(est, refv) if lag is not None else analysis.error_metrics(est, np.full(len(df), np.nan))
+                        refv = df[col].to_numpy(dtype=float) if (lag is not None and col in df) else np.full(len(df), np.nan)
+                        m = analysis.error_metrics(est, refv)
+                        cycles = analysis.compare_cycles(t, est, refv, peak_idx) if len(peak_idx) else []
                         metric_rows.append({"subject": subject, "trial": trial, "camera": cam, "view_deg": view,
                                             "model": model, "method": method, "joint": joint, "joint_ref": joint_ref,
-                                            "side": side, **q, **m, "signed_2d_rate": signed_rate,
+                                            "side": side, **q, **m, **analysis.cycle_summary(cycles),
+                                            "signed_2d_rate": signed_rate,
                                             "sync_r": lag_by_cam[cam][1], "sync_reliable": bool(sync.loc[sync.camera == cam, "reliable"].iloc[0]),
                                             "reference_kind": ref.kind})
-                    if joint == "knee" and lag is not None and f"ref_knee_{side}" in df:
-                        for pk in analysis.compare_peaks(t, est, df[f"ref_knee_{side}"].to_numpy(dtype=float)):
+                        for c in cycles:
                             peak_rows.append({"subject": subject, "trial": trial, "camera": cam, "view_deg": view,
-                                              "model": model, "method": method, "joint": "knee", "side": side, **pk})
+                                              "model": model, "method": method, "joint": joint, "joint_ref": joint_ref,
+                                              "side": side, **c})
         plots.overlay(df, joints, f"{subject} {trial} · {cam} ({view:+d}°) · MediaPipe {model} · lag {f'{lag:.2f}' if lag is not None else 'N/A'} s"
                       if view is not None else f"{subject} {trial} · {cam} · {model}", out_dir / "charts" / f"overlay_{cam}_{model}.png")
 

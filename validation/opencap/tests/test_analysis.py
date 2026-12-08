@@ -67,23 +67,27 @@ def test_estimate_lag_periodic_prefers_smallest_shift_and_flags_it():
     assert ambiguous
 
 
-def test_compare_peaks_time_and_amplitude():
+def test_compare_cycles_peak_angle_and_rom_error():
     t = np.arange(0, 6, 0.01)
-    ref = squats(t)
-    est = squats(t - 0.05) + 3  # 50 ms late, 3 deg higher
-    rows = analysis.compare_peaks(t, est, ref)
+    ref = squats(t)                      # 0..90 deg each cycle
+    est = squats(t - 0.05) * 0.8 + 3     # 50 ms late, ROM 72 deg, peak 75 deg
+    rows = analysis.compare_cycles(t, est, ref, analysis.find_squat_peaks(t, ref))
     assert len(rows) == 4
     for r in rows:
         assert r["time_diff_s"] == pytest.approx(0.05, abs=0.011)
-        assert r["amp_diff_deg"] == pytest.approx(3, abs=0.2)
+        assert r["peak_angle_error_deg"] == pytest.approx(75 - 90, abs=0.3)
+        assert r["rom_error_deg"] == pytest.approx(72 - 90, abs=0.5)
+    s = analysis.cycle_summary(rows)
+    assert s["n_cycles"] == 4 and s["peak_angle_error_abs_mean"] == pytest.approx(15, abs=0.3)
 
 
-def test_compare_peaks_skips_mostly_missing_window():
+def test_compare_cycles_skips_mostly_missing_data():
     t = np.arange(0, 3, 0.01)
     ref = squats(t)
     est = np.full_like(t, np.nan)
     est[::10] = 1.0
-    assert all(r["est_peak"] is None for r in analysis.compare_peaks(t, est, ref))
+    rows = analysis.compare_cycles(t, est, ref, analysis.find_squat_peaks(t, ref))
+    assert rows and all(r["est_peak"] is None and r["rom_error_deg"] is None for r in rows)
 
 
 MOT = """Coordinates
