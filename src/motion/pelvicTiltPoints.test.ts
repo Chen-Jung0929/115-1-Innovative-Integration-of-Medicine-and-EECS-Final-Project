@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Landmark, Sample } from '../domain/analysis';
-import { parsePelvisStudent, predictStudentPoints } from '../biomechanics/pelvisStudent';
-import { nearSide } from '../biomechanics/lateral';
+import { parsePelvisStudent } from '../biomechanics/pelvisStudent';
+import { pelvisPointsForFrame } from '../visualization/PelvisOverlay';
 import { pointsTilt, sessionPointsTilt } from './pelvicTiltPoints';
 import { makeSample } from '../test/fixtures';
 
@@ -17,11 +17,10 @@ const mirror = (lm: Landmark[]): Landmark[] => SWAP.map(j => { const p = lm[j]!;
 
 describe('pelvic tilt change from the drawn points (ADR-108)', () => {
   it('is the angle of the same near-side PSIS→ASIS segment the overlay draws', () => {
-    const p = predictStudentPoints(model, deep.landmarks, deep.W, deep.H)!;
-    const near = nearSide(deep.landmarks);
-    const A = near === 'left' ? p.ASIS_L : p.ASIS_R, P = near === 'left' ? p.PSIS_L : p.PSIS_R;
+    const drawn = pelvisPointsForFrame(makeSample({ landmarks: deep.landmarks }), undefined, model, deep.W, deep.H)!;
+    expect(drawn.source).toBe('student');
     const t = pointsTilt(model, { landmarks: deep.landmarks }, deep.W, deep.H)!;
-    const seg = Math.atan2(A.y - P.y, Math.abs(A.x - P.x)) * 180 / Math.PI;
+    const seg = Math.atan2(drawn.asis.y - drawn.psis.y, Math.abs(drawn.asis.x - drawn.psis.x)) * 180 / Math.PI;
     expect(Math.abs(t - seg)).toBeLessThan(1e-9); // ASIS is in front here, so forward = +dx
   });
   it('grows in the deep squat and does not depend on which way the person faces', () => {

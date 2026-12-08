@@ -31,8 +31,8 @@ export function pelvisPointsForFrame(sample: Sample, pelvis: PelvisWorld | undef
 
 /**
  * Drawing only (ADR-103, ADR-107): the estimated near-side ASIS and PSIS (hollow, dashed, muted), the line between them
- * and, from the point model, C7. No number is shown or derived from these points (the pelvic tilt number stays the
- * enhancer's, ADR-101).
+ * and, from the point model, C7. Since ADR-108 the uploaded-video pelvic tilt change is computed from the same near-side
+ * PSIS→ASIS segment (src/motion/pelvicTiltPoints.ts); the enhancer fallback points carry no number.
  */
 export function PelvisOverlay({ sample, pelvis, student, width, height }: { sample: Sample | undefined; pelvis: PelvisWorld | undefined; student?: PelvisStudentModel | undefined; width: number; height: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
