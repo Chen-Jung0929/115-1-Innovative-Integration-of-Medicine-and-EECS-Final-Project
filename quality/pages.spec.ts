@@ -147,7 +147,7 @@ test('@smoke pre/post squats align without manual marks and invalid clips cannot
   await expect(page.getByText('前測自動辨識：', {exact:false})).toBeVisible();
   await expect(page.getByLabel('前測起點（秒）')).toHaveCount(0);
   const result = JSON.parse(await downloadText(page, /^匯出比較 JSON$/));
-  expect(result.alignment).toMatchObject({method:'auto-squat',detector:{version:'single-squat-knee-v1'},
+  expect(result.alignment).toMatchObject({method:'auto-squat',detector:{version:'squat-knee-reps-v2'},
     event:{before:{sourceTimeMs:1300},after:{sourceTimeMs:3800}}});
   expect(result.change.romDeg).toBe(10);
   expect(result.flexionProxyChangeDeg).toBe(10);
@@ -169,8 +169,10 @@ test('@smoke two local videos compare on one page and render synchronized skelet
       detectForVideo(canvas:HTMLCanvasElement,timeMs:number) {
         const pixel = canvas.getContext('2d')!.getImageData(0,0,1,1).data;
         const after = pixel[2]! > pixel[0]!;
-        const t = (timeMs - (after ? 1100 : 500)) / (after ? 850 : 650);
-        const bend = Math.max(0,Math.min(t,1,2.25-t)) * (after ? .10 : .075);
+        const relative = timeMs - (after ? 500 : 350);
+        const t = (relative % (after ? 1450 : 1100)) / (after ? 540 : 400);
+        const inSet = relative >= 0 && relative < (after ? 2900 : 3300);
+        const bend = (inSet ? Math.max(0,Math.min(t,1,2.15-t)) : 0) * (after ? .10 : .075);
         const frame = pose.map(p=>({...p}));
         frame[25]!.x = .4 + bend;
         frame[26]!.x = .6 + bend;
@@ -192,6 +194,10 @@ test('@smoke two local videos compare on one page and render synchronized skelet
 
   const scrub = page.getByRole('slider',{name:'共同動作進度'});
   await expect(scrub).toBeVisible({timeout:30_000});
+  await expect(page.getByText('前測 3 次 · 後測 2 次可比較')).toBeVisible();
+  await expect(page.getByText('前後測次數不同。', {exact:false})).toBeVisible();
+  await page.getByLabel('前測查看哪一次').selectOption('3');
+  await page.getByLabel('後測查看哪一次').selectOption('2');
   await page.getByRole('button',{name:'膝彎最深',exact:true}).click();
   await expect(scrub).toHaveValue('50');
   for (const role of ['before','after']) {
@@ -211,7 +217,9 @@ test('@smoke two local videos compare on one page and render synchronized skelet
   await expect(scrub).toBeVisible();
   const result = JSON.parse(await downloadText(page,/^匯出比較 JSON$/));
   expect(result.alignment.method).toBe('auto-squat');
-  expect(result.alignment.event.after.sourceTimeMs).toBeGreaterThan(result.alignment.event.before.sourceTimeMs);
+  expect(result.squatSet.selected).toEqual({before:3,after:2});
+  expect(result.squatSet.before.repetitions).toHaveLength(3);
+  expect(result.squatSet.after.repetitions).toHaveLength(2);
   expect(result.flexionProxyChangeDeg).toBeGreaterThan(10);
   await after.setInputFiles({name:'bad.mp4',mimeType:'video/mp4',buffer:Buffer.from('cannot decode')});
   await expect(scrub).toHaveCount(0);

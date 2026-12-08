@@ -1,6 +1,6 @@
-/** Engineering-only one-cycle detector on valid 2D knee observations. No angles are changed. */
+/** Engineering-only repetition detector on valid 2D knee observations. No angles are changed. */
 export const AUTO_SQUAT_POLICY = {
-  version: 'single-squat-knee-v1', baselineQuantile: 0.15, minExcursionDeg: 20, topBandDeg: 8,
+  version: 'squat-knee-reps-v2', baselineQuantile: 0.15, minExcursionDeg: 20, topBandDeg: 8,
   minStandMs: 180, minPhaseMs: 300, maxPhaseMs: 6000, peakBandDeg: 1.5,
 } as const;
 
@@ -13,10 +13,10 @@ export interface SquatEvents {
   startMs: number; bottomMs: number; endMs: number;
 }
 
-type Detection = { events: SquatEvents; reason?: never } | { events?: never; reason: string };
-const no = (reason: string): Detection => ({ reason });
+interface Detection { repetitions: SquatEvents[]; skippedSegments: number; reason?: string }
+const no = (reason: string, skippedSegments = 0): Detection => ({ repetitions:[], skippedSegments, reason });
 
-export function detectSquat(samples: readonly Observation[], kind: 'interior' | 'flexion', hz: number): Detection {
+export function detectSquats(samples: readonly Observation[], kind: 'interior' | 'flexion', hz: number): Detection {
   if (!Number.isFinite(hz) || hz < 4) return no('取樣頻率不足或未知。');
   const p = AUTO_SQUAT_POLICY;
   const runs: { t: number; flex: number }[][] = [];
@@ -40,7 +40,7 @@ export function detectSquat(samples: readonly Observation[], kind: 'interior' | 
   const base = all[Math.floor((all.length - 1) * p.baselineQuantile)]!;
   const top = base + p.topBandDeg, minimum = base + p.minExcursionDeg;
   const detected: SquatEvents[] = [];
-  let incomplete = false;
+  let skipped = 0;
   for (const points of curves) {
     // Each contiguous interval above the top band is a potential squat excursion.
     for (let i = 0; i < points.length;) {
@@ -53,12 +53,15 @@ export function detectSquat(samples: readonly Observation[], kind: 'interior' | 
       }
       if (points[peak]!.flex < minimum) continue;
       const start = from - 1, end = i;
-      if (start < 0 || end >= points.length) { incomplete = true; continue; }
+      if (start < 0 || end >= points.length) { skipped++; continue; }
       let before = start, after = end;
       while (before > 0 && points[before-1]!.flex <= top) before--;
       while (after+1 < points.length && points[after+1]!.flex <= top) after++;
-      if (points[start]!.t - points[before]!.t < p.minStandMs || points[after]!.t - points[end]!.t < p.minStandMs) {
-        incomplete = true; continue;
+      // Boundary holds establish a visible start/return. Between reps an observed top
+      // turnaround is enough; do not require a pause after every rep.
+      if ((before === 0 && points[start]!.t - points[before]!.t < p.minStandMs) ||
+          (after === points.length-1 && points[after]!.t - points[end]!.t < p.minStandMs)) {
+        skipped++; continue;
       }
       // Center one contiguous near-maximum plateau, never bridge a later separate peak.
       const cut = points[peak]!.flex - p.peakBandDeg;
@@ -66,19 +69,19 @@ export function detectSquat(samples: readonly Observation[], kind: 'interior' | 
       while (lo > from && points[lo-1]!.flex >= cut) lo--;
       while (hi+1 < end && points[hi+1]!.flex >= cut) hi++;
       if (points.slice(from, lo).some(v => v.flex >= cut) || points.slice(hi+1, end).some(v => v.flex >= cut)) {
-        incomplete = true; continue;
+        skipped++; continue;
       }
       const mid = (points[lo]!.t + points[hi]!.t) / 2;
       let center = lo;
       while (center < hi && Math.abs(points[center+1]!.t - mid) < Math.abs(points[center]!.t - mid)) center++;
       const startMs = points[start]!.t, bottomMs = points[center]!.t, endMs = points[end]!.t;
       if ([bottomMs - startMs, endMs - bottomMs].some(d => d < p.minPhaseMs || d > p.maxPhaseMs)) {
-        incomplete = true; continue;
+        skipped++; continue;
       }
       detected.push({ startMs, bottomMs, endMs });
     }
   }
-  if (detected.length > 1) return no('找到多次深蹲，請使用只包含一次深蹲的影片。');
-  if (incomplete) return no('出現追蹤缺口、起訖站姿不足，或最低點不明確；無法可靠辨識完整深蹲。');
-  return detected[0] ? { events: detected[0] } : no('未從膝角找到完整的下降與站回；請確認取景、側別與影片範圍。');
+  if (detected.length) return { repetitions:detected, skippedSegments:skipped };
+  if (skipped) return no('有追蹤缺口、起訖站姿不足或最低點不明確，無法辨識出完整深蹲。',skipped);
+  return no('未從膝角找到完整的下降與站回；請確認取景、側別與影片範圍。');
 }

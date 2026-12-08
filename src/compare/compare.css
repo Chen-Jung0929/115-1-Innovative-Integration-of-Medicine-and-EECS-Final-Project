@@ -38,3 +38,5 @@
 .pair-summary dl div { flex: 1 1 12rem; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; }
 .pair-summary dt { color: var(--muted); }
 .pair-summary dd { margin: .2rem 0 0; font-size: 1.2rem; font-weight: 700; }
+.rep-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: .5rem 0; }
+.rep-picker select { width: auto; max-width: 100%; }

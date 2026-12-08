@@ -3,7 +3,7 @@ import { syntheticResearch } from '../test/replayFixture';
 import { humanPose } from '../test/fixtures';
 import { applyReview } from '../validation/targetMetrics';
 import { adaptSession, importResearch, type ComparisonInput } from './session';
-import { chartPoints, compare, comparisonCsv, extent, type Interval } from './report';
+import { chartPoints, compare, compareSquatSeries, comparisonCsv, extent, type Interval } from './report';
 
 const valid = (rawAngleDeg: number) => ({ valid: true, rawAngleDeg, invalidReasons: [] });
 const invalid = { valid: false, rawAngleDeg: null, invalidReasons: ['low-confidence'] };
@@ -104,8 +104,9 @@ describe('pre–post comparisons of final recorded measurements', () => {
 
 describe('automatic pre/post squat report', () => {
   const wave = [5,5,5,5,12,24,42,62,75,75,62,42,24,12,5,5,5,5];
-  const fixture = (id: string, offset: number, shift: number, step: number) => {
-    const raw = record(wave.map((_,i)=>offset+i*step), wave.map(v=>180-v-(v>12?shift:0)),1000/step);
+  const fixture = (id: string, offset: number, shift: number, step: number, shifts = [shift]) => {
+    const vals = shifts.flatMap(extra=>wave.map(v=>180-v-(v>12?extra:0)));
+    const raw = record(vals.map((_,i)=>offset+i*step), vals,1000/step);
     const data = adaptSession({ ...raw, run:{...raw.run,sourceSha256:'fixture-'+id}, samples:raw.samples.map(s=>({...s,requestedTimeMs:s.sourceTimeMs})),
       metadata: {...raw.metadata, sessionId:id, inputKind:'video', view:'side', protocol:'single-squat',
         qcPolicyVersion:'fixture-qc', model: {...raw.metadata.model, assetSha256:'fixture-model', packageVersion:'fixture-package'} } });
@@ -115,7 +116,7 @@ describe('automatic pre/post squat report', () => {
   const run = (x = a, y = b) => compare(x,y,'knee.left','synthetic',{method:'auto-squat'});
   it('automatically crops, maps both maximal flexion events to 50% and preserves degree changes', () => {
     const report = run();
-    expect(report.alignment).toMatchObject({method:'auto-squat',detector:{version:'single-squat-knee-v1'},event:{
+    expect(report.alignment).toMatchObject({method:'auto-squat',detector:{version:'squat-knee-reps-v2'},event:{
       before:{sourceTimeMs:1300,confirmedBy:'algorithm'},after:{sourceTimeMs:3800,confirmedBy:'algorithm'}}});
     expect(report.before.interval).toEqual({startMs:900,endMs:1800});
     expect(report.after.interval).toEqual({startMs:3000,endMs:4800});
@@ -126,7 +127,20 @@ describe('automatic pre/post squat report', () => {
     expect(report.flexionProxyChangeDeg).toBe(10);
     expect(report.change.romDeg).toBe(10);
     expect(run(b,a).change.romDeg).toBe(-10);
-    expect(comparisonCsv(report)).toContain('single-squat-knee-v1');
+    expect(comparisonCsv(report)).toContain('squat-knee-reps-v2');
+  });
+  it('compares medians of uneven sets without inventing one-to-one pairing', () => {
+    const x = fixture('set-a',0,0,100,[0,10,30]);
+    const y = fixture('set-b',3000,0,100,[20,30]);
+    const set = compareSquatSeries(x,y,'knee.left');
+    expect(set.before.repetitions).toHaveLength(3);
+    expect(set.after.repetitions).toHaveLength(2);
+    expect(set.medianPeakFlexionChangeDeg).toBe(15);
+    expect(set.medianRomChangeDeg).toBe(15);
+    const pair = set.reportFor(3,1);
+    expect(pair.squatSet?.selected).toEqual({before:3,after:1});
+    expect(pair.flexionProxyChangeDeg).toBe(-10);
+    expect(comparisonCsv(pair)).toContain('set_median_peak_flexion_change_deg');
   });
   it('blocks same recordings, viewpoint mismatch and mixed model fingerprints', () => {
     expect(()=>run(a,a)).toThrow(/不同的錄影/);

@@ -132,6 +132,7 @@ function Results({ report, preview }: { report: Report; preview: boolean }) {
 }
 
 export const ComparePanel = memo(function ComparePanel({ active, recent, notice }: { active: boolean; recent: ComparisonInput[]; notice: string }) {
+  const [repetitions,setRepetitions] = useState({before:1,after:1});
   const [advanced, setAdvanced] = useState(false);
   const [slots, setSlots] = useState({ before: empty, after: empty });
   const [joint, setJoint] = useState<Joint>('knee'), [side, setSide] = useState<AnatomicalSide>('left');
@@ -153,7 +154,7 @@ export const ComparePanel = memo(function ComparePanel({ active, recent, notice 
     const a = selection(slots.before, before), b = selection(slots.after, after);
     const revision = document.querySelector<HTMLMetaElement>('meta[name="build-revision"]')?.content;
     try {
-      report = compare(a, b, key, revision, { method, event: { name: eventName, before: slots.before.eventMark, after: slots.after.eventMark } });
+      report = compare(a, b, key, revision, { method, repetitions, event: { name: eventName, before: slots.before.eventMark, after: slots.after.eventMark } });
     } catch (e) {
       error = e instanceof Error ? e.message : '無法比較。';
       if (e instanceof AlignmentError && !automatic) { report = compare(a, b, key, revision, { method: 'source' }); preview = true; }
@@ -178,7 +179,11 @@ export const ComparePanel = memo(function ComparePanel({ active, recent, notice 
         <label>比較時間軸<select value={method} onChange={e => { const next = e.target.value as AxisMethod; setMethod(next); if (next === 'auto-squat') setJoint('knee'); }}>
           {(Object.keys(axisNames) as AxisMethod[]).map(m => <option key={m} value={m}>{axisNames[m]}</option>)}</select></label>
       </div>
-      {automatic && <p className="small muted">選擇同一人、同側視角的兩次單人深蹲。每片只做一次，動作前後各保留片刻站姿。程式從同側膝角自動找出下降起點、最大屈曲時點與站回；不需手動標記。角度為 2D 觀察值，不代表臨床改善。</p>}
+      {automatic && <p className="small muted">選擇同一人、同側視角的兩次單人深蹲。每片可連續深蹲多次，每次蹲完回站。程式從同側膝角自動找出下降起點、最大屈曲時點與站回；不需手動標記。角度為 2D 觀察值，不代表臨床改善。</p>}
+      {automatic && report?.squatSet && <div className="compare-measure">{(['before','after'] as const).map(role => <label key={role}>{names[role]}查看哪一次
+        <select value={report!.squatSet!.selected[role]} onChange={e=>{const index=Number(e.currentTarget.value);setRepetitions(p=>({...p,[role]:index}));}}>
+          {report!.squatSet![role].repetitions.map(r=><option key={r.index} value={r.index}>第 {r.index} 次</option>)}
+        </select></label>)}</div>}
       {automatic && report && <div role="status">{(['before','after'] as const).map(role => <p key={role}>{names[role]}自動辨識：開始 {seconds(report![role].interval.startMs)} 秒 · 最大屈曲 {seconds(report!.alignment.event![role].sourceTimeMs)} 秒 · 站回 {seconds(report![role].interval.endMs)} 秒</p>)}</div>}
       {method === 'cycle' && <p className="small muted">0% 與 100% 對應各自的起點與終點。請自行核對所選區間是否包含完整動作。</p>}
       {method === 'event' && <>

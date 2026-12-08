@@ -6,6 +6,7 @@ export type Role = 'before' | 'after';
 export interface EventMark { sourceTimeMs: number; confirmedBy: 'manual' | 'user-confirmed-candidate' | 'algorithm' }
 export interface Alignment {
   method: AxisMethod;
+  repetitions?: { before: number; after: number };
   event?: { name: string; before: EventMark | null; after: EventMark | null };
 }
 export class AlignmentError extends Error {}
