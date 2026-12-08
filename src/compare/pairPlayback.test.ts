@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { phaseClock, playbackPose } from './pairPlayback';
+import { phaseClock, playbackPose, reviewRateFactor } from './pairPlayback';
 import type { Sample } from '../domain/analysis';
 
 it('keeps unequal source intervals on the same phase at native playback rates',()=>{
@@ -33,4 +33,11 @@ it('does not draw a rejected sample or fill a sampling gap',()=>{
   expect(playbackPose([a,b],100,10).drawn).toBeUndefined();
   expect(playbackPose([a,b],40,10).drawn).toBe(a);
   expect(playbackPose([a,sample(400,.6)],200,10).drawn).toBeUndefined();
+});
+
+it('stretches a short phase to at least 1.5 seconds at default slow speed without changing its phase anchors',()=>{
+  const clock = phaseClock({before:0,after:1},{before:.3,after:1.4});
+  expect(clock.duration/reviewRateFactor(clock.duration,.5)).toBeCloseTo(1.5);
+  expect(clock.duration/reviewRateFactor(clock.duration,.25)).toBeCloseTo(3);
+  expect(reviewRateFactor(clock.duration,1)).toBe(1);
 });

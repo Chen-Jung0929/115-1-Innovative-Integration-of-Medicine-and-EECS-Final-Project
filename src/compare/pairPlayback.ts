@@ -1,6 +1,12 @@
 import type { Sample } from '../domain/analysis';
 import { nearestSample, smoothedSample } from '../motion/series';
 
+export type ReviewSpeed = 0.25 | 0.5 | 1;
+export function reviewRateFactor(durationSec: number, speed: ReviewSpeed, phaseFraction = 1) {
+  // At slow speeds, give even short phases time to inspect; 1× preserves the source-paced comparison.
+  return speed === 1 ? 1 : speed * Math.min(1, durationSec / (.75 * phaseFraction));
+}
+
 export const playbackRoles = ['before','after'] as const;
 export type VideoPair<T> = Record<typeof playbackRoles[number], T>;
 

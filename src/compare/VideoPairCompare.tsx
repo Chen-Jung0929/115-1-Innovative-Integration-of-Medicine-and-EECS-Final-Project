@@ -12,7 +12,7 @@ import { durationLabel } from '../app/analysisTiming';
 import { PairReviewWindow } from './PairReviewWindow';
 import { FrontalLegend, FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
 import { frontalTimeline } from '../motion/frontalTimeline';
-import { phaseClock, playbackPose, playbackRoles as roles } from './pairPlayback';
+import { phaseClock, playbackPose, playbackRoles as roles, reviewRateFactor, type ReviewSpeed } from './pairPlayback';
 import { Overlay } from '../visualization/Overlay';
 import type { Role } from './alignment';
 import { compareSquatSeries, extent, type Report } from './report';
@@ -20,7 +20,7 @@ import { adaptSession, metricKey } from './session';
 
 const label = { before: '前測', after: '後測' };
 type Pair<T> = Record<Role, T>;
-interface Clip { file: File; url: string }
+interface Clip { file: File; url: string; aspect?: number }
 interface ViewedFrame { sample?: Sample | undefined; drawn?: Sample | undefined }
 const empty = {before:null, after:null};
 const message = (e: unknown) => e instanceof Error ? e.message : '影片無法處理，請換片再試。';
@@ -43,6 +43,8 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
   const [phase, setPhase] = useState(0);
   const [livePhase, setLivePhase] = useState(0);
   const livePhaseRef = useRef(0);
+  const speedRef = useRef<ReviewSpeed>(0.5);
+  const [speed, setSpeed] = useState<ReviewSpeed>(0.5);
   const [showLines, setShowLines] = useState(true);
   const [playing, setPlaying] = useState(false);
   const [seekError, setSeekError] = useState('');
@@ -209,18 +211,25 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
       const clock = phaseClock(start,end);
       if (!clock.duration) return;
       const resume = (role: Role) => videos[role].play();
-      await Promise.all(roles.map(role=>{
-        if (!clock.rates[role]) return;
-        // Chromium supports playback below normal speed; rate = 0 means this side is already at the anchor.
-        videos[role].playbackRate = Math.max(.0625,clock.rates[role]);
-        return resume(role);
-      }));
+      let appliedSpeed: ReviewSpeed | undefined;
+      const updateSpeed = () => {
+        if (speedRef.current === appliedSpeed) return;
+        appliedSpeed = speedRef.current;
+        const factor = reviewRateFactor(clock.duration,appliedSpeed,(to-from)/50);
+        for (const r of roles) {
+          // A zero length means this side is already at the next anchor.
+          if (clock.rates[r]) videos[r].playbackRate = Math.max(.0625,clock.rates[r]*factor);
+        }
+      };
+      updateSpeed();
+      await Promise.all(roles.map(role=>clock.rates[role] ? resume(role) : undefined));
       signal.throwIfAborted();
       await new Promise<void>((resolve,reject)=>{
         const abort = () => reject(signal.reason);
         signal.addEventListener('abort',abort,{once:true});
         let lastMovement = performance.now(), lastFraction = -1;
         const tick = (now: number) => {
+          updateSpeed();
           const fraction = {before:clock.progress('before',videos.before.currentTime),after:clock.progress('after',videos.after.currentTime)};
           const slowest = Math.min(fraction.before,fraction.after);
           if (slowest > lastFraction) { lastMovement = now; lastFraction = slowest; }
@@ -299,14 +308,42 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
       <h2 id="pair-title">比較兩次深蹲</h2>
       <p>選同一人的前測與後測影片，再按「分析並比較」。請用同一側面角度，前後各錄一組深蹲。每次蹲完回到站姿；不用在每次之間停住。</p>
       <PairReviewWindow ready={!!report} visible={visible}>
+      {report && <div className="pair-scrub" role="group" aria-label="共同播放控制">
+        <label className="pair-scrub-range">動作進度 <output>{shownPhase}%</output>
+          <input aria-label="共同動作進度" type="range" min={0} max={100} step={1} value={shownPhase} onChange={e=>{setPlaying(false);setPhase(Number(e.currentTarget.value));}}/>
+        </label>
+        <div className="compare-actions">
+          <button className="primary" disabled={!playing && (!viewed || readyPhase!==phase || !!seekError)} onClick={()=>{
+            if (playing) { setPhase(livePhaseRef.current); setPlaying(false); }
+            else { setPlaybackError(false); setLivePhase(phase>=100?0:phase); setPlaying(true); }
+          }}>{playing?'暫停對照':'播放對照'}</button>
+          <label className="pair-speed">對照速度<select aria-label="對照速度" value={speed} onChange={e=>{
+            const next = Number(e.currentTarget.value) as ReviewSpeed;
+            speedRef.current = next; setSpeed(next);
+          }}><option value="0.25">0.25× 極慢</option><option value="0.5">0.5× 慢速</option><option value="1">1× 一般</option></select></label>
+          {[[0,'開始下蹲'],[50,'膝彎最深'],[100,'站回']].map(([p,name])=>
+            <button key={p} aria-pressed={shownPhase===p} onClick={()=>{setPlaying(false);setPhase(Number(p));}}>{name}</button>)}
+          <label><input type="checkbox" checked={showLines} onChange={e=>setShowLines(e.currentTarget.checked)}/> 顯示姿勢標線</label>
+        </div>
+        {seekError && <p role="alert">{seekError}</p>}
+        {playbackError && <p role="status">影片暫時播不動，請用進度條或三個動作按鈕對照。</p>}
+      </div>}
       <div className="compare-pair">{roles.map(role => {
         const clip = clips[role], session = sessions?.[role], frame = report ? viewed?.[role] : undefined;
         const posture = postureFor(role);
         const width = session?.metadata.sourceWidthPx ?? 640, height = session?.metadata.sourceHeightPx ?? 360;
+        const aspect = session ? width/height : clip?.aspect ?? 16/9;
         return <fieldset className={'pair-slot '+role} key={role}>
           <legend>{label[role]} <span>{role === 'before' ? '指導前' : '指導後'}</span></legend>
-          <div className="pair-stage" style={{ '--pair-aspect': session ? String(width/height) : '16/9' } as CSSProperties}>
+          <div className={'pair-stage'+(aspect < 1?' pair-stage-portrait':'')} style={{ '--pair-aspect': aspect } as CSSProperties}>
             <video ref={role === 'before' ? beforeVideo : afterVideo} src={clip?.url} preload="auto" playsInline muted
+              onLoadedMetadata={e=>{
+                const {videoWidth,videoHeight} = e.currentTarget;
+                if (clip && videoWidth && videoHeight) setClips(prev=>{
+                  const current = prev[role], ratio = videoWidth/videoHeight;
+                  return current?.url === clip.url && current.aspect!==ratio ? {...prev,[role]:{...current,aspect:ratio}} : prev;
+                });
+              }}
               disablePictureInPicture aria-label={label[role]+'影片預覽'} hidden={!clip} />
             {!clip && <p>尚未選擇{label[role]}影片</p>}
             {session && <Overlay sample={frame?.drawn ?? frame?.sample} width={width} height={height} side="both" muted={showLines && linesDrawn(posture)} />}
@@ -343,23 +380,8 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
       {cancelled && !progress && <p role="status">已取消。影片仍在，可重新分析。</p>}
       {workError && <p role="alert" className="error">{workError}</p>}
       {result.error && <p role="alert" className="error">無法自動比較。{result.error} 可換片或切換比較側別。</p>}
-      {report && <div className="pair-scrub">
-        <h3>一起看同一個動作階段</h3>
-        <label><input type="checkbox" checked={showLines} onChange={e=>setShowLines(e.currentTarget.checked)}/> 顯示姿勢標線</label>
-        <label>拖動進度，同時對照兩支影片 <output>{shownPhase}%</output>
-          <input aria-label="共同動作進度" type="range" min={0} max={100} step={1} value={shownPhase} onChange={e=>{setPlaying(false);setPhase(Number(e.currentTarget.value));}}/>
-        </label>
-        <div className="compare-actions">
-          <button disabled={!playing && (!viewed || readyPhase!==phase || !!seekError)} onClick={()=>{
-            if (playing) { setPhase(livePhaseRef.current); setPlaying(false); }
-            else { setPlaybackError(false); setLivePhase(phase>=100?0:phase); setPlaying(true); }
-          }}>{playing?'暫停對照':'播放對照'}</button>
-          {[[0,'開始下蹲'],[50,'膝彎最深'],[100,'站回']].map(([p,name])=>
-            <button key={p} aria-pressed={shownPhase===p} onClick={()=>{setPlaying(false);setPhase(Number(p));}}>{name}</button>)}
-        </div>
+      {report && <div className="pair-notes">
         {!playing && !viewed && !seekError && <p className="small">正在對照影格…</p>}
-        {seekError && <p role="alert">{seekError}</p>}
-        {playbackError && <p role="status">影片暫時播不動，請用進度條或三個動作按鈕對照。</p>}
         {showLines && <><p className="small muted">正面才顯示肩線與骨盆線（以左右髖點估計）；側面看軀幹與腳尖線。看不清楚時不畫標線。</p>
           {views.map(view=><FrontalLegend key={view} view={view}/>)}</>}
         <p className="small muted">進度以動作階段對齊，不代表兩支影片速度相同；骨架為模型估計。</p>

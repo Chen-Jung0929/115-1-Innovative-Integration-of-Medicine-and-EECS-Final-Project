@@ -156,14 +156,16 @@ test('@smoke pre/post squats align without manual marks and invalid clips cannot
   await expect(page.getByRole('button',{name:'匯出比較 JSON'})).toHaveCount(0);
 });
 
-test('@smoke two local videos compare on one page and render synchronized skeletons', async ({ page }) => {
+for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait':'landscape'} videos compare and replay with aligned overlays`, async ({ page }) => {
+  const fixture = (color: string) => resolve(`quality/fixtures/compare-${portrait?'portrait-':''}${color}.mp4`);
+  const aspect = portrait ? 180/320 : 320/180;
   await page.setViewportSize({ width:1440,height:950 });
   let releaseModel: () => void = () => {};
   const waitForClock = new Promise<void>(resolve => { releaseModel = resolve; });
   await page.route(official, async route => { await waitForClock; await route.fulfill({ body:'synthetic-model' }); });
   await page.goto('./');
   const url = await page.locator('link[rel=modulepreload][href*="/pose-runtime-"]').evaluate(node => (node as HTMLLinkElement).href);
-  await page.evaluate(async ({ url, pose }) => {
+  await page.evaluate(async ({ url, pose, portrait }) => {
     const sdk = await import(url);
     const landmarker = Object.values(sdk).find(value => typeof value === 'function' && 'POSE_CONNECTIONS' in value && 'createFromOptions' in value);
     if (!landmarker) throw new Error('PoseLandmarker export missing');
@@ -178,20 +180,21 @@ test('@smoke two local videos compare on one page and render synchronized skelet
         const frame = pose.map(p=>({...p}));
         frame[25]!.x = .4 + bend;
         frame[26]!.x = .6 + bend;
+        if (portrait) for (const p of frame) p.x = Math.max(.03,Math.min(.97,.5+(p.x-.5)*(320/180)**2));
         return {landmarks:[frame]};
       }, close() {},
     })});
-  },{url,pose:syntheticPose()});
+  },{url,pose:syntheticPose(),portrait});
   await page.getByRole('button',{name:'前後測比較',exact:true}).click();
   const before = page.getByLabel('前測影片',{exact:true}), after = page.getByLabel('後測影片',{exact:true});
   const analyse = page.getByRole('button',{name:'分析並比較',exact:true});
   await expect(analyse).toBeDisabled();
   await expect(page.getByLabel('比較時間軸')).toHaveCount(0);
-  await before.setInputFiles(resolve('quality/fixtures/compare-red.mp4'));
-  await after.setInputFiles(resolve('quality/fixtures/compare-red.mp4'));
+  await before.setInputFiles(fixture('red'));
+  await after.setInputFiles(fixture('red'));
   await analyse.click();
   await expect(page.getByRole('alert')).toContainText('同一支影片');
-  await after.setInputFiles(resolve('quality/fixtures/compare-blue.mp4'));
+  await after.setInputFiles(fixture('blue'));
   await analyse.click();
   try {
     const timing = page.getByRole('region',{name:'分析時間'});
@@ -215,25 +218,32 @@ test('@smoke two local videos compare on one page and render synchronized skelet
   await expect(page.getByLabel('前測查看哪一次').locator('option:checked')).toHaveText('第 3 次');
   for (const role of ['before','after']) {
     const slot = page.locator('.pair-slot.'+role);
-    await expectAlignedPicture(slot.locator('.pair-stage'),320/180);
+    await expectAlignedPicture(slot.locator('.pair-stage'),aspect);
     await expect.poll(()=>slot.locator('canvas.frontal-layer').evaluate((node:HTMLCanvasElement)=>
       node.getContext('2d')!.getImageData(0,0,node.width,node.height).data.some((v,i)=>i%4===3 && !!v))).toBe(true);
   }
   const stage = page.locator('.pair-slot.before .pair-stage');
   const originalMedia = await stage.locator('video').elementHandle();
   const originalTime = await originalMedia!.evaluate(node => (node as HTMLVideoElement).currentTime);
-  const originalWidth = (await stage.boundingBox())!.width;
+  const originalBox = (await stage.boundingBox())!;
+  const originalWidth = originalBox.width;
+  if (portrait) {
+    expect(originalBox.height).toBeGreaterThan(600);
+    expect(await stage.evaluate(video=>!!(document.querySelector('.pair-scrub')!.compareDocumentPosition(video) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+    expect((await scrub.boundingBox())!.y).toBeGreaterThanOrEqual(0);
+  }
   await page.getByRole('button',{name:'放大對照',exact:true}).click();
   const enlarged = page.getByRole('dialog',{name:'放大對照'});
   await expect(enlarged).toBeVisible();
   expect(await enlarged.locator('.pair-slot.before video').evaluate((node, original)=>node===original,originalMedia)).toBe(true);
   expect(await originalMedia!.evaluate(node => (node as HTMLVideoElement).currentTime)).toBe(originalTime);
   expect((await stage.boundingBox())!.width).toBeGreaterThan(originalWidth);
-  await expectAlignedPicture(stage,320/180);
+  if (portrait) expect((await stage.boundingBox())!.height).toBeGreaterThan(700);
+  await expectAlignedPicture(stage,aspect);
   expect(await stage.locator('canvas.frontal-layer').evaluate((node:HTMLCanvasElement)=>
     node.getContext('2d')!.getImageData(0,0,node.width,node.height).data.some((v,i)=>i%4===3 && !!v))).toBe(true);
   await page.setViewportSize({width:390,height:844});
-  await expectAlignedPicture(stage,320/180);
+  await expectAlignedPicture(stage,aspect);
   expect(await page.evaluate(()=>document.querySelector('.pair-review-expanded')!.scrollWidth)).toBe(390);
   await enlarged.getByRole('slider',{name:'共同動作進度'}).press('Escape');
   await expect(enlarged).toHaveCount(0);
@@ -256,9 +266,22 @@ test('@smoke two local videos compare on one page and render synchronized skelet
       v.addEventListener('seeking',()=>{v.dataset.seekCount=String(Number(v.dataset.seekCount)+1);});
     });
   });
+  const speeds = page.getByRole('combobox',{name:'對照速度'});
+  await expect(speeds).toHaveValue('0.5');
+  const started = Date.now();
   await play.click();
   await expect.poll(()=>page.locator('.pair-stage video').evaluateAll(videos=>videos.every(v=>!(v as HTMLVideoElement).paused)),{intervals:[25]}).toBe(true);
+  const first = page.locator('.pair-slot.before video');
+  const rate = () => first.evaluate(v=>(v as HTMLVideoElement).playbackRate);
+  const defaultRate = await rate();
+  expect(defaultRate).toBeLessThanOrEqual(.5);
+  if (portrait) {
+    await speeds.selectOption('0.25');
+    await expect.poll(rate,{intervals:[15]}).toBeCloseTo(defaultRate/2,2);
+    await speeds.selectOption('0.5');
+  }
   await expect(scrub).toHaveValue('100',{timeout:10000});
+  expect(Date.now()-started).toBeGreaterThanOrEqual(2700);
   await expect(play).toBeEnabled();
   for (const video of await page.locator('.pair-stage video').all()) {
     expect(Number(await video.getAttribute('data-seek-count'))).toBeLessThanOrEqual(2);
