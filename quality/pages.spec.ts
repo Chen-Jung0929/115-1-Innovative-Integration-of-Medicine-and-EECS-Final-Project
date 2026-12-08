@@ -71,6 +71,7 @@ test('@smoke synthetic video retries download, renders and exports (mock inferen
   expect(session.samples[0].left.valid).toBe(true);
   // Use the in-page result and its actual research export on the Pages build.
   await page.getByRole('button', { name: '前後測比較' }).click();
+  await page.getByRole('button', {name:'進階：已有量測或研究 JSON'}).click();
   await page.getByLabel('前測本頁量測').selectOption(session.metadata.sessionId);
   await page.getByLabel('後測研究 JSON').setInputFiles({ name: 'synthetic.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(session)) });
   await page.getByLabel('比較時間軸').selectOption('cycle');
@@ -139,6 +140,7 @@ test('@smoke pre/post squats align without manual marks and invalid clips cannot
   };
   await page.goto('./');
   await page.getByRole('button', {name:'前後測比較'}).click();
+  await page.getByRole('button', {name:'進階：已有量測或研究 JSON'}).click();
   await page.getByLabel('比較時間軸').selectOption('auto-squat');
   await page.getByLabel('前測研究 JSON').setInputFiles(file('pre',500,100,0));
   await page.getByLabel('後測研究 JSON').setInputFiles(file('post',2200,200,10));
@@ -152,4 +154,68 @@ test('@smoke pre/post squats align without manual marks and invalid clips cannot
   await page.getByLabel('後測研究 JSON').setInputFiles(file('partial',2200,200,10,true));
   await expect(page.getByRole('alert')).toContainText('後測：');
   await expect(page.getByRole('button',{name:'匯出比較 JSON'})).toHaveCount(0);
+});
+
+test('@smoke two local videos compare on one page and render synchronized skeletons', async ({ page }) => {
+  await page.setViewportSize({ width:1440,height:950 });
+  await page.route(official, route => route.fulfill({ body:'synthetic-model' }));
+  await page.goto('./');
+  const url = await page.locator('link[rel=modulepreload][href*="/pose-runtime-"]').evaluate(node => (node as HTMLLinkElement).href);
+  await page.evaluate(async ({ url, pose }) => {
+    const sdk = await import(url);
+    const landmarker = Object.values(sdk).find(value => typeof value === 'function' && 'POSE_CONNECTIONS' in value && 'createFromOptions' in value);
+    if (!landmarker) throw new Error('PoseLandmarker export missing');
+    Object.defineProperty(landmarker,'createFromOptions',{value:async () => ({
+      detectForVideo(canvas:HTMLCanvasElement,timeMs:number) {
+        const pixel = canvas.getContext('2d')!.getImageData(0,0,1,1).data;
+        const after = pixel[2]! > pixel[0]!;
+        const t = (timeMs - (after ? 1100 : 500)) / (after ? 850 : 650);
+        const bend = Math.max(0,Math.min(t,1,2.25-t)) * (after ? .10 : .075);
+        const frame = pose.map(p=>({...p}));
+        frame[25]!.x = .4 + bend;
+        frame[26]!.x = .6 + bend;
+        return {landmarks:[frame]};
+      }, close() {},
+    })});
+  },{url,pose:syntheticPose()});
+  await page.getByRole('button',{name:'前後測比較',exact:true}).click();
+  const before = page.getByLabel('前測影片',{exact:true}), after = page.getByLabel('後測影片',{exact:true});
+  const analyse = page.getByRole('button',{name:'分析並比較',exact:true});
+  await expect(analyse).toBeDisabled();
+  await expect(page.getByLabel('比較時間軸')).toHaveCount(0);
+  await before.setInputFiles(resolve('quality/fixtures/compare-red.mp4'));
+  await after.setInputFiles(resolve('quality/fixtures/compare-red.mp4'));
+  await analyse.click();
+  await expect(page.getByRole('alert')).toContainText('同一支影片');
+  await after.setInputFiles(resolve('quality/fixtures/compare-blue.mp4'));
+  await analyse.click();
+
+  const scrub = page.getByRole('slider',{name:'共同動作進度'});
+  await expect(scrub).toBeVisible({timeout:30_000});
+  await page.getByRole('button',{name:'膝彎最深',exact:true}).click();
+  await expect(scrub).toHaveValue('50');
+  for (const role of ['before','after']) {
+    const slot = page.locator('.pair-slot.'+role);
+    await expect(slot.getByText(/原片 .* 秒/)).toBeVisible();
+    await expectAlignedPicture(slot.locator('.pair-stage'),320/180);
+    await expect.poll(()=>slot.locator('canvas').evaluate((node:HTMLCanvasElement)=>
+      node.getContext('2d')!.getImageData(0,0,node.width,node.height).data.some((v,i)=>i%4===3 && !!v))).toBe(true);
+  }
+  await expect(page.getByRole('region',{name:'這兩次差在哪裡'})).toContainText('後測多');
+  if (process.env.UI_PREVIEW_PATH) await page.screenshot({path:process.env.UI_PREVIEW_PATH,fullPage:true});
+  await page.getByRole('button',{name:'逐格播放對照',exact:true}).click();
+  await expect.poll(async ()=>Number(await scrub.inputValue())).toBeGreaterThan(50);
+  await page.getByRole('button',{name:'暫停對照',exact:true}).click();
+  await page.getByRole('button',{name:'進階：已有量測或研究 JSON'}).click();
+  await page.getByRole('button',{name:'返回影片比較'}).click();
+  await expect(scrub).toBeVisible();
+  const result = JSON.parse(await downloadText(page,/^匯出比較 JSON$/));
+  expect(result.alignment.method).toBe('auto-squat');
+  expect(result.alignment.event.after.sourceTimeMs).toBeGreaterThan(result.alignment.event.before.sourceTimeMs);
+  expect(result.flexionProxyChangeDeg).toBeGreaterThan(10);
+  await after.setInputFiles({name:'bad.mp4',mimeType:'video/mp4',buffer:Buffer.from('cannot decode')});
+  await expect(scrub).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'匯出比較 JSON'})).toHaveCount(0);
+  await analyse.click();
+  await expect(page.getByRole('alert')).toContainText('後測：');
 });

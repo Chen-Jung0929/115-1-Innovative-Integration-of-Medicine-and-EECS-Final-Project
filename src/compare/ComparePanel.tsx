@@ -6,6 +6,7 @@ import type { AnatomicalSide } from '../domain/measurement';
 import { downloadFile } from '../export/csv';
 import { chartPoints, compare, comparisonCsv, extent, type Report, type Selection } from './report';
 import { importResearch, joints, metricKey, type ComparisonInput, type Joint } from './session';
+import { VideoPairCompare } from './VideoPairCompare';
 import './compare.css';
 
 const names = { before: '前測', after: '後測' };
@@ -131,6 +132,7 @@ function Results({ report, preview }: { report: Report; preview: boolean }) {
 }
 
 export const ComparePanel = memo(function ComparePanel({ active, recent, notice }: { active: boolean; recent: ComparisonInput[]; notice: string }) {
+  const [advanced, setAdvanced] = useState(false);
   const [slots, setSlots] = useState({ before: empty, after: empty });
   const [joint, setJoint] = useState<Joint>('knee'), [side, setSide] = useState<AnatomicalSide>('left');
   const [method, setMethod] = useState<AxisMethod>('relative');
@@ -158,7 +160,11 @@ export const ComparePanel = memo(function ComparePanel({ active, recent, notice 
     }
   }
   return <div className="pre-post">
-    <section><div className="card-head"><h2>前後測比較</h2>
+    <div hidden={advanced}><VideoPairCompare visible={!advanced} renderResults={report => <Results report={report} preview={false} />} /></div>
+    <button className="secondary compare-workflow-switch" onClick={()=>setAdvanced(v=>!v)}>
+      {advanced ? '返回影片比較' : '進階：已有量測或研究 JSON'}
+    </button>
+    {advanced && <><section><div className="card-head"><h2>前後測比較</h2>
       <button disabled={slots.before.loading || slots.after.loading || (!before && !after)} onClick={() => setSlots({ before: slots.after, after: slots.before })}>交換前後測</button></div>
       <p className="muted">選擇本頁已完成的兩次量測，或分別匯入研究 JSON。可為每次量測指定動作起點與終點。</p>
       {notice && <p className="compare-warning" role="status">{notice}</p>}
@@ -185,6 +191,6 @@ export const ComparePanel = memo(function ComparePanel({ active, recent, notice 
       </>}
       {error && <p role="alert" className="error">{error}</p>}
     </section>
-    {report && <Results report={report} preview={preview}/>}
+    {report && <Results report={report} preview={preview}/>}</>}
   </div>;
 });
