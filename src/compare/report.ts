@@ -1,3 +1,9 @@
+import { flexionProxy } from '../biomechanics/knee';
+import { hipFlexionProxy, POSTURE_POLICY } from '../biomechanics/posture';
+import { PROXY_DEFINITION } from '../domain/analysis';
+import { detectSquats } from './autoSquat';
+import { AlignmentError, angleKind, alignedCoordinates, resolveAlignment, type Alignment, type Role } from './alignment';
+import { plannedCoverage } from './coverage';
 import pkg from '../../package.json';
 import { serializeCsv } from '../export/csv';
 import { unknown, type ComparisonInput, type Descriptor, type Metric } from './session';
@@ -15,14 +21,18 @@ function describe({ data, origin, interval }: Selection, metric: Metric, measure
   const hz = data.source.samplingHz;
   const maxGapMs = typeof hz === 'number' ? 1500 / hz : null;
   let previous: number | null = null, gaps = 0, valid = 0, min = Infinity, max = -Infinity;
+  let previousRequest: number | null = null;
   const samples = data.frames.filter(f => f.sourceTimeMs >= startMs && f.sourceTimeMs <= endMs).map(frame => {
     const reading = frame.angles[metric];
     const valueDeg = reading?.valueDeg ?? null;
     if (valueDeg !== null) { valid++; min = Math.min(min, valueDeg); max = Math.max(max, valueDeg); }
-    const gapBefore = previous !== null && maxGapMs !== null && frame.sourceTimeMs - previous > maxGapMs;
+    const requestGap = data.source.inputKind === 'video' && previousRequest !== null && frame.requestedTimeMs !== null &&
+      maxGapMs !== null && frame.requestedTimeMs - previousRequest > maxGapMs;
+    const gapBefore = requestGap || (previous !== null && maxGapMs !== null && frame.sourceTimeMs - previous > maxGapMs);
+    previousRequest = frame.requestedTimeMs;
     if (gapBefore) gaps++;
     previous = frame.sourceTimeMs;
-    return { sourceTimeMs: frame.sourceTimeMs, valueDeg, valid: valueDeg !== null, invalidReasons: reading?.invalidReasons ?? ['missing-measurement'],
+    return { sourceTimeMs: frame.sourceTimeMs, requestedTimeMs: frame.requestedTimeMs, valueDeg, valid: valueDeg !== null, invalidReasons: reading?.invalidReasons ?? ['missing-measurement'],
       gapBefore, timeBasis: frame.timeBasis, trackingState: frame.trackingState, trackingReasons: frame.trackingReasons, review: frame.review };
   });
   const total = samples.length;
@@ -33,7 +43,13 @@ function describe({ data, origin, interval }: Selection, metric: Metric, measure
   if (maxGapMs === null) warnings.push('取樣頻率未知，無法檢查未記錄的影格。');
   else if (gaps || (total && (samples[0]!.sourceTimeMs - startMs > maxGapMs || endMs - samples[total - 1]!.sourceTimeMs > maxGapMs)))
     warnings.push('時間序列有缺口，可能錯過峰值。');
-  return { origin, source: data.source, measurement, interval, samples, warnings,
+  const knee = metric.startsWith('knee.') && measurement.definition === 'knee-image-interior-v1';
+  const hip = metric.startsWith('hip.') && measurement.definition === 'hip-image-interior-v1';
+  const proxy = (knee || hip) && measurement.method === 'image-plane-geometry' && measurement.space === 'image-plane-2d'
+    ? { definition: knee ? PROXY_DEFINITION : POSTURE_POLICY.hipProxyDefinition,
+        maxDeg: valid ? (knee ? flexionProxy : hipFlexionProxy)({ valid: true, rawAngleDeg: min, invalidReasons: [] }) : null }
+    : null;
+  return { origin, source: data.source, measurement, interval, samples, warnings, flexionProxy: proxy, plannedCoverage: plannedCoverage(data, interval),
     stats: { maxDeg: valid ? max : null, minDeg: valid ? min : null, romDeg: valid >= 2 ? max - min : null,
       valid, total, validRate: total ? valid / total : null, durationMs: endMs - startMs, gaps } };
 }
@@ -41,7 +57,7 @@ function difference(after: number | null, before: number | null) {
   return after === null || before === null ? null : after - before;
 }
 
-export function compare(before: Selection, after: Selection, metric: Metric, buildRevision: string = unknown) {
+function compatible(before: Selection, after: Selection, metric: Metric) {
   const a = before.data.measures[metric], b = after.data.measures[metric];
   if (!a || !b) throw new Error('兩份資料都必須有選定關節與側別的量測。');
   if (a.space === unknown || a.space !== b.space || a.method === unknown || a.method !== b.method || a.definition === unknown || a.definition !== b.definition)
@@ -49,6 +65,11 @@ export function compare(before: Selection, after: Selection, metric: Metric, bui
   const first = before.data.source, second = after.data.source;
   if (first.pipeline !== second.pipeline || first.pipeline === unknown || first.numPoses !== second.numPoses || first.inputSpace !== second.inputSpace)
     throw new Error(`分析管線未知或不一致。前測 ${first.pipeline}；後測 ${second.pipeline}（輸入空間與候選人數也須相符）。`);
+  return { a,b,first,second };
+}
+
+function compareRanges(before: Selection, after: Selection, metric: Metric, buildRevision: string, options: Alignment) {
+  const { a,b,first,second } = compatible(before,after,metric);
   const left = describe(before, metric, a), right = describe(after, metric, b);
   const warnings: string[] = [];
   if (first.assetSha256 !== second.assetSha256 || first.packageVersion !== second.packageVersion || first.assetSha256 === unknown || first.packageVersion === unknown)
@@ -56,38 +77,132 @@ export function compare(before: Selection, after: Selection, metric: Metric, bui
   if (first.qcPolicyVersion !== second.qcPolicyVersion || first.qcPolicyVersion === unknown || first.replayStrategy !== second.replayStrategy)
     warnings.push('QC 規則不同或資訊不完整，請核對兩份量測的有效樣本。');
   if (first.sessionId !== unknown && first.sessionId === second.sessionId) warnings.push('兩份資料的 Session ID 相同，請確認選取的量測。');
-  if (first.view !== second.view || first.protocol !== second.protocol)
+  for (const [name, src] of [['前測', first], ['後測', second]] as const) {
+    const missing = ([
+      ['視角', src.view], ['動作規程', src.protocol], ['Session ID', src.sessionId],
+      ['來源 ID', src.sourceId], ['輸入類型', src.inputKind], ['程式版本', src.applicationVersion],
+      ['取樣頻率', src.samplingHz], ['輸入空間', src.inputSpace],
+    ] as const).filter(([,value]) => value === unknown).map(([field]) => field);
+    if (missing.length) warnings.push(name + '缺少' + missing.join('、') + '，請核對兩次量測的可比性。');
+  }
+  if ((['view','protocol'] as const).some(field => first[field] !== unknown && second[field] !== unknown && first[field] !== second[field]))
     warnings.push('兩次量測記錄的視角或動作規程不同，請先確認可比性。');
   const [joint, side] = metric.split('.') as [string, string];
-  return { schemaVersion: 'pre-post-comparison-v1', generator: { version: pkg.version, buildRevision }, joint, side, unit: 'deg', changeConvention: 'after-minus-before',
-    before: left, after: right, warnings,
+  const alignment = resolveAlignment(options, left, right);
+  function aligned(record: typeof left, role: Role) {
+    return { ...record, samples: record.samples.map(sample => ({ ...sample,
+      ...alignedCoordinates(sample.sourceTimeMs, record.interval, alignment, role) })) };
+  }
+  return { schemaVersion: 'pre-post-comparison-v2', alignment, generator: { version: pkg.version, buildRevision }, joint, side, unit: 'deg', changeConvention: 'after-minus-before',
+    before: aligned(left, 'before'), after: aligned(right, 'after'), warnings,
+    flexionProxyChangeDeg: difference(right.flexionProxy?.maxDeg ?? null, left.flexionProxy?.maxDeg ?? null),
     change: { peakDeg: difference(right.stats.maxDeg, left.stats.maxDeg), minDeg: difference(right.stats.minDeg, left.stats.minDeg),
       romDeg: difference(right.stats.romDeg, left.stats.romDeg) } };
 }
-export type Report = ReturnType<typeof compare>;
+export interface RepetitionSummary {
+  index: number; startMs: number; bottomMs: number; endMs: number; peakFlexionDeg: number | null; romDeg: number | null;
+}
+export interface SetSummary {
+  repetitions: RepetitionSummary[]; skippedSegments: number; medianPeakFlexionDeg: number | null; medianRomDeg: number | null;
+}
+interface SquatSet {
+  before: SetSummary; after: SetSummary; selected: { before: number; after: number };
+  medianPeakFlexionChangeDeg: number | null; medianRomChangeDeg: number | null;
+}
+export type Report = ReturnType<typeof compareRanges> & { squatSet?: SquatSet };
+
+function median(values: (number | null)[]) {
+  const a = values.filter((x):x is number=>x!==null).sort((x,y)=>x-y);
+  const middle = Math.floor(a.length/2);
+  return a.length ? a.length%2 ? a[middle]! : (a[middle-1]! + a[middle]!)/2 : null;
+}
+
+export function compareSquatSeries(before: Selection, after: Selection, metric: Metric, buildRevision: string = unknown) {
+  const { a,b,first,second } = compatible(before,after,metric);
+  if (!metric.startsWith('knee.') || a.space !== 'image-plane-2d' || a.method !== 'image-plane-geometry' ||
+      first.inputKind !== 'video' || second.inputKind !== 'video')
+    throw new AlignmentError('自動對齊目前需要兩份影片的同側 2D 膝角。');
+  if (first.assetSha256 === unknown || first.packageVersion === unknown ||
+      first.assetSha256 !== second.assetSha256 || first.packageVersion !== second.packageVersion ||
+      first.qcPolicyVersion === unknown || first.qcPolicyVersion !== second.qcPolicyVersion ||
+      first.replayStrategy !== second.replayStrategy || first.trackingPolicyVersion !== second.trackingPolicyVersion)
+    throw new AlignmentError('請以同一版本的模型與品質規則重新分析前後測，再使用自動對齊。');
+  if ((first.sessionId !== unknown && first.sessionId === second.sessionId) ||
+      (first.sourceSha256 !== unknown && first.sourceSha256 === second.sourceSha256))
+    throw new AlignmentError('前測與後測必須是兩次不同的錄影，不能使用同一份影片或量測。');
+  if ((['view', 'protocol'] as const).some(field => first[field] !== unknown && second[field] !== unknown && first[field] !== second[field]))
+    throw new AlignmentError('前後測的視角或動作規程不同，無法自動比較。');
+  const kind = angleKind(a.definition);
+  if (kind === 'other') throw new AlignmentError('自動對齊不支援此膝角定義。');
+  function find(selection: Selection, measurement: Descriptor, title: string): SetSummary {
+    const hz = selection.data.source.samplingHz;
+    const full = { ...selection, interval: extent(selection.data) };
+    const result = detectSquats(describe(full,metric,measurement).samples,kind as 'interior' | 'flexion',
+      typeof hz === 'number' ? hz : NaN);
+    if (!result.repetitions.length) throw new AlignmentError(title + '：' + result.reason);
+    const repetitions = result.repetitions.map((rep,i)=>{
+      const stats = describe({...selection,interval:{startMs:rep.startMs,endMs:rep.endMs}},metric,measurement);
+      return { ...rep, index:i+1, peakFlexionDeg:kind==='interior' ? stats.flexionProxy?.maxDeg ?? null : stats.stats.maxDeg,
+        romDeg:stats.stats.romDeg };
+    });
+    return { repetitions, skippedSegments:result.skippedSegments,
+      medianPeakFlexionDeg:median(repetitions.map(r=>r.peakFlexionDeg)), medianRomDeg:median(repetitions.map(r=>r.romDeg)) };
+  }
+  const x = find(before,a,'前測'), y = find(after,b,'後測');
+  const group = { before:x, after:y,
+    medianPeakFlexionChangeDeg:difference(y.medianPeakFlexionDeg,x.medianPeakFlexionDeg),
+    medianRomChangeDeg:difference(y.medianRomDeg,x.medianRomDeg) };
+  function reportFor(beforeIndex = 1, afterIndex = 1): Report {
+    const l = x.repetitions[beforeIndex-1], r = y.repetitions[afterIndex-1];
+    if (!l || !r) throw new AlignmentError('選取的深蹲次序不存在。');
+    const range = (s: Selection, rep: RepetitionSummary) => ({ ...s, interval:{ startMs:rep.startMs,endMs:rep.endMs } });
+    const mark = (rep: RepetitionSummary) => ({ sourceTimeMs:rep.bottomMs,confirmedBy:'algorithm' as const });
+    const result = compareRanges(range(before,l),range(after,r),metric,buildRevision,{ method:'auto-squat',
+      event:{ name:'自動判定的最大膝屈曲時點',before:mark(l),after:mark(r) } });
+    return { ...result, squatSet:{ ...group,selected:{ before:beforeIndex,after:afterIndex } } };
+  }
+  return { ...group, reportFor };
+}
+
+export function compare(before: Selection, after: Selection, metric: Metric, buildRevision: string = unknown,
+    options: Alignment = { method:'relative' }): Report {
+  if (options.method === 'auto-squat') {
+    const series = compareSquatSeries(before,after,metric,buildRevision);
+    return series.reportFor(
+      Math.min(options.repetitions?.before ?? 1,series.before.repetitions.length),
+      Math.min(options.repetitions?.after ?? 1,series.after.repetitions.length));
+  }
+  return compareRanges(before,after,metric,buildRevision,options);
+}
 
 export function comparisonCsv(report: Report): string {
   const sides = ['before','after'] as const;
   const sourceFields = Object.keys(report.before.source) as (keyof ComparisonInput['source'])[];
   const header = ['comparison_schema','role','origin','comparison_app_version','comparison_build_revision',...sourceFields,'joint','side','method','measurement_space','definition','unit',
     'start_ms','end_ms','duration_ms','valid_samples','recorded_samples','valid_rate','time_gaps','max_deg','min_deg','rom_deg',
-    'change_convention','peak_change_deg','rom_change_deg','min_change_deg','warnings'];
+    'change_convention','peak_change_deg','rom_change_deg','min_change_deg','alignment_method','alignment_version','axis_unit','event_name','event_source_ms','event_confirmation','detector_version',
+    'coverage_basis','planned_slots','recorded_slots','planned_coverage','flexion_proxy_definition','max_flexion_proxy_deg','flexion_proxy_change_deg','selected_repetition','valid_repetitions','skipped_segments','set_median_peak_flexion_deg','set_median_rom_deg','set_median_peak_flexion_change_deg','set_median_rom_change_deg','warnings'];
   return serializeCsv([header, ...sides.map(role => {
     const r = report[role], s = r.stats;
     return [report.schemaVersion,role,r.origin,report.generator.version,report.generator.buildRevision,...sourceFields.map(field => r.source[field]),report.joint,report.side,r.measurement.method,r.measurement.space,r.measurement.definition,report.unit,
       r.interval.startMs,r.interval.endMs,s.durationMs,s.valid,s.total,s.validRate,s.gaps,s.maxDeg,s.minDeg,s.romDeg,
-      report.changeConvention,report.change.peakDeg,report.change.romDeg,report.change.minDeg,[...report.warnings,...r.warnings].join(' ')];
+      report.changeConvention,report.change.peakDeg,report.change.romDeg,report.change.minDeg,
+      report.alignment.method, report.alignment.version, report.alignment.unit, report.alignment.event?.name ?? null,
+      report.alignment.event?.[role].sourceTimeMs ?? null, report.alignment.event?.[role].confirmedBy ?? null, report.alignment.detector?.version ?? null,
+      r.plannedCoverage.basis,r.plannedCoverage.planned,r.plannedCoverage.recorded,r.plannedCoverage.rate,
+      r.flexionProxy?.definition ?? null,r.flexionProxy?.maxDeg ?? null,report.flexionProxyChangeDeg,report.squatSet?.selected[role] ?? null,
+      report.squatSet?.[role].repetitions.length ?? null,report.squatSet?.[role].skippedSegments ?? null,
+      report.squatSet?.[role].medianPeakFlexionDeg ?? null,report.squatSet?.[role].medianRomDeg ?? null,
+      report.squatSet?.medianPeakFlexionChangeDeg ?? null,report.squatSet?.medianRomChangeDeg ?? null,[...report.warnings,...r.warnings].join(' ')];
   })]);
 }
 
-/** Chart points on a time axis that starts at each recording's own selected start, so two
- * intervals taken at different points of their recordings overlay. A null breaks the line. */
+// Null separators are only for rendering. No synthetic observation enters the report.
 export function chartPoints(result: Report['before']) {
-  const start = result.interval.startMs;
   return result.samples.flatMap((s, i) => {
-    const point = { seconds: (s.sourceTimeMs - start) / 1000, deg: s.valueDeg };
+    const point = { x: s.alignedTime, deg: s.valueDeg };
     const prev = result.samples[i - 1];
     return prev && (s.gapBefore || typeof result.source.samplingHz !== 'number')
-      ? [{ seconds: ((s.sourceTimeMs + prev.sourceTimeMs) / 2 - start) / 1000, deg: null }, point] : [point];
+      ? [{ x: (s.alignedTime + prev.alignedTime) / 2, deg: null }, point] : [point];
   });
 }
