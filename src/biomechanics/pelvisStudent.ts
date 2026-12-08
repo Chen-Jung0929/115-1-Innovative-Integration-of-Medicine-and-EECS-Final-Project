@@ -6,7 +6,8 @@
  * not a clinical measurement. Since ADR-108 the uploaded-video pelvic tilt change is computed from the drawn near-side
  * PSIS→ASIS segment (src/motion/pelvicTiltPoints.ts). L/R = the person's anatomical left/right.
  */
-import type { Landmark } from '../domain/analysis';
+import type { Landmark, Sample } from '../domain/analysis';
+import { keepInside } from './silhouette';
 import type { Point } from './knee';
 
 interface Layer { W: number[][]; b: number[]; relu: boolean }
@@ -101,4 +102,19 @@ export function predictStudentPoints(model: PelvisStudentModel, landmarks: reado
   const out = {} as StudentPoints;
   STUDENT_OUTPUTS.forEach((n, k) => { out[n] = { x: y[2 * k]! * feat.s + feat.ox, y: y[2 * k + 1]! * feat.s + feat.oy }; });
   return Object.values(out).every(p => Number.isFinite(p.x) && Number.isFinite(p.y)) ? out : null;
+}
+
+/**
+ * ADR-109: the same points kept inside the person's silhouette when the sample has one (uploaded videos analysed
+ * since ADR-109). A point outside the outline is moved to the nearest body cell; `adjusted` lists which ones moved.
+ * Both the overlay and the pelvic tilt number use this, so they stay in sync.
+ */
+export function studentPointsInBody(model: PelvisStudentModel, sample: Pick<Sample, 'landmarks' | 'silhouette'>, width: number, height: number): { points: StudentPoints; adjusted: (typeof STUDENT_OUTPUTS)[number][] } | null {
+  const p = predictStudentPoints(model, sample.landmarks, width, height);
+  if (!p) return null;
+  if (!sample.silhouette) return { points: p, adjusted: [] };
+  const adjusted: (typeof STUDENT_OUTPUTS)[number][] = [];
+  const out = { ...p };
+  for (const n of STUDENT_OUTPUTS) { const r = keepInside(sample.silhouette, p[n], width, height); if (r.moved) { out[n] = r.point; adjusted.push(n); } }
+  return { points: out, adjusted };
 }

@@ -9,6 +9,8 @@ export interface Landmark {
   /** Optional MediaPipe world landmark (metres, hip-centred 3D estimate). Experimental 3D angles only (ADR-068). */
   world?: [number, number, number];
 }
+/** ADR-109: coarse person silhouette (MediaPipe pose segmentation) on a w × h grid over the full frame; see biomechanics/silhouette.ts. */
+export interface Silhouette { w: number; h: number; bits: string }
 export interface SearchObservation {roi:Roi;candidates:Landmark[][];status:string;suggestedRoi:Roi|null;numPoses:number;error?:string}
 export interface Sample extends RoiProposal {
   subjectDecision?:CandidateSelection;
@@ -27,6 +29,8 @@ export interface Sample extends RoiProposal {
   review?: HumanReview;
   /** Optional (schema ≥10): squat posture metrics, raw / automatic-gated / final after human review. */
   posture?: { raw: PostureSet; automatic: PostureSet; final: PostureSet };
+  /** Optional, schema not bumped (ADR-109): silhouette of the selected person, full-frame uploads only; used to keep the estimated pelvis points inside the body. */
+  silhouette?: Silhouette;
   left: AngleValue;
   right: AngleValue;
 }

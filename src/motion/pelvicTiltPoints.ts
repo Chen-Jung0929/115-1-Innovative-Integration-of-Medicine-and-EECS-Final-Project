@@ -9,7 +9,7 @@
  * camera): change MAE 10.6 / 4.7 / 6.3 / 3.1° (mean 6.2°) vs the enhancer's 6.5 / 3.7 / 3.3 / 7.3° (mean 5.2°).
  */
 import type { Sample } from '../domain/analysis';
-import { predictStudentPoints, type PelvisStudentModel } from '../biomechanics/pelvisStudent';
+import { studentPointsInBody, type PelvisStudentModel } from '../biomechanics/pelvisStudent';
 import { nearSide } from '../biomechanics/lateral';
 import { nearKneeFlexion, standingBaseline, type PelvicPoint } from './pelvicTilt';
 
@@ -19,8 +19,8 @@ const HEEL = { left: 29, right: 30 } as const;
 const TOE = { left: 31, right: 32 } as const;
 
 /** Near-side image tilt (deg, + = ASIS below PSIS) from the point model, or null when the model cannot run on this frame. */
-export function pointsTilt(model: PelvisStudentModel, s: Pick<Sample, 'landmarks'>, width: number, height: number): number | null {
-  const p = predictStudentPoints(model, s.landmarks, width, height);
+export function pointsTilt(model: PelvisStudentModel, s: Pick<Sample, 'landmarks' | 'silhouette'>, width: number, height: number): number | null {
+  const p = studentPointsInBody(model, s, width, height)?.points ?? null;
   if (!p) return null;
   const near = nearSide(s.landmarks);
   const A = near === 'left' ? p.ASIS_L : p.ASIS_R, P = near === 'left' ? p.PSIS_L : p.PSIS_R;

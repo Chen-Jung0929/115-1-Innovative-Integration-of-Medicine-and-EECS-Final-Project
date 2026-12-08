@@ -3,7 +3,7 @@ import type { Sample } from '../domain/analysis';
 import { LATERAL_INDICES, SIDE_PLUMB_INDICES, nearSide } from '../biomechanics/lateral';
 import { sourcePoint, type Point } from '../biomechanics/knee';
 import { fitWorldToImage, project } from '../biomechanics/pelvisProjection';
-import { predictStudentPoints, type PelvisStudentModel } from '../biomechanics/pelvisStudent';
+import { studentPointsInBody, type PelvisStudentModel } from '../biomechanics/pelvisStudent';
 import type { PelvisWorld } from '../motion/pelvicTilt';
 
 export const PELVIS_COLOR = 'rgba(205,180,255,.9)';
@@ -20,7 +20,7 @@ export type PelvisPointSource = 'student' | 'enhancer';
 export function pelvisPointsForFrame(sample: Sample, pelvis: PelvisWorld | undefined, student: PelvisStudentModel | undefined, width: number, height: number):
   { asis: Point; psis: Point; c7: Point | null; source: PelvisPointSource } | null {
   const near = nearSide(sample.landmarks);
-  const p = student ? predictStudentPoints(student, sample.landmarks, width, height) : null;
+  const p = student ? studentPointsInBody(student, sample, width, height)?.points ?? null : null;
   if (p) return { asis: near === 'left' ? p.ASIS_L : p.ASIS_R, psis: near === 'left' ? p.PSIS_L : p.PSIS_R, c7: p.C7, source: 'student' };
   if (!pelvis) return null;
   const A = fitWorldToImage(sample.landmarks, width, height);

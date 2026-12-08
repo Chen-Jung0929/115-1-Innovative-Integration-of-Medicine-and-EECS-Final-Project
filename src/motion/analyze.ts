@@ -5,6 +5,7 @@ import { ANGLE_DEFINITION, QC_POLICY, SAMPLING_HZ, ANALYSIS_SCHEMA_VERSION, ALLO
 import { measureKnees, trackingPolicySnapshot } from './measure';
 import { loadVideo, seekFrame, releaseVideo } from '../input/video';
 import { createPoseEngine, modelBytes, MODEL_VERSION } from '../pose/mediapipe';
+import { createSegmenter, type Segmenter } from '../pose/segmenter';
 import { sampleTimes } from './series';
 import type { SubjectSelection,TrackingState } from '../domain/tracking';
 import { checkedKeyframes,roiAt } from '../tracking/keyframes';
@@ -29,6 +30,7 @@ export async function analyze(url: string, filename: string, model: File | null,
   let engine: Awaited<ReturnType<typeof createPoseEngine>> | undefined;
   let searchUnavailable:string|undefined;
   let searchEngine: Awaited<ReturnType<typeof createPoseEngine>> | undefined;
+  let segmenter: Segmenter | null = null;
   try {
     progress(0, 0, '正在準備姿態辨識功能');
     await loadVideo(decoder, url, signal);
@@ -37,6 +39,8 @@ export async function analyze(url: string, filename: string, model: File | null,
     const asset = options.asset??await modelBytes(model, signal, allowOfficialDownload);
     modelPreparationMs=options.asset?0:performance.now()-prepareStart;
     engine = await createPoseEngine(asset.bytes,pipeline.numPoses);
+    // ADR-109: person silhouette for full-frame uploads (drawing aid; null if the segmenter cannot load).
+    segmenter = cropping ? null : await createSegmenter(signal);
     signal.throwIfAborted();
     const canvas = document.createElement('canvas');
     const roi = checkedRoi(selection.roi, decoder.videoWidth, decoder.videoHeight);
@@ -80,10 +84,12 @@ export async function analyze(url: string, filename: string, model: File | null,
       previousTrackingState=tracking.state;
       const landmarks = fullResult?fullResult.landmarks:candidates.length===1?candidates[0]!.landmarks:[];
       const subjectDecision=fullResult?.decision??{selectedIndex:tracking.accepted?0:null,proposedIndex:candidates.length===1?0:null,reason:'roi-primary-single-candidate'};
+      // ADR-109: full-frame input only, so the mask is in source-frame coordinates.
+      const silhouette=segmenter&&tracking.accepted&&landmarks.length?segmenter.segment(canvas,sourceTimeMs):null;
       const {rawAngles,automaticAngles}=measureKnees(landmarks,tracking,decoder.videoWidth,decoder.videoHeight);
       const rawPosture = measurePosture(landmarks,decoder.videoWidth,decoder.videoHeight);
       const automaticPosture = gatePosture(rawPosture,tracking);
-      samples.push({ sampleIndex: samples.length, requestedTimeMs: time * 1000, sourceTimeMs, decode, ...proposal, targetReferenceRoi:reference.roi, subjectDecision, search, landmarks, candidates, tracking, rawAngles, automaticAngles, ...automaticAngles, posture:{raw:rawPosture,automatic:automaticPosture,final:automaticPosture} });
+      samples.push({ sampleIndex: samples.length, requestedTimeMs: time * 1000, sourceTimeMs, decode, ...proposal, targetReferenceRoi:reference.roi, subjectDecision, search, landmarks, candidates, tracking, rawAngles, automaticAngles, ...automaticAngles, posture:{raw:rawPosture,automatic:automaticPosture,final:automaticPosture}, ...(silhouette?{silhouette}:{}) });
       previous = sourceTimeMs;
       progress(index + 1, times.length, '分析中');
       await new Promise(resolve => setTimeout(resolve, 0)); // Allow cancellation / progress paint.
@@ -97,5 +103,5 @@ export async function analyze(url: string, filename: string, model: File | null,
         model: { packageVersion: MODEL_VERSION, assetId: asset.id, assetSha256: asset.hash, delegate: 'CPU' },
         angleDefinitionVersion: ANGLE_DEFINITION, qcPolicyVersion: QC_POLICY, applicationVersion: pkg.version, createdAtUtc: new Date().toISOString() },
     };return completed;
-  } finally { searchEngine?.close(); engine?.close(); releaseVideo(decoder); if(completed?.run)completed.run.analysisDurationMs=performance.now()-started; }
+  } finally { searchEngine?.close(); engine?.close(); segmenter?.close(); releaseVideo(decoder); if(completed?.run)completed.run.analysisDurationMs=performance.now()-started; }
 }
