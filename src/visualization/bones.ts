@@ -22,7 +22,7 @@ function hingeAxis(prox: THREE.Vector3, mid: THREE.Vector3, dist: THREE.Vector3,
   return bodyRight.clone().multiplyScalar(1 - w).add(n.normalize().multiplyScalar(w)).normalize();
 }
 
-export interface Bones { group: THREE.Group; update(P: THREE.Vector3[]): void }
+export interface Bones { group: THREE.Group; update(P: THREE.Vector3[]): void; /** Draw one side’s limbs see-through (occluded side in side-view clips), or none. */ fade(side: 'left' | 'right' | null): void }
 
 export async function createBones(scene: THREE.Scene, baseUrl: string): Promise<Bones> {
   const [meta, bin] = await Promise.all([
@@ -86,5 +86,13 @@ export async function createBones(scene: THREE.Scene, baseUrl: string): Promise<
     }
     group.position.y = Number.isFinite(low) ? -low : 0;
   }
-  return { group, update };
+  function fade(side: 'left' | 'right' | null) {
+    const tag = side === 'left' ? '_l' : side === 'right' ? '_r' : null;
+    for (const [name, { mesh }] of Object.entries(seg)) {
+      const m = mesh.material as THREE.MeshStandardMaterial, on = tag !== null && name.endsWith(tag);
+      if (m.transparent === on) continue;
+      m.transparent = on; m.opacity = on ? 0.3 : 1; m.depthWrite = !on; m.needsUpdate = true;
+    }
+  }
+  return { group, update, fade };
 }

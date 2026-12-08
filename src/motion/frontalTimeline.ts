@@ -291,6 +291,21 @@ export function wholeVideoView(samples: readonly Sample[], width: number, height
   return null;
 }
 
+/**
+ * Side-view clips only: the leg/arm side away from the camera (the opposite of the side that is nearer in most
+ * usable samples), or null. MediaPipe often guesses that side’s points (median knee visibility ~0.1 on the public
+ * dataset), so the 3D viewer draws it faded and marks its knee number as uncertain (ADR-109 follow-up).
+ */
+export function occludedSide(samples: readonly Sample[], view: ViewKind | null): 'left' | 'right' | null {
+  if (view !== 'side') return null;
+  let left = 0, right = 0;
+  for (const s of samples) {
+    if ((s.review !== undefined && s.review.label !== 'correct-target') || !s.tracking.accepted) continue;
+    if (nearSide(s.landmarks) === 'left') left++; else right++;
+  }
+  return left + right === 0 ? null : left >= right ? 'right' : 'left';
+}
+
 /** Median shoulder/torso ratio of the upright usable samples (all usable samples if too few are upright). */
 function uprightMedianRatio(samples: readonly Sample[], width: number, height: number): number | null {
   const usable = samples.flatMap(s => {
