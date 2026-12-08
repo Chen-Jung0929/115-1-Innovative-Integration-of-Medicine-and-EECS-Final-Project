@@ -9,6 +9,7 @@
 3. 以膝屈曲曲線之互相關估計影片與參考值之時間差，完成時間同步後，計算每次深蹲最低點之時間差與幅度差，以及逐影格之 MAE、RMSE、Bias、Bland–Altman 一致性界限、有效率（visibility ≥ 0.5）與跳動率（相鄰有效影格差 > 10°）；並以參考膝屈曲峰值界定深蹲週期，計算各週期之 Peak Angle Error 與 ROM Error（髖、膝、踝共用同一週期）。
 4. 輸出 CSV、圖表與摘要（`summary.md`）。
 5. 受試者達 3 位以上時，另擬合角度校正對應（偏移校正、線性校正），並以 leave-one-subject-out 交叉驗證校正前後之誤差（`calibration.md`）。
+6. 後續分析（僅讀取既有結果，不重新推論）：各視角誤差圖、近側與遠側腿之比較、腳尖外轉與視角之關係、受試者層級配對檢定（`figures/`）。
 
 影片、關鍵點、模型檔與分析結果僅保存於本機（`cache/`、`models/`、`demo_data/`、`outputs*/` 已列入 `.gitignore`）。
 
@@ -94,6 +95,16 @@ Heavy 模型推論時間較長（10 秒影片於一般筆電約 1–3 分鐘）�
 python validation/opencap/calibrate.py --out validation/opencap/outputs
 ```
 
+**後續分析**（依序執行；`--out` 與分析指令相同，結果寫入 `<out>/figures/`）：
+```
+python validation/opencap/near_far.py --out validation/opencap/outputs
+python validation/opencap/toe_out.py --data "D:/opencap/LabValidation_withVideos" --out validation/opencap/outputs
+python validation/opencap/subject_stats.py --out validation/opencap/outputs
+```
+- `near_far.py`：各視角 MAE 圖；依 MediaPipe 影像深度（z）逐支影片判定靠近鏡頭之腿，比較近側與遠側腿之誤差。
+- `toe_out.py`：由 Mocap 標記（腳跟→腳尖相對骨盆前方）計算腳尖外轉角，以「鏡頭角度 ∓ 外轉角」作為各腿之實際視角，比較其與鏡頭標稱角度對 MAE 之解釋力。
+- `subject_stats.py`：以受試者為分析單位（試次與左右側先平均），Wilcoxon 符號等級檢定（雙尾）並以 Holm 法校正多重比較：2D 與 3D world、踝角算法、髖參考定義、近側與遠側腿。
+
 ---
 
 ## 四、輸出檔案
@@ -102,6 +113,7 @@ python validation/opencap/calibrate.py --out validation/opencap/outputs
 |---|---|
 | `overview.md` / `all_metrics.csv` | 所有受試者與試次之彙總：MAE 表、各指標平均、各視角 MAE 最低之方法 |
 | `calibration.md` / `calibration.csv` | 角度校正對應：各視角建議之方法與校正、校正前後 MAE 與 ROM Error（leave-one-subject-out）、最終係數（3 位受試者以上才產生） |
+| `figures/` | 後續分析：`fig_mae_by_view.png`、`fig_near_far.png`、`fig_toeout.png`，及 `near_far.md`、`toeout.md`、`stats.md`（含對應 CSV） |
 | `<受試者>_<試次>/summary.md` | 單一試次摘要：時間同步、各週期 Peak Angle Error 與 ROM Error、誤差指標、追蹤品質、解讀限制 |
 | `sync.csv` | 各鏡頭之時間差（秒）與相關係數 r；r < 0.8 標示為不可靠 |
 | `peaks.csv` | 各深蹲週期：峰值時間差、Peak Angle Error、ROM Error（每個關節、方法、側別） |

@@ -88,7 +88,7 @@ def trial_summary(out_dir: Path, subject, trial, ref, metrics: pd.DataFrame, pea
                     continue
                 methods = [m for m in METHOD_ORDER if (pm.method == m).any()]
                 rows = []
-                for (cam, side), g in pm.sort_values("view_deg").groupby(["camera", "side"], sort=False):
+                for (cam, side), g in pm.sort_values(["view_deg", "camera", "side"], kind="stable").groupby(["camera", "side"], sort=False):
                     r = [cam, SIDE_ZH[side]]
                     for method in methods:
                         h = g[g.method == method]
