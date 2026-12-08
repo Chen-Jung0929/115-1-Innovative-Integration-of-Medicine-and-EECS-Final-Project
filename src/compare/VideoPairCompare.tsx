@@ -193,11 +193,16 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
       const jump = async (role: Role): Promise<ViewedFrame> => {
         const mark = sampleAt(role,p);
         const frame = await seekFrame(videos[role],target(role,p),signal);
-        // Only paint at a matching time. A missing frame callback does not change stored provenance.
         const measured = observations![role].get(mark.sourceTimeMs);
         const same = Math.abs(frame.sourceTimeMs-mark.sourceTimeMs)<=2;
-        const sample = same && measured?.tracking.accepted && (!measured.review || measured.review.label === 'correct-target') ? measured : undefined;
-        return {sample};
+        if (same) {
+          const sample = measured?.tracking.accepted && (!measured.review || measured.review.label === 'correct-target') ? measured : undefined;
+          return {sample};
+        }
+        // A paused decoder can show an adjacent presentation frame or report a seek-position estimate.
+        // Reuse bounded playback drawing at the resolved time, not stale landmarks from the requested mark.
+        // Measurements and exports still use the recorded observations, not this optional drawing.
+        return playbackPose(playbackSamples![role],frame.sourceTimeMs,sessions![role].samplingHz);
       };
       const [before,after] = await Promise.all([jump('before'),jump('after')]);
       signal.throwIfAborted();
@@ -384,7 +389,7 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
         {!playing && !viewed && !seekError && <p className="small">正在對照影格…</p>}
         {showLines && <><p className="small muted">正面才顯示肩線與髖關節連線（不等於骨盆傾角）；側面看軀幹與腳尖線。看不清楚時不畫標線。</p>
           {views.map(view=><FrontalLegend key={view} view={view}/>)}</>}
-        <p className="small muted">進度以動作階段對齊，不代表兩支影片速度相同；骨架為模型估計。</p>
+        <p className="small muted">進度以動作階段對齊，不代表兩支影片速度相同；骨架依已分析的鄰近影格估計。</p>
       </div>}
       </PairReviewWindow>
     </section>
