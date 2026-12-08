@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { humanPose, makeSample } from '../test/fixtures';
-import { calibrationNote, groundForDisplay, liftSession, poseAt, sessionFlexion, uprightRotation } from './world3d';
+import { calibrationNote, groundForDisplay, liftSession, poseAt, sessionFlexion, supportTilt, uprightRotation } from './world3d';
 import { flexion3D, type LiftContext, type Vec3 } from '../biomechanics/lift3d';
 
 const withWorld = (dx = 0) => humanPose(dx).map(p => ({ ...p, world: [p.x - .5 - dx, p.y - .5, 0] as [number, number, number] }));
@@ -69,5 +69,53 @@ describe('session 3D poses', () => {
     expect(uprightRotation([tilted, tilted])).toBeNull(); // too few frames
     const flat = pose.map(p => [p[0], p[2], -p[1]] as Vec3); // lying down: not a camera error
     expect(uprightRotation([flat, flat, flat])).toBeNull();
+  });
+});
+
+describe('support tilt (lying poses never go under the floor)', () => {
+  // Plank seen from the front: feet near the camera at y = 0, body running away from the camera (+z) but tilted
+  // 25° downward, so the shoulders, hands and head end up under the feet's floor (y down).
+  const plank = (dip: number): Vec3[] => {
+    const a = 25 * Math.PI / 180, P: Vec3[] = Array.from({ length: 33 }, () => [0, 0, 0] as Vec3);
+    const at = (along: number, up: number, x: number): Vec3 => [x, -up * Math.cos(a) + along * Math.sin(a), along * Math.cos(a) + up * Math.sin(a)];
+    for (const [s, x] of [[0, 0.1], [1, -0.1]] as const) {
+      P[27 + s] = at(0, 0.08, x); P[29 + s] = at(-0.05, 0.03, x); P[31 + s] = at(0.05, 0, x);
+      P[25 + s] = at(0.45, 0.25, x); P[23 + s] = at(0.9, 0.4 - dip, x); P[11 + s] = at(1.4, 0.45, x);
+      P[13 + s] = at(1.4, 0.2, x); P[15 + s] = at(1.4, 0, x);
+    }
+    P[0] = at(1.6, 0.45, 0);
+    return P;
+  };
+  it('tilts a clip whose body goes under the floor, leaves every 3D angle unchanged', () => {
+    const poses = [0, 0.05, 0.1, 0.05, 0].map(plank);
+    const below = (P: Vec3[]) => Math.max(...[0, 11, 12, 15, 16].map(i => P[i]![1])) - Math.max(...[27, 28, 29, 30, 31, 32].map(i => P[i]![1]));
+    expect(Math.max(...poses.map(below))).toBeGreaterThan(0.1);
+    const t = supportTilt(poses)!;
+    expect(t).not.toBeNull();
+    expect(t.deg).toBeLessThanOrEqual(40);
+    const rot = (P: Vec3[]) => P.map(p => [0, 1, 2].map(r => t.rotation[3 * r]! * p[0] + t.rotation[3 * r + 1]! * p[1] + t.rotation[3 * r + 2]! * p[2]) as Vec3);
+    const m = t.rotation, det = m[0]! * (m[4]! * m[8]! - m[5]! * m[7]!) - m[1]! * (m[3]! * m[8]! - m[5]! * m[6]!) + m[2]! * (m[3]! * m[7]! - m[4]! * m[6]!);
+    expect(det).toBeCloseTo(1, 9);
+    for (const P of poses) {
+      const Q = rot(P);
+      expect(Math.abs(below(Q))).toBeLessThan(0.03); // hands back on the floor: neither under it nor floating
+      expect(flexion3D(Q, 'knee', 'left')).toBeCloseTo(flexion3D(P, 'knee', 'left')!, 6);
+      expect(flexion3D(Q, 'hip', 'right')).toBeCloseTo(flexion3D(P, 'hip', 'right')!, 6);
+    }
+  });
+  it('leaves standing clips alone', () => {
+    const stand = (squat: number): Vec3[] => {
+      const P: Vec3[] = Array.from({ length: 33 }, () => [0, -1.6 + squat, 0] as Vec3);
+      for (const [s, x] of [[0, 0.1], [1, -0.1]] as const) {
+        P[27 + s] = [x, -0.08, 0]; P[29 + s] = [x, -0.02, 0.05]; P[31 + s] = [x, 0, -0.15];
+        P[25 + s] = [x, -0.5 + squat / 3, -0.2 * squat]; P[23 + s] = [x, -0.9 + squat, 0.2 * squat];
+        P[11 + s] = [x, -1.4 + squat, 0]; P[13 + s] = [x, -1.15 + squat, -0.1]; P[15 + s] = [x, -1.0 + squat, -0.2];
+      }
+      return P;
+    };
+    expect(supportTilt([0, 0.2, 0.4, 0.2, 0].map(stand))).toBeNull();
+    // Toe touch / palms on the floor: hands at floor level with up to 4 cm of noise in a few frames.
+    const touch = Array.from({ length: 40 }, (_, k) => { const P = stand(0.3); for (const i of [15, 16]) P[i] = [P[i]![0], k % 10 === 0 ? 0.04 : -0.01, -0.3]; return P; });
+    expect(supportTilt(touch)).toBeNull();
   });
 });
