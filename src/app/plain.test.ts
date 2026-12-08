@@ -13,7 +13,7 @@ describe('plain-language measurement status', () => {
   });
 });
 
-import { framingHint, kneeToeNote, kneeToeValue, lockedBannerText, noticeText, trackingCause, trackingNotices, NOTICE_HOLD_MS, TRACKING_TEXT, type TrackingCause } from './plain';
+import { framingHint, kneeToeNote, kneeToeValue, lockedBannerText, noticeText, trackingCause, trackingNotices, trackingRestarts, NOTICE_HOLD_MS, TRACKING_TEXT, type TrackingCause } from './plain';
 import { accepted, humanPose, makeSample } from '../test/fixtures';
 import type { Landmark } from '../domain/analysis';
 import type { TrackingQuality } from '../domain/tracking';
@@ -48,7 +48,12 @@ describe('why the person was not tracked (tracking-notice-v1)', () => {
     expect(noticeText('others', false, 'live')).toBe('畫面有其他人：只留個案一人入鏡');
     expect(noticeText('head-cut', true, 'video')).toBe('頭沒有完整入鏡，暫停判斷');
     expect(noticeText('confirming', false, 'video')).toBe('無法確認是同一人：這一格暫不判斷');
-    expect(lockedBannerText('head-cut', 'video', 2200)).toBe('從 2.2 秒起無法確定是同一人（頭沒有完整入鏡），暫停判斷。畫面上只剩一個人、連續看清楚約 1 秒（或站直不動）後會自動重新開始一段。重拍時手機往後移，讓頭入鏡。');
+    const locked = lockedBannerText('head-cut', 'video', 2200);
+    expect(locked).toContain('從 2.2 秒起無法確定是同一人（頭沒有完整入鏡），暫停判斷');
+    expect(locked).toContain('畫面回框不代表系統已確認可重新追蹤');
+    expect(locked).toContain('重拍時手機往後移，讓頭入鏡');
+    expect(locked).not.toContain('會自動');
+    expect(lockedBannerText('head-cut', 'video', 2200, ['restart-pending-still-standing'])).toContain('正在確認新追蹤段，尚未恢復');
   });
   it('never blames other people or blocking unless that is what happened, and shows no codes', () => {
     for (const c of Object.keys(TRACKING_TEXT) as TrackingCause[]) {
@@ -127,4 +132,14 @@ describe('ADR-100 signed flexion display', () => {
     expect(showClinicalFlexion(null)).toBe('N/A');
     expect(clinicalFlexionDetail({ valueDeg: 5, signed: false, definition: 'knee-flexion-proxy-180-minus-interior-v1' })).toContain('不分正負');
   });
+});
+
+it('shows a recorded new-segment start on accepted samples only, until the next lock', () => {
+  const at = (i: number, overrides: Partial<ReturnType<typeof makeSample>> = {}) =>
+    makeSample({ sampleIndex: i, sourceTimeMs: i * 100, ...overrides });
+  const lock = { ...lost, state: 'MANUAL_REVIEW_REQUIRED' as const };
+  const map = trackingRestarts([at(0), at(1, { tracking: lock }), at(2, {
+    tracking: { ...accepted, reasons: ['restart-after-steady-single-person'] },
+  }), at(3), at(4, { tracking: lock }), at(5)]);
+  expect([...map]).toEqual([[2, 200], [3, 200]]);
 });
