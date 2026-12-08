@@ -20,6 +20,7 @@ function research(after: boolean, singleCycle = false) {
 test('compare imports, manual intervals, signed exports, swap and responsive layout', async ({ page }, info) => {
   await page.goto('/');
   await page.getByRole('button',{name:'前後測比較',exact:true}).click();
+  await page.getByRole('button', {name:'進階：已有量測或研究 JSON'}).click();
   await page.getByLabel('前測研究 JSON').setInputFiles(research(false));
   await page.getByLabel('後測研究 JSON').setInputFiles(research(true));
   const max = page.getByRole('row',{name:/最大角度/});
@@ -85,6 +86,7 @@ test('compare imports, manual intervals, signed exports, swap and responsive lay
 test('aligns confirmed events in two synthetic squats and exports their original observations', async ({page}, info) => {
   await page.goto('/');
   await page.getByRole('button',{name:'前後測比較',exact:true}).click();
+  await page.getByRole('button', {name:'進階：已有量測或研究 JSON'}).click();
   await page.getByLabel('前測研究 JSON').setInputFiles(research(false,true));
   await page.getByLabel('後測研究 JSON').setInputFiles(research(true,true));
   const axis = page.getByLabel('比較時間軸');

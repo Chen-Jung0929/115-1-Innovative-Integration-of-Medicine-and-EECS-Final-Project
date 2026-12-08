@@ -1,7 +1,8 @@
 import { flexionProxy } from '../biomechanics/knee';
 import { hipFlexionProxy, POSTURE_POLICY } from '../biomechanics/posture';
 import { PROXY_DEFINITION } from '../domain/analysis';
-import { alignedCoordinates, resolveAlignment, type Alignment, type Role } from './alignment';
+import { detectSquats } from './autoSquat';
+import { AlignmentError, angleKind, alignedCoordinates, resolveAlignment, type Alignment, type Role } from './alignment';
 import { plannedCoverage } from './coverage';
 import pkg from '../../package.json';
 import { serializeCsv } from '../export/csv';
@@ -56,7 +57,7 @@ function difference(after: number | null, before: number | null) {
   return after === null || before === null ? null : after - before;
 }
 
-export function compare(before: Selection, after: Selection, metric: Metric, buildRevision: string = unknown, options: Alignment = { method: 'relative' }) {
+function compatible(before: Selection, after: Selection, metric: Metric) {
   const a = before.data.measures[metric], b = after.data.measures[metric];
   if (!a || !b) throw new Error('兩份資料都必須有選定關節與側別的量測。');
   if (a.space === unknown || a.space !== b.space || a.method === unknown || a.method !== b.method || a.definition === unknown || a.definition !== b.definition)
@@ -64,6 +65,11 @@ export function compare(before: Selection, after: Selection, metric: Metric, bui
   const first = before.data.source, second = after.data.source;
   if (first.pipeline !== second.pipeline || first.pipeline === unknown || first.numPoses !== second.numPoses || first.inputSpace !== second.inputSpace)
     throw new Error(`分析管線未知或不一致。前測 ${first.pipeline}；後測 ${second.pipeline}（輸入空間與候選人數也須相符）。`);
+  return { a,b,first,second };
+}
+
+function compareRanges(before: Selection, after: Selection, metric: Metric, buildRevision: string, options: Alignment) {
+  const { a,b,first,second } = compatible(before,after,metric);
   const left = describe(before, metric, a), right = describe(after, metric, b);
   const warnings: string[] = [];
   if (first.assetSha256 !== second.assetSha256 || first.packageVersion !== second.packageVersion || first.assetSha256 === unknown || first.packageVersion === unknown)
@@ -93,24 +99,101 @@ export function compare(before: Selection, after: Selection, metric: Metric, bui
     change: { peakDeg: difference(right.stats.maxDeg, left.stats.maxDeg), minDeg: difference(right.stats.minDeg, left.stats.minDeg),
       romDeg: difference(right.stats.romDeg, left.stats.romDeg) } };
 }
-export type Report = ReturnType<typeof compare>;
+export interface RepetitionSummary {
+  index: number; startMs: number; bottomMs: number; endMs: number; peakFlexionDeg: number | null; romDeg: number | null;
+}
+export interface SetSummary {
+  repetitions: RepetitionSummary[]; skippedSegments: number; medianPeakFlexionDeg: number | null; medianRomDeg: number | null;
+}
+interface SquatSet {
+  before: SetSummary; after: SetSummary; selected: { before: number; after: number };
+  medianPeakFlexionChangeDeg: number | null; medianRomChangeDeg: number | null;
+}
+export type Report = ReturnType<typeof compareRanges> & { squatSet?: SquatSet };
+
+function median(values: (number | null)[]) {
+  const a = values.filter((x):x is number=>x!==null).sort((x,y)=>x-y);
+  const middle = Math.floor(a.length/2);
+  return a.length ? a.length%2 ? a[middle]! : (a[middle-1]! + a[middle]!)/2 : null;
+}
+
+export function compareSquatSeries(before: Selection, after: Selection, metric: Metric, buildRevision: string = unknown) {
+  const { a,b,first,second } = compatible(before,after,metric);
+  if (!metric.startsWith('knee.') || a.space !== 'image-plane-2d' || a.method !== 'image-plane-geometry' ||
+      first.inputKind !== 'video' || second.inputKind !== 'video')
+    throw new AlignmentError('自動對齊目前需要兩份影片的同側 2D 膝角。');
+  if (first.assetSha256 === unknown || first.packageVersion === unknown ||
+      first.assetSha256 !== second.assetSha256 || first.packageVersion !== second.packageVersion ||
+      first.qcPolicyVersion === unknown || first.qcPolicyVersion !== second.qcPolicyVersion ||
+      first.replayStrategy !== second.replayStrategy || first.trackingPolicyVersion !== second.trackingPolicyVersion)
+    throw new AlignmentError('請以同一版本的模型與品質規則重新分析前後測，再使用自動對齊。');
+  if ((first.sessionId !== unknown && first.sessionId === second.sessionId) ||
+      (first.sourceSha256 !== unknown && first.sourceSha256 === second.sourceSha256))
+    throw new AlignmentError('前測與後測必須是兩次不同的錄影，不能使用同一份影片或量測。');
+  if ((['view', 'protocol'] as const).some(field => first[field] !== unknown && second[field] !== unknown && first[field] !== second[field]))
+    throw new AlignmentError('前後測的視角或動作規程不同，無法自動比較。');
+  const kind = angleKind(a.definition);
+  if (kind === 'other') throw new AlignmentError('自動對齊不支援此膝角定義。');
+  function find(selection: Selection, measurement: Descriptor, title: string): SetSummary {
+    const hz = selection.data.source.samplingHz;
+    const full = { ...selection, interval: extent(selection.data) };
+    const result = detectSquats(describe(full,metric,measurement).samples,kind as 'interior' | 'flexion',
+      typeof hz === 'number' ? hz : NaN);
+    if (!result.repetitions.length) throw new AlignmentError(title + '：' + result.reason);
+    const repetitions = result.repetitions.map((rep,i)=>{
+      const stats = describe({...selection,interval:{startMs:rep.startMs,endMs:rep.endMs}},metric,measurement);
+      return { ...rep, index:i+1, peakFlexionDeg:kind==='interior' ? stats.flexionProxy?.maxDeg ?? null : stats.stats.maxDeg,
+        romDeg:stats.stats.romDeg };
+    });
+    return { repetitions, skippedSegments:result.skippedSegments,
+      medianPeakFlexionDeg:median(repetitions.map(r=>r.peakFlexionDeg)), medianRomDeg:median(repetitions.map(r=>r.romDeg)) };
+  }
+  const x = find(before,a,'前測'), y = find(after,b,'後測');
+  const group = { before:x, after:y,
+    medianPeakFlexionChangeDeg:difference(y.medianPeakFlexionDeg,x.medianPeakFlexionDeg),
+    medianRomChangeDeg:difference(y.medianRomDeg,x.medianRomDeg) };
+  function reportFor(beforeIndex = 1, afterIndex = 1): Report {
+    const l = x.repetitions[beforeIndex-1], r = y.repetitions[afterIndex-1];
+    if (!l || !r) throw new AlignmentError('選取的深蹲次序不存在。');
+    const range = (s: Selection, rep: RepetitionSummary) => ({ ...s, interval:{ startMs:rep.startMs,endMs:rep.endMs } });
+    const mark = (rep: RepetitionSummary) => ({ sourceTimeMs:rep.bottomMs,confirmedBy:'algorithm' as const });
+    const result = compareRanges(range(before,l),range(after,r),metric,buildRevision,{ method:'auto-squat',
+      event:{ name:'自動判定的最大膝屈曲時點',before:mark(l),after:mark(r) } });
+    return { ...result, squatSet:{ ...group,selected:{ before:beforeIndex,after:afterIndex } } };
+  }
+  return { ...group, reportFor };
+}
+
+export function compare(before: Selection, after: Selection, metric: Metric, buildRevision: string = unknown,
+    options: Alignment = { method:'relative' }): Report {
+  if (options.method === 'auto-squat') {
+    const series = compareSquatSeries(before,after,metric,buildRevision);
+    return series.reportFor(
+      Math.min(options.repetitions?.before ?? 1,series.before.repetitions.length),
+      Math.min(options.repetitions?.after ?? 1,series.after.repetitions.length));
+  }
+  return compareRanges(before,after,metric,buildRevision,options);
+}
 
 export function comparisonCsv(report: Report): string {
   const sides = ['before','after'] as const;
   const sourceFields = Object.keys(report.before.source) as (keyof ComparisonInput['source'])[];
   const header = ['comparison_schema','role','origin','comparison_app_version','comparison_build_revision',...sourceFields,'joint','side','method','measurement_space','definition','unit',
     'start_ms','end_ms','duration_ms','valid_samples','recorded_samples','valid_rate','time_gaps','max_deg','min_deg','rom_deg',
-    'change_convention','peak_change_deg','rom_change_deg','min_change_deg','alignment_method','alignment_version','axis_unit','event_name','event_source_ms','event_confirmation',
-    'coverage_basis','planned_slots','recorded_slots','planned_coverage','flexion_proxy_definition','max_flexion_proxy_deg','flexion_proxy_change_deg','warnings'];
+    'change_convention','peak_change_deg','rom_change_deg','min_change_deg','alignment_method','alignment_version','axis_unit','event_name','event_source_ms','event_confirmation','detector_version',
+    'coverage_basis','planned_slots','recorded_slots','planned_coverage','flexion_proxy_definition','max_flexion_proxy_deg','flexion_proxy_change_deg','selected_repetition','valid_repetitions','skipped_segments','set_median_peak_flexion_deg','set_median_rom_deg','set_median_peak_flexion_change_deg','set_median_rom_change_deg','warnings'];
   return serializeCsv([header, ...sides.map(role => {
     const r = report[role], s = r.stats;
     return [report.schemaVersion,role,r.origin,report.generator.version,report.generator.buildRevision,...sourceFields.map(field => r.source[field]),report.joint,report.side,r.measurement.method,r.measurement.space,r.measurement.definition,report.unit,
       r.interval.startMs,r.interval.endMs,s.durationMs,s.valid,s.total,s.validRate,s.gaps,s.maxDeg,s.minDeg,s.romDeg,
       report.changeConvention,report.change.peakDeg,report.change.romDeg,report.change.minDeg,
       report.alignment.method, report.alignment.version, report.alignment.unit, report.alignment.event?.name ?? null,
-      report.alignment.event?.[role].sourceTimeMs ?? null, report.alignment.event?.[role].confirmedBy ?? null,
+      report.alignment.event?.[role].sourceTimeMs ?? null, report.alignment.event?.[role].confirmedBy ?? null, report.alignment.detector?.version ?? null,
       r.plannedCoverage.basis,r.plannedCoverage.planned,r.plannedCoverage.recorded,r.plannedCoverage.rate,
-      r.flexionProxy?.definition ?? null,r.flexionProxy?.maxDeg ?? null,report.flexionProxyChangeDeg,[...report.warnings,...r.warnings].join(' ')];
+      r.flexionProxy?.definition ?? null,r.flexionProxy?.maxDeg ?? null,report.flexionProxyChangeDeg,report.squatSet?.selected[role] ?? null,
+      report.squatSet?.[role].repetitions.length ?? null,report.squatSet?.[role].skippedSegments ?? null,
+      report.squatSet?.[role].medianPeakFlexionDeg ?? null,report.squatSet?.[role].medianRomDeg ?? null,
+      report.squatSet?.medianPeakFlexionChangeDeg ?? null,report.squatSet?.medianRomChangeDeg ?? null,[...report.warnings,...r.warnings].join(' ')];
   })]);
 }
 

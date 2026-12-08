@@ -83,6 +83,7 @@ test('live camera starts hands-free, ends a segment on a second person, restarts
   await expect(page.getByLabel('選擇量測段').locator('option')).toHaveCount(before + 1);
   await expect(page.getByRole('button', { name: '下載整段影片（含骨架）', exact: true })).toHaveCount(2, { timeout: 10000 }); // a second recording, finished after the remount
   await page.getByRole('button', { name: '前後測比較' }).click();
+  await page.getByRole('button', {name:'進階：已有量測或研究 JSON'}).click();
   const beforeSource = page.getByLabel('前測本頁量測');
   const cameras = beforeSource.locator('option').filter({ hasText: '鏡頭片段' });
   expect(await cameras.count()).toBeGreaterThanOrEqual(2);

@@ -1,15 +1,17 @@
+import { AUTO_SQUAT_POLICY } from './autoSquat';
 import type { Interval } from './report';
 
-export type AxisMethod = 'source' | 'relative' | 'cycle' | 'event';
+export type AxisMethod = 'source' | 'relative' | 'cycle' | 'event' | 'auto-squat';
 export type Role = 'before' | 'after';
-export interface EventMark { sourceTimeMs: number; confirmedBy: 'manual' | 'user-confirmed-candidate' }
+export interface EventMark { sourceTimeMs: number; confirmedBy: 'manual' | 'user-confirmed-candidate' | 'algorithm' }
 export interface Alignment {
   method: AxisMethod;
+  repetitions?: { before: number; after: number };
   event?: { name: string; before: EventMark | null; after: EventMark | null };
 }
 export class AlignmentError extends Error {}
 export const axisNames: Record<AxisMethod, string> = {
-  source: '原始來源時間（秒）', relative: '相對起點時間（秒）', cycle: '所選區間進度（%）', event: '共同事件對齊（%）',
+  source: '原始來源時間（秒）', relative: '相對起點時間（秒）', cycle: '所選區間進度（%）', event: '共同事件對齊（%）', 'auto-squat': '自動對齊深蹲（%）',
 };
 interface Observation { sourceTimeMs: number; valueDeg: number | null; gapBefore: boolean }
 interface Recording { interval: Interval; samples: readonly Observation[] }
@@ -19,14 +21,17 @@ function validMark(record: Recording, mark?: EventMark | null) {
 }
 export function resolveAlignment(options: Alignment, before: Recording, after: Recording) {
   const { method } = options;
-  if ((method === 'cycle' || method === 'event') && [before, after].some(r => r.interval.startMs === r.interval.endMs))
+  if ((method === 'cycle' || method === 'event' || method === 'auto-squat') && [before, after].some(r => r.interval.startMs === r.interval.endMs))
     throw new AlignmentError('百分比對齊需要有長度的區間，請調整起點或終點。');
   const name = options.event?.name.trim();
   const a = validMark(before, options.event?.before), b = validMark(after, options.event?.after);
   const event = name && a && b ? { name, before: a, after: b, anchorPercent: 50 } : null;
+  if (method === 'auto-squat' && (!event || a?.confirmedBy !== 'algorithm' || b?.confirmedBy !== 'algorithm'))
+    throw new AlignmentError('尚未自動辨識出兩次完整深蹲。');
   if (method === 'event' && !event)
     throw new AlignmentError('請命名共同事件，並為前測、後測各確認一筆區間內的有效影格。');
-  return { method, version: 'temporal-alignment-v1', unit: method === 'cycle' || method === 'event' ? 'percent' : 'seconds', event };
+  return { method, version: 'temporal-alignment-v1', unit: method === 'cycle' || method === 'event' || method === 'auto-squat' ? 'percent' : 'seconds', event,
+    ...(method === 'auto-squat' ? { detector: AUTO_SQUAT_POLICY } : {}) };
 }
 export type ResolvedAlignment = ReturnType<typeof resolveAlignment>;
 
@@ -39,6 +44,7 @@ export function alignedCoordinates(t: number, range: Interval, alignment: Resolv
     case 'source': alignedTime = t / 1000; break;
     case 'relative': alignedTime = relativeTimeMs / 1000; break;
     case 'cycle': alignedTime = cyclePercent!; break;
+    case 'auto-squat':
     case 'event': {
       const anchor = alignment.event![role].sourceTimeMs;
       alignedTime = t <= anchor ? 50 * (relativeTimeMs / (anchor - range.startMs))
