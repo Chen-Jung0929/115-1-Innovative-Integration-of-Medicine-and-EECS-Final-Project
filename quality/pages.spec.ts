@@ -158,7 +158,9 @@ test('@smoke pre/post squats align without manual marks and invalid clips cannot
 
 test('@smoke two local videos compare on one page and render synchronized skeletons', async ({ page }) => {
   await page.setViewportSize({ width:1440,height:950 });
-  await page.route(official, route => route.fulfill({ body:'synthetic-model' }));
+  let releaseModel: () => void = () => {};
+  const waitForClock = new Promise<void>(resolve => { releaseModel = resolve; });
+  await page.route(official, async route => { await waitForClock; await route.fulfill({ body:'synthetic-model' }); });
   await page.goto('./');
   const url = await page.locator('link[rel=modulepreload][href*="/pose-runtime-"]').evaluate(node => (node as HTMLLinkElement).href);
   await page.evaluate(async ({ url, pose }) => {
@@ -191,6 +193,14 @@ test('@smoke two local videos compare on one page and render synchronized skelet
   await expect(page.getByRole('alert')).toContainText('同一支影片');
   await after.setInputFiles(resolve('quality/fixtures/compare-blue.mp4'));
   await analyse.click();
+  try {
+    const timing = page.getByRole('region',{name:'分析時間'});
+    await expect(timing).toContainText('正在準備姿態模型');
+    await expect(timing).toContainText('已用');
+    await expect(timing).toContainText('準備完成並累積足夠取樣後才顯示預估時間');
+    await expect(page.getByRole('button',{name:'取消分析'})).toBeVisible();
+    await expect(timing.getByRole('progressbar')).not.toHaveAttribute('value');
+  } finally { releaseModel(); }
 
   const scrub = page.getByRole('slider',{name:'共同動作進度'});
   await expect(scrub).toBeVisible({timeout:30_000});
@@ -207,6 +217,26 @@ test('@smoke two local videos compare on one page and render synchronized skelet
     await expect.poll(()=>slot.locator('canvas').evaluate((node:HTMLCanvasElement)=>
       node.getContext('2d')!.getImageData(0,0,node.width,node.height).data.some((v,i)=>i%4===3 && !!v))).toBe(true);
   }
+  const stage = page.locator('.pair-slot.before .pair-stage');
+  const originalMedia = await stage.locator('video').elementHandle();
+  const originalTime = await originalMedia!.evaluate(node => (node as HTMLVideoElement).currentTime);
+  const originalWidth = (await stage.boundingBox())!.width;
+  await page.getByRole('button',{name:'放大對照',exact:true}).click();
+  const enlarged = page.getByRole('dialog',{name:'放大對照'});
+  await expect(enlarged).toBeVisible();
+  expect(await enlarged.locator('.pair-slot.before video').evaluate((node, original)=>node===original,originalMedia)).toBe(true);
+  expect(await originalMedia!.evaluate(node => (node as HTMLVideoElement).currentTime)).toBe(originalTime);
+  expect((await stage.boundingBox())!.width).toBeGreaterThan(originalWidth);
+  await expectAlignedPicture(stage,320/180);
+  expect(await stage.locator('canvas').evaluate((node:HTMLCanvasElement)=>
+    node.getContext('2d')!.getImageData(0,0,node.width,node.height).data.some((v,i)=>i%4===3 && !!v))).toBe(true);
+  await page.setViewportSize({width:390,height:844});
+  await expectAlignedPicture(stage,320/180);
+  expect(await page.evaluate(()=>document.querySelector('.pair-review-expanded')!.scrollWidth)).toBe(390);
+  await enlarged.getByRole('slider',{name:'共同動作進度'}).press('Escape');
+  await expect(enlarged).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'放大對照',exact:true})).toBeFocused();
+  await page.setViewportSize({width:1440,height:950});
   await expect(page.getByRole('region',{name:'這兩次差在哪裡'})).toContainText('後測多');
   if (process.env.UI_PREVIEW_PATH) await page.screenshot({path:process.env.UI_PREVIEW_PATH,fullPage:true});
   await page.getByRole('button',{name:'逐格播放對照',exact:true}).click();

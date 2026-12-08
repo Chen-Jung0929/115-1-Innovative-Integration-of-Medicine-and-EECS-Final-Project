@@ -7,6 +7,9 @@ import { checkFile, loadVideo, seekFrame, VIDEO_ACCEPT } from '../input/video';
 import { analyze } from '../motion/analyze';
 import { sha256File } from '../motion/compare';
 import { modelBytes } from '../pose/mediapipe';
+import { AnalysisProgress } from '../app/AnalysisProgress';
+import { durationLabel } from '../app/analysisTiming';
+import { PairReviewWindow } from './PairReviewWindow';
 import { Overlay } from '../visualization/Overlay';
 import type { Role } from './alignment';
 import { compareSquatSeries, extent, type Report } from './report';
@@ -40,6 +43,7 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
   const [reps, setReps] = useState<Pair<number>>({before:1,after:1});
   const [side, setSide] = useState<AnatomicalSide>('left');
   const [progress, setProgress] = useState<{ detail: string; done: number; total: number } | null>(null);
+  const [elapsed, setElapsed] = useState<number | null>(null);
   const [cancelled, setCancelled] = useState(false);
 
   useEffect(() => () => {
@@ -53,7 +57,7 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
     seeking.current?.abort();
     if (urls.current[role]) URL.revokeObjectURL(urls.current[role]!);
     urls.current[role] = null;
-    setSessions(null); setReps({before:1,after:1}); setViewed(null); setPhase(0); setPlaying(false); setWorkError(''); setSeekError(''); setCancelled(false);
+    setSessions(null); setReps({before:1,after:1}); setViewed(null); setPhase(0); setPlaying(false); setWorkError(''); setSeekError(''); setCancelled(false);setElapsed(null);
     try {
       checkFile(file);
       const url = URL.createObjectURL(file);
@@ -72,8 +76,9 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
     const ctl = new AbortController();
     running.current = ctl;
     const { signal } = ctl;
+    const started = performance.now();
     seeking.current?.abort();
-    setSessions(null); setReps({before:1,after:1}); setViewed(null); setPhase(0); setPlaying(false); setWorkError(''); setSeekError(''); setCancelled(false);
+    setSessions(null); setReps({before:1,after:1}); setViewed(null); setPhase(0); setPlaying(false); setWorkError(''); setSeekError(''); setCancelled(false);setElapsed(null);
     setProgress({ detail:'正在檢查兩支影片', done:0, total:0 });
     try {
       const picked = { before, after };
@@ -107,6 +112,7 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
       const b = await run('after', afterHash);
       signal.throwIfAborted();
       setSessions({ before:a, after:b });
+      setElapsed((performance.now()-started)/1000);
     } catch (e) { if (!signal.aborted) setWorkError(message(e)); }
     finally { if (running.current === ctl) { running.current = null; setProgress(null); } }
   }
@@ -164,6 +170,7 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
     <section className="pair-workflow" aria-labelledby="pair-title">
       <h2 id="pair-title">比較兩次深蹲</h2>
       <p>選同一人的前測與後測影片，再按「分析並比較」。請用同一側面角度，前後各錄一組深蹲。每次蹲完回到站姿；不用在每次之間停住。</p>
+      <PairReviewWindow ready={!!report} visible={visible}>
       <div className="compare-pair">{roles.map(role => {
         const clip = clips[role], session = sessions?.[role], frame = report ? viewed?.[role] : undefined;
         const width = session?.metadata.sourceWidthPx ?? 640, height = session?.metadata.sourceHeightPx ?? 360;
@@ -200,8 +207,9 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
       </div>
       {!clips.before || !clips.after ? <p className="small muted">兩支影片都選好後，即可開始。</p> : null}
       <p className="small muted">影片只在這台裝置上處理，不會上傳。</p>
-      {progress && <div role="status"><p>{progress.detail}{progress.total ? ' '+progress.done+'／'+progress.total : ''}</p>
-        <progress aria-label="影片分析進度" max={progress.total||1} value={progress.total ? progress.done : undefined}/></div>}
+      {progress && <AnalysisProgress phase={progress.detail} done={progress.done} total={progress.total}
+        next={progress.detail.startsWith('前測：') ? '前測完成後還要分析後測。' : ''}/>}
+      {elapsed !== null && <p className="small muted">本次處理兩支影片共用時 {durationLabel(elapsed)}。</p>}
       {cancelled && !progress && <p role="status">已取消。影片仍在，可重新分析。</p>}
       {workError && <p role="alert" className="error">{workError}</p>}
       {result.error && <p role="alert" className="error">無法自動比較。{result.error} 可換片或切換比較側別。</p>}
@@ -219,6 +227,7 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
         {seekError && <p role="alert">{seekError}</p>}
         <p className="small muted">進度以動作階段對齊，不代表兩支影片速度相同；骨架為模型估計。</p>
       </div>}
+      </PairReviewWindow>
     </section>
     {report && set && <><section className="pair-summary" aria-label="這兩次差在哪裡">
       <h2>整組深蹲差在哪裡？</h2>
