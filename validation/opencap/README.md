@@ -8,6 +8,7 @@
 2. 讀取同一試次之 Mocap → OpenSim IK 關節角度作為參考值。
 3. 以膝屈曲曲線之互相關估計影片與參考值之時間差，完成時間同步後，計算每次深蹲最低點之時間差與幅度差，以及逐影格之 MAE、RMSE、Bias、Bland–Altman 一致性界限、有效率（visibility ≥ 0.5）與跳動率（相鄰有效影格差 > 10°）；並以參考膝屈曲峰值界定深蹲週期，計算各週期之 Peak Angle Error 與 ROM Error（髖、膝、踝共用同一週期）。
 4. 輸出 CSV、圖表與摘要（`summary.md`）。
+5. 受試者達 3 位以上時，另擬合角度校正對應（偏移校正、線性校正），並以 leave-one-subject-out 交叉驗證校正前後之誤差（`calibration.md`）。
 
 影片、關鍵點、模型檔與分析結果僅保存於本機（`cache/`、`models/`、`demo_data/`、`outputs*/` 已列入 `.gitignore`）。
 
@@ -88,6 +89,11 @@ python validation/opencap/run_validation.py --data "D:/opencap/LabValidation_wit
 
 Heavy 模型推論時間較長（10 秒影片於一般筆電約 1–3 分鐘）。
 
+**角度校正對應（跨受試者驗證）**：受試者達 3 位以上時，上述指令結束後自動產生 `calibration.md`。若需以既有輸出重新計算（不重新推論）：
+```
+python validation/opencap/calibrate.py --out validation/opencap/outputs
+```
+
 ---
 
 ## 四、輸出檔案
@@ -95,6 +101,7 @@ Heavy 模型推論時間較長（10 秒影片於一般筆電約 1–3 分鐘）�
 | 檔案 | 內容 |
 |---|---|
 | `overview.md` / `all_metrics.csv` | 所有受試者與試次之彙總：MAE 表、各指標平均、各視角 MAE 最低之方法 |
+| `calibration.md` / `calibration.csv` | 角度校正對應：各視角建議之方法與校正、校正前後 MAE 與 ROM Error（leave-one-subject-out）、最終係數（3 位受試者以上才產生） |
 | `<受試者>_<試次>/summary.md` | 單一試次摘要：時間同步、各週期 Peak Angle Error 與 ROM Error、誤差指標、追蹤品質、解讀限制 |
 | `sync.csv` | 各鏡頭之時間差（秒）與相關係數 r；r < 0.8 標示為不可靠 |
 | `peaks.csv` | 各深蹲週期：峰值時間差、Peak Angle Error、ROM Error（每個關節、方法、側別） |

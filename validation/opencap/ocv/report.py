@@ -177,3 +177,49 @@ def overview(out_root: Path) -> None:
           _table(["模型", "鏡頭", "有效率", "跳動率"], [[r.model, r.camera, _f(r.valid_rate, pct=True), _f(r.jump_rate, pct=True)] for r in q.itertuples()]), "",
           CAVEATS]
     (out_root / "overview.md").write_text("\n".join(L), encoding="utf-8")
+
+
+CAL_NOTES = """## 說明
+
+- **校正方式**：偏移校正為「參考 ≈ 估計值 + b」；線性校正為「參考 ≈ a × 估計值 + b」。係數依關節、參考定義、計算方法、鏡頭、左右側與模型分別擬合。
+- **交叉驗證**：每次保留一位受試者不參與擬合，以其餘受試者擬合之係數套用於保留者並計算誤差（leave-one-subject-out），表中誤差為各保留受試者之平均。同一受試者之所有試次同屬一組。
+- **最終係數**：以全部受試者擬合，供後續系統使用；其誤差應以交叉驗證之數值為準。
+- **斜率限制**：線性校正之斜率 a < 0.5 時，校正後曲線趨近常數，可能降低 MAE 但壓縮活動範圍，故不列為建議；ROM Error 欄可供檢查。
+- **適用範圍**：係數僅適用於與 OpenCap LabValidation 相近之拍攝條件（鏡頭高度、距離、視角）；不同場地需重新驗證。校正後之角度仍為模型估計值，非臨床量測。"""
+
+
+def calibration_report(out_root: Path, cal: pd.DataFrame, best: pd.DataFrame) -> None:
+    corr_zh = {"raw": "不校正", "offset": "偏移校正", "linear": "線性校正"}
+    subjects = int(cal["n_subjects"].max())
+    L = ["# 角度校正對應：跨受試者驗證", "",
+         f"受試者數：{subjects}（各組實際納入數見 `calibration.csv` 之 `n_subjects`）。僅納入同步可靠之鏡頭。", "",
+         "## 1. 各視角建議之計算方法", "",
+         "依交叉驗證 MAE（左右側平均）選出每個關節、每個視角誤差最低之「方法＋校正」組合。", ""]
+    rows = []
+    best = best.copy()
+    best["_k"] = best.apply(lambda r: (_order_key(r.joint_ref, r.model, r.method)[:2], r.view_deg), axis=1)
+    for r in best.sort_values("_k").itertuples():
+        rows.append([JREF_ZH.get(r.joint_ref, r.joint_ref), r.model, f"{r.camera} ({int(r.view_deg):+d}°)",
+                     METHOD_ZH[r.method], corr_zh[r.correction], _f(r.MAE_raw), _f(r.MAE), _f(r.ROM_abs)])
+    L += [_table(["關節", "模型", "鏡頭", "方法", "校正", "原始 MAE", "建議組合 MAE", "ROM Error 絕對值"], rows), ""]
+
+    L += ["## 2. 校正前後誤差（交叉驗證）", "",
+          "MAE 與 ROM Error 絕對值（度），左右側分列。r 為估計值與參考值之相關係數（線性校正不改變 r）。", ""]
+    g = cal.copy()
+    g["_k"] = g.apply(lambda r: (_order_key(r.joint_ref, r.model, r.method), r.view_deg, r.side), axis=1)
+    for jr in [j for j in JREF_ZH if j in set(g.joint_ref)]:
+        d = g[g.joint_ref == jr].sort_values("_k")
+        rows = [[r.model, METHOD_ZH[r.method], f"{r.camera} ({int(r.view_deg):+d}°)", SIDE_ZH[r.side], _f(r.r, 2),
+                 _f(r.MAE_raw), _f(r.MAE_offset), _f(r.MAE_linear) + (" †" if r.linear_a < 0.5 else ""),
+                 _f(r.ROM_abs_raw), _f(r.ROM_abs_offset), _f(r.ROM_abs_linear)] for r in d.itertuples()]
+        L += [f"### {JREF_ZH[jr]}", "",
+              _table(["模型", "方法", "鏡頭", "側", "r", "MAE 原始", "MAE 偏移", "MAE 線性", "ROM 原始", "ROM 偏移", "ROM 線性"], rows), ""]
+    L += ["† 線性校正斜率 < 0.5（活動範圍被壓縮），不列為建議。", ""]
+
+    L += ["## 3. 最終係數（全部受試者擬合）", "",
+          "校正後角度＝ a × 估計值 + b（偏移校正 a = 1）。", ""]
+    rows = [[JREF_ZH.get(r.joint_ref, r.joint_ref), r.model, METHOD_ZH[r.method], f"{r.camera} ({int(r.view_deg):+d}°)",
+             SIDE_ZH[r.side], _f(r.offset_b), _f(r.linear_a, 3), _f(r.linear_b), str(r.n_frames)]
+            for r in g.sort_values("_k").itertuples()]
+    L += [_table(["關節", "模型", "方法", "鏡頭", "側", "偏移 b", "線性 a", "線性 b", "影格數"], rows), "", CAL_NOTES]
+    (out_root / "calibration.md").write_text("\n".join(L), encoding="utf-8")

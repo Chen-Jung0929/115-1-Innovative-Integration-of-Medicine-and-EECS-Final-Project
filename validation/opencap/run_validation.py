@@ -23,7 +23,7 @@ sys.path.insert(0, str(HERE))
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from ocv import analysis, angles, dataset, extract, plots, report  # noqa: E402
+from ocv import analysis, angles, calibration, dataset, extract, plots, report  # noqa: E402
 
 JOINTS_ALL = ("knee", "hip", "ankle")
 METHODS = ("2d", "3d_world")
@@ -251,6 +251,10 @@ def main(argv=None) -> int:
         print("沒有任何結果。可先以 --list 檢查資料夾路徑。")
         return 1
     report.overview(args.out)
+    cal = calibration.run(args.out)
+    if cal is not None:
+        report.calibration_report(args.out, cal, calibration.best_method(cal))
+        print(f"校正對應（跨受試者驗證）：{args.out / 'calibration.md'}")
     print(f"\n全部完成。總覽：{args.out / 'overview.md'}；各試次摘要：<受試者>_<試次>/summary.md。")
     return 0
 
