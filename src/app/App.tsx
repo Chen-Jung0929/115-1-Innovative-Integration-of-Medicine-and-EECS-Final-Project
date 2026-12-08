@@ -37,7 +37,7 @@ import { calibrationNote, liftSession, poseAt, sessionFlexion } from '../motion/
 import { MANUAL_PITCH_RANGE, manualPitch, pitchLabel } from '../motion/devicePitch';
 import { Skeleton3D } from '../visualization/Skeleton3D';
 import { clinicalFlexionDetail, kneeToeNote, kneeToeValue, lockedBannerText, plainReason, qcStatus, showAngle, showClinicalFlexion, SIGNED_FLEXION_HELP, trackingNotices, UNSIGNED_FLEXION_HELP } from './plain';
-import { frontalTimeline, type BaselineSource, type ViewChoice } from '../motion/frontalTimeline';
+import { frontalTimeline, occludedSide, type BaselineSource, type ViewChoice } from '../motion/frontalTimeline';
 import { defaultChartMetric, primarySource } from '../motion/primaryAngle';
 import { flexion3D } from '../biomechanics/lift3d';
 import { FrontalOverlay, FrontalCuePanel, FrontalLegend, linesDrawn } from '../visualization/FrontalOverlay';
@@ -223,6 +223,8 @@ export function App() {
   const clipHas3d = !!session?.samples.some(s => s.landmarks.some(p => p.world));
   useEffect(() => { if (session) setChartMetric(m => (m === 'knee' || m === 'knee3d') ? defaultChartMetric(clipView, clipHas3d) : m); }, [session, clipView, clipHas3d]);
   // ADR-101: experimental pelvic tilt change from standing, side view only (display/export, not persisted).
+  // Which side the body hides depends on where the camera was, not on the check the user forced, so use the auto whole-clip view.
+  const farSide = useMemo(() => session ? occludedSide(session.samples, frontal.find(f => f.clipView)?.clipView ?? null) : null, [session, frontal]);
   const sideIndex = useMemo(() => new Set(frontal.filter(f => (f.clipView ?? f.view) === 'side').map(f => f.sampleIndex)), [frontal]);
   const pelvicWeights = usePelvicWeights(sideIndex.size > 0);
   const [pelvic, setPelvic] = useState<Map<number, PelvicPoint> | null>(null);
@@ -330,7 +332,7 @@ export function App() {
         {frontalView && session && !selecting && <FrontalCuePanel {...cue} />}
         {frontalView && session && !selecting && linesDrawn(frontalFrame) && <FrontalLegend view={frontalFrame?.view} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={drawPelvis} />}
         {frontalView && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">這段影片裡沒有「站直不動 1 秒」的片段，基準線改用整段影片中站得最直的幾格來定。</p>}
-        {session && !selecting && <Skeleton3D sample={drawn} points={pose3d} note={calibrationNote(lift3d?.context)} pitchText={pitchLabel(session.cameraPitch)} uprightDeg={lift3d?.uprightDeg ?? null} supportDeg={lift3d?.supportDeg ?? null}>
+        {session && !selecting && <Skeleton3D sample={drawn} points={pose3d} note={calibrationNote(lift3d?.context)} pitchText={pitchLabel(session.cameraPitch)} uprightDeg={lift3d?.uprightDeg ?? null} supportDeg={lift3d?.supportDeg ?? null} farSide={farSide}>
           <label className="compact pitch-input">拍攝時手機俯角（°）<input type="number" inputMode="decimal" min={MANUAL_PITCH_RANGE.min} max={MANUAL_PITCH_RANGE.max} step={1} placeholder="未提供" disabled={session.cameraPitch?.source === 'device-orientation'}
             value={session.cameraPitch ? String(Math.round(session.cameraPitch.deg)) : ''} onChange={e => { if (!storedSession) return; const p = manualPitch(e.target.value); const { cameraPitch: _old, ...rest } = storedSession; setSession(p ? { ...rest, cameraPitch: p } : rest); }} /></label>
           <p className="muted small">影片檔沒有手機感測器資料。可在拍攝前用手機的水平儀 App 量俯角（鏡頭往下為正，0–30°）填在這裡，或改用「即時鏡頭」模式自動讀取；不填就照原本方式估計。</p>
