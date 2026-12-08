@@ -42,8 +42,7 @@ export async function createBones(scene: THREE.Scene, baseUrl: string): Promise<
     group.add(mesh);
     seg[name] = { mesh, L: m.L };
   }
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.1, 24, 16), new THREE.MeshStandardMaterial({ color: 0xece4d4, roughness: 0.55 }));
-  group.add(head);
+  // No separate head sphere: the torso mesh already carries the skull, and a sphere on top drew a second head.
   scene.add(group);
   const place = (name: string, pos: THREE.Vector3, q: THREE.Quaternion, s: number) => seg[name]?.mesh.matrix.compose(pos, q, new THREE.Vector3(s, s, s));
   const limb = (name: string, prox: THREE.Vector3, dist: THREE.Vector3, zRef: THREE.Vector3) => {
@@ -75,7 +74,6 @@ export async function createBones(scene: THREE.Scene, baseUrl: string): Promise<
       limb(`humerus_${s}`, p(sh), p(el), armAxis);
       limb(`forearm_${s}`, p(el), p(wr), armAxis);
     }
-    head.position.copy(midSh).add(new THREE.Vector3(0, 0.2, 0)).lerp(p(0), 0.5);
     // The landmarks already stand on y = 0 (ADR-093), but the foot meshes sit up to ~11 cm higher or lower than
     // the heel/toe landmarks; lift the whole group so the lowest foot-mesh point touches the floor.
     let low = Infinity;
