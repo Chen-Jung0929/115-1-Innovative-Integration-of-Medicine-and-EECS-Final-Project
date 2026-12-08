@@ -10,16 +10,18 @@ import { modelBytes } from '../pose/mediapipe';
 import { AnalysisProgress } from '../app/AnalysisProgress';
 import { durationLabel } from '../app/analysisTiming';
 import { PairReviewWindow } from './PairReviewWindow';
+import { FrontalLegend, FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
+import { frontalTimeline } from '../motion/frontalTimeline';
+import { phaseClock, playbackPose, playbackRoles as roles } from './pairPlayback';
 import { Overlay } from '../visualization/Overlay';
 import type { Role } from './alignment';
 import { compareSquatSeries, extent, type Report } from './report';
 import { adaptSession, metricKey } from './session';
 
-const roles = ['before', 'after'] as const;
 const label = { before: '前測', after: '後測' };
 type Pair<T> = Record<Role, T>;
 interface Clip { file: File; url: string }
-interface ViewedFrame { sample: Sample | undefined; timeMs: number }
+interface ViewedFrame { sample?: Sample | undefined; drawn?: Sample | undefined }
 const empty = {before:null, after:null};
 const message = (e: unknown) => e instanceof Error ? e.message : '影片無法處理，請換片再試。';
 
@@ -35,11 +37,16 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
   const [clips, setClips] = useState<Pair<Clip | null>>(empty);
   const [sessions, setSessions] = useState<Pair<Session> | null>(null);
   const [viewed, setViewed] = useState<Pair<ViewedFrame> | null>(null);
+  const [readyPhase, setReadyPhase] = useState<number | null>(null);
   const [errors, setErrors] = useState<Pair<string>>({ before:'', after:'' });
   const [workError, setWorkError] = useState('');
   const [phase, setPhase] = useState(0);
+  const [livePhase, setLivePhase] = useState(0);
+  const livePhaseRef = useRef(0);
+  const [showLines, setShowLines] = useState(true);
   const [playing, setPlaying] = useState(false);
   const [seekError, setSeekError] = useState('');
+  const [playbackError, setPlaybackError] = useState(false);
   const [reps, setReps] = useState<Pair<number>>({before:1,after:1});
   const [side, setSide] = useState<AnatomicalSide>('left');
   const [progress, setProgress] = useState<{ detail: string; done: number; total: number } | null>(null);
@@ -57,7 +64,7 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
     seeking.current?.abort();
     if (urls.current[role]) URL.revokeObjectURL(urls.current[role]!);
     urls.current[role] = null;
-    setSessions(null); setReps({before:1,after:1}); setViewed(null); setPhase(0); setPlaying(false); setWorkError(''); setSeekError(''); setCancelled(false);setElapsed(null);
+    setSessions(null); setReps({before:1,after:1}); setViewed(null); setPhase(0); setPlaying(false); setWorkError(''); setSeekError(''); setPlaybackError(false); setCancelled(false);setElapsed(null);
     try {
       checkFile(file);
       const url = URL.createObjectURL(file);
@@ -78,7 +85,7 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
     const { signal } = ctl;
     const started = performance.now();
     seeking.current?.abort();
-    setSessions(null); setReps({before:1,after:1}); setViewed(null); setPhase(0); setPlaying(false); setWorkError(''); setSeekError(''); setCancelled(false);setElapsed(null);
+    setSessions(null); setReps({before:1,after:1}); setViewed(null); setPhase(0); setPlaying(false); setWorkError(''); setSeekError(''); setPlaybackError(false); setCancelled(false);setElapsed(null);
     setProgress({ detail:'正在檢查兩支影片', done:0, total:0 });
     try {
       const picked = { before, after };
@@ -136,33 +143,154 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
     after:new Map(sessions.after.samples.map(s=>[s.sourceTimeMs,s])),
   } : null,[sessions]);
 
+  const timelines = useMemo(() => {
+    if (!sessions) return null;
+    const build = (s: Session) => new Map(frontalTimeline(s.samples, s.metadata.sourceWidthPx,
+      s.metadata.sourceHeightPx).map(f=>[f.sampleIndex,f]));
+    return {before:build(sessions.before),after:build(sessions.after)};
+  },[sessions]);
+  const playbackSamples = useMemo(() => {
+    if (!report || !observations) return null;
+    const pick = (role: Role) => report[role].samples.flatMap(m=>{
+      const sample = observations[role].get(m.sourceTimeMs);
+      return sample ? [sample] : [];
+    });
+    return {before:pick('before'),after:pick('after')};
+  },[report,observations]);
+  const renderedResults = useMemo(()=>report ? renderResults(report) : null,[report,renderResults]);
+  const shownPhase = playing ? livePhase : phase;
+
   useEffect(() => {
-    if (!visible || !report || !observations) return;
+    if (!visible || !report || !observations || !playbackSamples || !sessions) return;
     const ctl = new AbortController(); seeking.current = ctl;
     const { signal } = ctl;
-    setViewed(null); setSeekError('');
     const videos = { before:beforeVideo.current!, after:afterVideo.current! };
-    async function jump(role: Role): Promise<ViewedFrame> {
-      const mark = closestObservation(report![role],phase);
-      const sample = observations![role].get(mark.sourceTimeMs);
-      const decoded = await seekFrame(videos[role], (mark.requestedTimeMs ?? mark.sourceTimeMs)/1000,signal);
-      // If variable-rate video or a different decode path lands on a different frame, do not draw stale landmarks.
-      const same = Math.abs(decoded.sourceTimeMs-mark.sourceTimeMs) <= 2;
-      return { timeMs:decoded.sourceTimeMs, sample:same ? sample : undefined };
+    let raf = 0, previous = -Infinity, pending = 0;
+    const frameIds: Pair<number> = {before:0,after:0};
+    const presented: Pair<number> = {before:NaN,after:NaN};
+    const sampleAt = (role: Role, p: number) => closestObservation(report[role],p);
+    const target = (role: Role, p: number) => {
+      const mark = sampleAt(role,p);
+      return (mark.requestedTimeMs ?? mark.sourceTimeMs)/1000;
+    };
+    const drawProgress = (p: number) => {
+      livePhaseRef.current = p;
+      setLivePhase(p);
+    };
+    const stop = (p: number) => { setPhase(p); setPlaying(false); };
+    function watch(role: Role) {
+      const v = videos[role];
+      frameIds[role] = v.requestVideoFrameCallback((_now, data)=>{
+        if (signal.aborted) return;
+        if (!v.seeking) presented[role] = data.mediaTime * 1000;
+        watch(role);
+      });
     }
-    void Promise.all([jump('before'),jump('after')]).then(([before,after])=>{
-      if (!signal.aborted) setViewed({before,after});
-    },()=>{ if (!signal.aborted) setSeekError('無法定位這個影格，請拖到附近再試。'); });
-    return ()=>ctl.abort();
-  },[report,observations,phase,visible]);
+    async function position(p: number) {
+      for (const r of roles) videos[r].pause();
+      const jump = async (role: Role): Promise<ViewedFrame> => {
+        const mark = sampleAt(role,p);
+        const frame = await seekFrame(videos[role],target(role,p),signal);
+        // Exact frame check for paused review, including explicit seek-position provenance.
+        const measured = observations![role].get(mark.sourceTimeMs);
+        const same = frame.timeBasis === mark.timeBasis && Math.abs(frame.sourceTimeMs-mark.sourceTimeMs)<=2;
+        const sample = same && measured?.tracking.accepted && (!measured.review || measured.review.label === 'correct-target') ? measured : undefined;
+        return {sample};
+      };
+      const [before,after] = await Promise.all([jump('before'),jump('after')]);
+      signal.throwIfAborted();
+      setViewed({before,after});
+      setReadyPhase(p);
+    }
+    async function segment(from: number, to: number) {
+      signal.throwIfAborted();
+      const start = {before:videos.before.currentTime,after:videos.after.currentTime};
+      const end = {before:target('before',to),after:target('after',to)};
+      const clock = phaseClock(start,end);
+      if (!clock.duration) return;
+      const resume = (role: Role) => videos[role].play();
+      await Promise.all(roles.map(role=>{
+        if (!clock.rates[role]) return;
+        // Chromium supports playback below normal speed; rate = 0 means this side is already at the anchor.
+        videos[role].playbackRate = Math.max(.0625,clock.rates[role]);
+        return resume(role);
+      }));
+      signal.throwIfAborted();
+      await new Promise<void>((resolve,reject)=>{
+        const abort = () => reject(signal.reason);
+        signal.addEventListener('abort',abort,{once:true});
+        let lastMovement = performance.now(), lastFraction = -1;
+        const tick = (now: number) => {
+          const fraction = {before:clock.progress('before',videos.before.currentTime),after:clock.progress('after',videos.after.currentTime)};
+          const slowest = Math.min(fraction.before,fraction.after);
+          if (slowest > lastFraction) { lastMovement = now; lastFraction = slowest; }
+          for (const r of roles) {
+            // If one decoder lags, let it catch up without seeking on every render.
+            const other = r === 'before' ? 'after' : 'before';
+            const v = videos[r];
+            if (fraction[r] >= 1 || fraction[r]-fraction[other] > .12) v.pause();
+            else if (v.paused && fraction[r]-fraction[other] < .05) void resume(r).catch(reject);
+          }
+          if (now-previous>=33) {
+            previous = now;
+            drawProgress(Math.min(to-1,Math.round(from+(to-from)*slowest)));
+            const draw = (r: Role) => playbackPose(playbackSamples![r],presented[r],sessions![r].samplingHz);
+            setViewed({before:draw('before'),after:draw('after')});
+          }
+          if (slowest >= 1 || now-lastMovement > 3000 || roles.some(r=>videos[r].error)) {
+            signal.removeEventListener('abort',abort);
+            if (slowest>=1) resolve(); else reject(new Error('playback-stalled'));
+            return;
+          }
+          raf = requestAnimationFrame(tick);
+        };
+        raf = requestAnimationFrame(tick);
+      });
+    }
+    setSeekError('');
+    if (!playing) {
+      // Coalesce slider events so the decoder sees the final requested position, not every pointer event.
+      pending = window.setTimeout(()=>{
+        setViewed(null);
+        void position(phase).catch(()=>{if (!signal.aborted) setSeekError('無法定位這個影格，請拖到附近再試。');});
+      },65);
+    } else {
+      const first = phase >= 100 ? 0 : phase;
+      drawProgress(first);
+      void (async ()=>{
+        if (phase >= 100) await position(0);
+        for (const r of roles) watch(r);
+        if (first < 50) { await segment(first,50); await position(50); drawProgress(50); }
+        await segment(Math.max(first,50),100);
+        signal.throwIfAborted();
+        stop(100);
+      })().catch(()=>{
+        if (!signal.aborted) {
+          // Keep the comparison usable if the device cannot play both streams continuously.
+          for (const r of roles) videos[r].pause();
+          cancelAnimationFrame(raf);
+          setPlaybackError(true);
+          setPlaying(false);
+        }
+      });
+    }
+    const onVisibility = () => { if (document.hidden && playing) stop(livePhaseRef.current); };
+    document.addEventListener('visibilitychange',onVisibility);
+    return ()=>{
+      ctl.abort(); clearTimeout(pending); cancelAnimationFrame(raf);
+      document.removeEventListener('visibilitychange',onVisibility);
+      for (const r of roles) {
+        if (frameIds[r]) videos[r].cancelVideoFrameCallback(frameIds[r]);
+        videos[r].pause(); videos[r].playbackRate = 1;
+      }
+    };
+  },[report,observations,playbackSamples,sessions,phase,visible,playing]);
 
-  useEffect(() => {
-    if (!visible || seekError || phase >= 100 || !report) { setPlaying(false); return; }
-    if (!playing || !viewed) return;
-    const timer = setTimeout(() => setPhase(p=>Math.min(100,p+4)),175);
-    return () => clearTimeout(timer);
-  },[visible,seekError,phase,report,playing,viewed]);
-
+  const postureFor = (r: Role) => {
+    const index = viewed?.[r].sample?.sampleIndex;
+    return index === undefined ? undefined : timelines?.[r].get(index);
+  };
+  const views = [...new Set(roles.map(postureFor).filter(linesDrawn).map(f=>f!.view))];
   const changeText = (deg: number | null) => deg === null ? '無法估計' :
     Math.abs(deg) < .05 ? '兩次接近' : `後測${deg>0?'多':'少'} ${Math.abs(deg).toFixed(1)}°`;
 
@@ -173,6 +301,7 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
       <PairReviewWindow ready={!!report} visible={visible}>
       <div className="compare-pair">{roles.map(role => {
         const clip = clips[role], session = sessions?.[role], frame = report ? viewed?.[role] : undefined;
+        const posture = postureFor(role);
         const width = session?.metadata.sourceWidthPx ?? 640, height = session?.metadata.sourceHeightPx ?? 360;
         return <fieldset className={'pair-slot '+role} key={role}>
           <legend>{label[role]} <span>{role === 'before' ? '指導前' : '指導後'}</span></legend>
@@ -180,7 +309,8 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
             <video ref={role === 'before' ? beforeVideo : afterVideo} src={clip?.url} preload="auto" playsInline muted
               disablePictureInPicture aria-label={label[role]+'影片預覽'} hidden={!clip} />
             {!clip && <p>尚未選擇{label[role]}影片</p>}
-            {session && <Overlay sample={frame?.sample} width={width} height={height} side="both" />}
+            {session && <Overlay sample={frame?.drawn ?? frame?.sample} width={width} height={height} side="both" muted={showLines && linesDrawn(posture)} />}
+            {session && showLines && <FrontalOverlay sample={frame?.drawn ?? frame?.sample} frame={posture} width={width} height={height}/>}
           </div>
           <label className="file-pick"><span className="file-btn">{clip?'更換':'選擇'}{label[role]}影片</span>
             <input type="file" aria-label={label[role]+'影片'} accept={VIDEO_ACCEPT} disabled={!!progress} onChange={e=>{
@@ -193,9 +323,9 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
             <select aria-label={label[role]+'查看哪一次'} value={reps[role]} onChange={e=>{
               const index = Number(e.currentTarget.value);
               setPlaying(false);setViewed(null);setPhase(0);setReps(prev=>({...prev,[role]:index}));
-            }}>{set[role].repetitions.map(rep=><option key={rep.index} value={rep.index}>第 {rep.index} 次（{(rep.startMs/1000).toFixed(1)} 秒起）</option>)}</select>
+            }}>{set[role].repetitions.map(rep=><option key={rep.index} value={rep.index}>第 {rep.index} 次</option>)}</select>
           </label>}
-          {frame && <p className="small">原片 {(frame.timeMs/1000).toFixed(2)} 秒{!frame.sample && ' · 此影格沒有可對應的骨架'}</p>}
+          {!playing && frame && !frame.sample && <p className="small">此影格沒有可對應的骨架</p>}
         </fieldset>;
       })}</div>
       <div className="compare-actions pair-primary">
@@ -215,16 +345,23 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
       {result.error && <p role="alert" className="error">無法自動比較。{result.error} 可換片或切換比較側別。</p>}
       {report && <div className="pair-scrub">
         <h3>一起看同一個動作階段</h3>
-        <label>拖動進度，同時對照兩支影片 <output>{phase}%</output>
-          <input aria-label="共同動作進度" type="range" min={0} max={100} step={1} value={phase} onChange={e=>{setPlaying(false);setPhase(Number(e.currentTarget.value));}}/>
+        <label><input type="checkbox" checked={showLines} onChange={e=>setShowLines(e.currentTarget.checked)}/> 顯示姿勢標線</label>
+        <label>拖動進度，同時對照兩支影片 <output>{shownPhase}%</output>
+          <input aria-label="共同動作進度" type="range" min={0} max={100} step={1} value={shownPhase} onChange={e=>{setPlaying(false);setPhase(Number(e.currentTarget.value));}}/>
         </label>
         <div className="compare-actions">
-          <button onClick={()=>{ if (playing) setPlaying(false); else { if (phase===100) setPhase(0); setPlaying(true); } }}>{playing?'暫停對照':'逐格播放對照'}</button>
+          <button disabled={!playing && (!viewed || readyPhase!==phase || !!seekError)} onClick={()=>{
+            if (playing) { setPhase(livePhaseRef.current); setPlaying(false); }
+            else { setPlaybackError(false); setLivePhase(phase>=100?0:phase); setPlaying(true); }
+          }}>{playing?'暫停對照':'播放對照'}</button>
           {[[0,'開始下蹲'],[50,'膝彎最深'],[100,'站回']].map(([p,name])=>
-            <button key={p} aria-pressed={phase===p} onClick={()=>{setPlaying(false);setPhase(Number(p));}}>{name}</button>)}
+            <button key={p} aria-pressed={shownPhase===p} onClick={()=>{setPlaying(false);setPhase(Number(p));}}>{name}</button>)}
         </div>
-        {!viewed && !seekError && <p className="small">正在對照影格…</p>}
+        {!playing && !viewed && !seekError && <p className="small">正在對照影格…</p>}
         {seekError && <p role="alert">{seekError}</p>}
+        {playbackError && <p role="status">影片暫時播不動，請用進度條或三個動作按鈕對照。</p>}
+        {showLines && <><p className="small muted">正面才顯示肩線與骨盆線（以左右髖點估計）；側面看軀幹與腳尖線。看不清楚時不畫標線。</p>
+          {views.map(view=><FrontalLegend key={view} view={view}/>)}</>}
         <p className="small muted">進度以動作階段對齊，不代表兩支影片速度相同；骨架為模型估計。</p>
       </div>}
       </PairReviewWindow>
@@ -239,6 +376,6 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
       {!!(set.before.skippedSegments || set.after.skippedSegments) &&
         <p className="compare-warning">略過未完成或追蹤不可靠的片段：前測 {set.before.skippedSegments} 段、後測 {set.after.skippedSegments} 段。未計入整組。</p>}
       <p className="small muted">下方曲線與區間數字只看選中的前測第 {set.selected.before} 次、後測第 {set.selected.after} 次。2D 估計差異不代表治療效果。</p>
-    </section>{renderResults(report)}</>}
+    </section>{renderedResults}</>}
   </>;
 }

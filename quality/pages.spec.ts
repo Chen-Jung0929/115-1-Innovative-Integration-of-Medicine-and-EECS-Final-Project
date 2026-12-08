@@ -210,11 +210,13 @@ test('@smoke two local videos compare on one page and render synchronized skelet
   await page.getByLabel('後測查看哪一次').selectOption('2');
   await page.getByRole('button',{name:'膝彎最深',exact:true}).click();
   await expect(scrub).toHaveValue('50');
+  await expect(page.getByText(/原片 .* 秒/)).toHaveCount(0);
+  await expect(page.getByText('肩線／骨盆線',{exact:true})).toBeVisible();
+  await expect(page.getByLabel('前測查看哪一次').locator('option:checked')).toHaveText('第 3 次');
   for (const role of ['before','after']) {
     const slot = page.locator('.pair-slot.'+role);
-    await expect(slot.getByText(/原片 .* 秒/)).toBeVisible();
     await expectAlignedPicture(slot.locator('.pair-stage'),320/180);
-    await expect.poll(()=>slot.locator('canvas').evaluate((node:HTMLCanvasElement)=>
+    await expect.poll(()=>slot.locator('canvas.frontal-layer').evaluate((node:HTMLCanvasElement)=>
       node.getContext('2d')!.getImageData(0,0,node.width,node.height).data.some((v,i)=>i%4===3 && !!v))).toBe(true);
   }
   const stage = page.locator('.pair-slot.before .pair-stage');
@@ -228,7 +230,7 @@ test('@smoke two local videos compare on one page and render synchronized skelet
   expect(await originalMedia!.evaluate(node => (node as HTMLVideoElement).currentTime)).toBe(originalTime);
   expect((await stage.boundingBox())!.width).toBeGreaterThan(originalWidth);
   await expectAlignedPicture(stage,320/180);
-  expect(await stage.locator('canvas').evaluate((node:HTMLCanvasElement)=>
+  expect(await stage.locator('canvas.frontal-layer').evaluate((node:HTMLCanvasElement)=>
     node.getContext('2d')!.getImageData(0,0,node.width,node.height).data.some((v,i)=>i%4===3 && !!v))).toBe(true);
   await page.setViewportSize({width:390,height:844});
   await expectAlignedPicture(stage,320/180);
@@ -239,9 +241,29 @@ test('@smoke two local videos compare on one page and render synchronized skelet
   await page.setViewportSize({width:1440,height:950});
   await expect(page.getByRole('region',{name:'這兩次差在哪裡'})).toContainText('後測多');
   if (process.env.UI_PREVIEW_PATH) await page.screenshot({path:process.env.UI_PREVIEW_PATH,fullPage:true});
-  await page.getByRole('button',{name:'逐格播放對照',exact:true}).click();
-  await expect.poll(async ()=>Number(await scrub.inputValue())).toBeGreaterThan(50);
-  await page.getByRole('button',{name:'暫停對照',exact:true}).click();
+  const lines = page.getByRole('checkbox',{name:'顯示姿勢標線'});
+  await lines.uncheck();
+  await expect(stage.locator('canvas.frontal-layer')).toHaveCount(0);
+  await expect(stage.locator('canvas.overlay')).toBeVisible();
+  await lines.check();
+  await page.getByRole('button',{name:'開始下蹲',exact:true}).click();
+  await expect(scrub).toHaveValue('0');
+  const play = page.getByRole('button',{name:'播放對照',exact:true});
+  await expect(play).toBeEnabled();
+  await page.evaluate(() => {
+    document.querySelectorAll<HTMLVideoElement>('.pair-stage video').forEach(v => {
+      v.dataset.seekCount = '0';
+      v.addEventListener('seeking',()=>{v.dataset.seekCount=String(Number(v.dataset.seekCount)+1);});
+    });
+  });
+  await play.click();
+  await expect.poll(()=>page.locator('.pair-stage video').evaluateAll(videos=>videos.every(v=>!(v as HTMLVideoElement).paused)),{intervals:[25]}).toBe(true);
+  await expect(scrub).toHaveValue('100',{timeout:10000});
+  await expect(play).toBeEnabled();
+  for (const video of await page.locator('.pair-stage video').all()) {
+    expect(Number(await video.getAttribute('data-seek-count'))).toBeLessThanOrEqual(2);
+    expect(await video.evaluate(v=>(v as HTMLVideoElement).paused)).toBe(true);
+  }
   await page.getByRole('button',{name:'進階：已有量測或研究 JSON'}).click();
   await page.getByRole('button',{name:'返回影片比較'}).click();
   await expect(scrub).toBeVisible();
