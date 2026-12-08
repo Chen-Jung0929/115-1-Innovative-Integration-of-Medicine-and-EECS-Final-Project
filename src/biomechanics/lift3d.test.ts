@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Landmark } from '../domain/analysis';
-import { MAX_CORRECTION_DEG, addCameraSums, createCausalLifter, emptySums, flexion3D, frameScale, liftClip, projectToImage, solveCamera, usable, type Vec3 } from './lift3d';
+import { MAX_CORRECTION_DEG, addCameraSums, applyBoneLength, boneLengths, createCausalLifter, emptySums, flexion3D, frameScale, liftClip, projectToImage, solveCamera, usable, type Vec3 } from './lift3d';
 
 // Synthetic subject facing the camera, in a gravity frame (metres, y down, floor y = 0, −z = toward camera).
 const W = 720, H = 1280, PX = 300, PITCH = 10 * Math.PI / 180;
@@ -203,5 +203,50 @@ describe('hybrid 3D lift', () => {
     expect(allBad.poses.every(p => p === null)).toBe(true);
     const live = createCausalLifter(W, H);
     expect(live.step(clip[3]!.landmarks, 300)).toBeNull();
+  });
+});
+
+describe('bone-length knee depth (ADR-109)', () => {
+  // Left leg: hip 23, knee 25, ankle 27, heel 29, toe 31. Camera frame, metres, z = away from the camera.
+  const pose = (knee: Vec3, toeZ: number): Vec3[] => {
+    const P: Vec3[] = Array.from({ length: 33 }, () => [0, 0, 1] as Vec3);
+    P[23] = [0, 0, 1]; P[25] = knee; P[27] = [0, 0.8, 1]; P[29] = [0, 0.8, 1]; P[31] = [0, 0.8, toeZ];
+    return P;
+  };
+  it('never straightens a knee (a flexion contracture hidden in depth keeps its angle)', () => {
+    const P = pose([0, 0.4, 0.95], 0.85); // full length in the image, world depth puts the knee 5 cm forward
+    applyBoneLength(P, 'left', { thigh: 0.4, shank: 0.4 });
+    expect(P[25]![2]).toBe(0.95);
+  });
+  it('leaves a knee on the heel side of the chord alone (would otherwise lose flexion)', () => {
+    for (const z of [1.05, 1.1]) {
+      const P = pose([0, 0.4, z], 0.85), before = flexion3D(P, 'knee', 'left');
+      applyBoneLength(P, 'left', { thigh: 0.4, shank: 0.4 });
+      expect(P[25]![2]).toBe(z);
+      expect(flexion3D(P, 'knee', 'left')).toBe(before);
+    }
+  });
+  it('recovers the depth of a thigh that looks short in the image (frontal squat), toward the toes', () => {
+    // True pose: knee 0.3 m toward the camera; image shows the thigh only 0.264 m long.
+    const dz = 0.3, dy = Math.sqrt(0.4 ** 2 - dz ** 2);
+    const truth = pose([0, dy, 1 - dz], 0.85);
+    const P = pose([0, dy, 0.98], 0.85); // world depth badly underestimated
+    applyBoneLength(P, 'left', { thigh: 0.4, shank: Math.hypot(0.8 - dy, dz) });
+    expect(P[25]![2]).toBeCloseTo(1 - dz, 2);
+    expect(flexion3D(P, 'knee', 'left')).toBeCloseTo(flexion3D(truth, 'knee', 'left')!, 0);
+  });
+  it('weight blends with the original depth; unknown lengths change nothing', () => {
+    const dz = 0.3, dy = Math.sqrt(0.4 ** 2 - dz ** 2), shank = Math.hypot(0.8 - dy, dz);
+    const P = pose([0, dy, 0.98], 0.85);
+    applyBoneLength(P, 'left', { thigh: 0.4, shank }, 0.5);
+    expect(P[25]![2]).toBeCloseTo((0.98 + 0.7) / 2, 2);
+    const Q = pose([0, dy, 0.98], 0.85);
+    applyBoneLength(Q, 'left', { thigh: NaN, shank });
+    expect(Q[25]![2]).toBe(0.98);
+  });
+  it('boneLengths takes the long (in-plane) end of each segment', () => {
+    const frames = [pose([0, 0.4, 1], 0.85), pose([0, 0.2, 0.7], 0.85)];
+    const l = boneLengths(frames, 'left');
+    expect(l.thigh).toBeCloseTo(0.4, 5); expect(l.shank).toBeCloseTo(0.6, 1);
   });
 });

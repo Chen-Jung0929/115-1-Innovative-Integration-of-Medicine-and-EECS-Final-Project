@@ -273,7 +273,7 @@ function offlineSideCalibration(samples: readonly Sample[], width: number, heigh
 }
 
 /** The camera view most usable samples agree on, or null when no view reaches the required share. */
-function wholeVideoView(samples: readonly Sample[], width: number, height: number): ViewKind | null {
+export function wholeVideoView(samples: readonly Sample[], width: number, height: number): ViewKind | null {
   // Judge the view while the person is upright: in a deep squat the trunk leans forward, looks shorter
   // in the image and makes a diagonal camera look frontal. Fall back to all samples if too few are upright.
   const usable = samples.flatMap(s => {

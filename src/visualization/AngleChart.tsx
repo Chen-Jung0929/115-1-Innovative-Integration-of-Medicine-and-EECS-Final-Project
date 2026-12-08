@@ -36,7 +36,7 @@ export function AngleChart({ samples, side, timeMs, metric = 'knee', poses, size
   const spec = CHART_METRICS[metric];
   // Recomputed only when the data changes, not on every playback time update.
   const data = useMemo(() => samples.map(s => ({ seconds: s.sourceTimeMs / 1000, ...values(s, metric, poses, size, pelvic) })), [samples, metric, poses, size.width, size.height, pelvic]);
-  const name = metric === 'hip' ? '髖' : '膝';
+  const name = metric === 'hip' || metric === 'hip3d' ? '髖' : '膝';
   return <div className="chart" role="img" aria-label={spec.aria}>
     <ResponsiveContainer width="100%" height={300}><LineChart data={data} margin={{ top: 15, right: 25, bottom: 25, left: 10 }}>
       <CartesianGrid vertical={false} /><XAxis type="number" dataKey="seconds" domain={['dataMin','dataMax']} tickFormatter={(v:number)=>v.toFixed(1)} label={{ value: '來源時間（秒）', position: 'bottom' }} />
