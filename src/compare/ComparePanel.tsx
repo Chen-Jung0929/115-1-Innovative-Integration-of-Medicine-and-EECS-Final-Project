@@ -30,8 +30,8 @@ function selection(slot: Slot, choice: Choice): Selection {
   return { data: choice.data, origin: choice.origin, interval: { startMs: read(slot.start, range.startMs), endMs: read(slot.end, range.endMs) } };
 }
 
-function Picker({ role, slot, choice, recent, update }: {
-  role: Role; slot: Slot; choice: Choice | null; recent: ComparisonInput[]; update: (slot: Slot) => void;
+function Picker({ role, slot, choice, recent, update, automatic }: {
+  role: Role; slot: Slot; choice: Choice | null; recent: ComparisonInput[]; automatic: boolean; update: (slot: Slot) => void;
 }) {
   const title = names[role];
   async function load(file: File) {
@@ -66,12 +66,12 @@ function Picker({ role, slot, choice, recent, update }: {
     {slot.error && <p role="alert" className="error">{slot.error}</p>}
     {choice && bounds && <>
       <p className="compare-source">{choice.local ? describeSource(choice.data) : choice.origin} · {choice.data.frames.length} 筆 · {Number(seconds(bounds.startMs)).toFixed(3)}–{Number(seconds(bounds.endMs)).toFixed(3)} 秒</p>
-      <div className="compare-range">{(['start','end'] as const).map((key, index) => {
+      {!automatic && <div className="compare-range">{(['start','end'] as const).map((key, index) => {
         const label = index ? '終點' : '起點', bound = index ? bounds.endMs : bounds.startMs;
         return <label key={key}>{label}（秒）<input type="number" step="any" aria-label={title + label + '（秒）'}
           min={seconds(bounds.startMs)} max={seconds(bounds.endMs)} value={slot[key]} placeholder={seconds(bound)}
           onChange={e => update({ ...slot, eventMark: null, [key]: e.target.value })} /></label>;
-      })}</div>
+      })}</div>}
     </>}
   </fieldset>;
 }
@@ -106,7 +106,7 @@ function Results({ report, preview }: { report: Report; preview: boolean }) {
       <div role="img" aria-label="前測與後測角度曲線，缺失處斷線">
         <ResponsiveContainer width="100%" height={230}><LineChart margin={{ top: 12, right: 24, bottom: 4, left: 0 }}>
           <CartesianGrid vertical={false}/><XAxis type="number" dataKey="x" domain={[start, end === start ? start + 0.001 : end]} {...(percent ? { ticks: [0,25,50,75,100], unit: '%' } : {})} allowDataOverflow tickFormatter={v => String(Number(Number(v).toFixed(3)))}/>
-          {alignment.method === 'event' && <ReferenceLine x={50} stroke="var(--muted)" strokeDasharray="2 3" label={{ value: alignment.event!.name, position: 'insideTopRight' }}/>}
+          {alignment.event && (alignment.method === 'event' || alignment.method === 'auto-squat') && <ReferenceLine x={50} stroke="var(--muted)" strokeDasharray="2 3" label={{ value: alignment.event!.name, position: 'insideTopRight' }}/>}
           <YAxis width={42} unit="°" domain={['auto','auto']}/>
           {(['before','after'] as const).map(role => <Line key={role} data={data[role]} dataKey="deg" name={names[role]}
             stroke={role === 'before' ? '#0071c2' : '#cf5a13'} strokeDasharray={role === 'after' ? '6 3' : 'none'}
@@ -134,6 +134,7 @@ export const ComparePanel = memo(function ComparePanel({ active, recent, notice 
   const [slots, setSlots] = useState({ before: empty, after: empty });
   const [joint, setJoint] = useState<Joint>('knee'), [side, setSide] = useState<AnatomicalSide>('left');
   const [method, setMethod] = useState<AxisMethod>('relative');
+  const automatic = method === 'auto-squat';
   const [eventName, setEventName] = useState('深蹲最低點');
   function clearMarks() {
     setSlots(prev => ({ before: { ...prev.before, eventMark: null }, after: { ...prev.after, eventMark: null } }));
@@ -153,7 +154,7 @@ export const ComparePanel = memo(function ComparePanel({ active, recent, notice 
       report = compare(a, b, key, revision, { method, event: { name: eventName, before: slots.before.eventMark, after: slots.after.eventMark } });
     } catch (e) {
       error = e instanceof Error ? e.message : '無法比較。';
-      if (e instanceof AlignmentError) { report = compare(a, b, key, revision, { method: 'source' }); preview = true; }
+      if (e instanceof AlignmentError && !automatic) { report = compare(a, b, key, revision, { method: 'source' }); preview = true; }
     }
   }
   return <div className="pre-post">
@@ -162,15 +163,17 @@ export const ComparePanel = memo(function ComparePanel({ active, recent, notice 
       <p className="muted">選擇本頁已完成的兩次量測，或分別匯入研究 JSON。可為每次量測指定動作起點與終點。</p>
       {notice && <p className="compare-warning" role="status">{notice}</p>}
       <div className="compare-pair">{(['before','after'] as const).map(role =>
-        <Picker key={role} role={role} slot={slots[role]} recent={recent} choice={role === 'before' ? before : after}
+        <Picker key={role} role={role} slot={slots[role]} recent={recent} automatic={automatic} choice={role === 'before' ? before : after}
           update={slot => setSlots(prev => ({ ...prev, [role]: slot }))}/>)}</div>
-      <div className="compare-measure"><label>比較角度<select value={joint} onChange={e => { setJoint(e.target.value as Joint); clearMarks(); }}>
+      <div className="compare-measure"><label>比較角度<select disabled={automatic} value={joint} onChange={e => { setJoint(e.target.value as Joint); clearMarks(); }}>
         {Object.entries(joints).map(([k,v]) => <option value={k} key={k}>{v}</option>)}</select></label>
         <label>側別<select disabled={joint === 'trunkLean'} value={joint === 'trunkLean' ? 'midline' : side} onChange={e => { setSide(e.target.value as AnatomicalSide); clearMarks(); }}>
           {joint === 'trunkLean' ? <option value="midline">中線</option> : <><option value="left">身體左側</option><option value="right">身體右側</option></>}</select></label>
-        <label>比較時間軸<select value={method} onChange={e => setMethod(e.target.value as AxisMethod)}>
+        <label>比較時間軸<select value={method} onChange={e => { const next = e.target.value as AxisMethod; setMethod(next); if (next === 'auto-squat') setJoint('knee'); }}>
           {(Object.keys(axisNames) as AxisMethod[]).map(m => <option key={m} value={m}>{axisNames[m]}</option>)}</select></label>
       </div>
+      {automatic && <p className="small muted">選擇同一人、同側視角的兩次單人深蹲。每片只做一次，動作前後各保留片刻站姿。程式從同側膝角自動找出下降起點、最大屈曲時點與站回；不需手動標記。角度為 2D 觀察值，不代表臨床改善。</p>}
+      {automatic && report && <div role="status">{(['before','after'] as const).map(role => <p key={role}>{names[role]}自動辨識：開始 {seconds(report![role].interval.startMs)} 秒 · 最大屈曲 {seconds(report!.alignment.event![role].sourceTimeMs)} 秒 · 站回 {seconds(report![role].interval.endMs)} 秒</p>)}</div>}
       {method === 'cycle' && <p className="small muted">0% 與 100% 對應各自的起點與終點。請自行核對所選區間是否包含完整動作。</p>}
       {method === 'event' && <>
         <label>共同事件名稱<input type="text" maxLength={64} value={eventName}

@@ -121,3 +121,35 @@ test('@official real Google Lite download and MediaPipe inference on synthetic M
   expect(session.metadata.model.assetSha256).toBe('59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a');
   expect(session.samples).toHaveLength(10);
 });
+
+test('@smoke pre/post squats align without manual marks and invalid clips cannot export', async ({ page }) => {
+  const wave = [5,5,5,5,12,24,42,62,75,75,62,42,24,12,5,5,5,5];
+  const file = (id: string, offset: number, interval: number, extra: number, partial = false) => {
+    const readings = partial ? wave.slice(0,9) : wave;
+    return {name:id+'.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({
+      sourceFilename:id+'.mp4', samplingHz:1000/interval, durationMs:offset+readings.length*interval,
+      metadata:{schemaVersion:'10', sessionId:id, inputKind:'video', angleDefinitionVersion:'knee-image-interior-v1',
+        qcPolicyVersion:'synthesis-v1', view:'side', protocol:'single-squat', model:{assetSha256:'model-1',packageVersion:'1'}},
+      run:{pipeline:{id:'full-frame-single',numPoses:1},inputSpace:'original',sourceSha256:'fixture-'+id},
+      samples:readings.map((v,i)=>{
+        const time = offset+i*interval;
+        return {sourceTimeMs:time,requestedTimeMs:time,left:{valid:true,rawAngleDeg:180-v-(v>12?extra:0),invalidReasons:[]}};
+      }),
+    }))};
+  };
+  await page.goto('./');
+  await page.getByRole('button', {name:'前後測比較'}).click();
+  await page.getByLabel('比較時間軸').selectOption('auto-squat');
+  await page.getByLabel('前測研究 JSON').setInputFiles(file('pre',500,100,0));
+  await page.getByLabel('後測研究 JSON').setInputFiles(file('post',2200,200,10));
+  await expect(page.getByText('前測自動辨識：', {exact:false})).toBeVisible();
+  await expect(page.getByLabel('前測起點（秒）')).toHaveCount(0);
+  const result = JSON.parse(await downloadText(page, /^匯出比較 JSON$/));
+  expect(result.alignment).toMatchObject({method:'auto-squat',detector:{version:'single-squat-knee-v1'},
+    event:{before:{sourceTimeMs:1300},after:{sourceTimeMs:3800}}});
+  expect(result.change.romDeg).toBe(10);
+  expect(result.flexionProxyChangeDeg).toBe(10);
+  await page.getByLabel('後測研究 JSON').setInputFiles(file('partial',2200,200,10,true));
+  await expect(page.getByRole('alert')).toContainText('後測：');
+  await expect(page.getByRole('button',{name:'匯出比較 JSON'})).toHaveCount(0);
+});

@@ -101,3 +101,36 @@ describe('pre–post comparisons of final recorded measurements', () => {
     expect(JSON.stringify(r)).not.toMatch(/landmarks|candidates|reviewerId/);
   });
 });
+
+describe('automatic pre/post squat report', () => {
+  const wave = [5,5,5,5,12,24,42,62,75,75,62,42,24,12,5,5,5,5];
+  const fixture = (id: string, offset: number, shift: number, step: number) => {
+    const raw = record(wave.map((_,i)=>offset+i*step), wave.map(v=>180-v-(v>12?shift:0)),1000/step);
+    const data = adaptSession({ ...raw, run:{...raw.run,sourceSha256:'fixture-'+id}, samples:raw.samples.map(s=>({...s,requestedTimeMs:s.sourceTimeMs})),
+      metadata: {...raw.metadata, sessionId:id, inputKind:'video', view:'side', protocol:'single-squat',
+        qcPolicyVersion:'fixture-qc', model: {...raw.metadata.model, assetSha256:'fixture-model', packageVersion:'fixture-package'} } });
+    return choose(data);
+  };
+  const a = fixture('a', 500, 0, 100), b = fixture('b', 2200, 10, 200);
+  const run = (x = a, y = b) => compare(x,y,'knee.left','synthetic',{method:'auto-squat'});
+  it('automatically crops, maps both maximal flexion events to 50% and preserves degree changes', () => {
+    const report = run();
+    expect(report.alignment).toMatchObject({method:'auto-squat',detector:{version:'single-squat-knee-v1'},event:{
+      before:{sourceTimeMs:1300,confirmedBy:'algorithm'},after:{sourceTimeMs:3800,confirmedBy:'algorithm'}}});
+    expect(report.before.interval).toEqual({startMs:900,endMs:1800});
+    expect(report.after.interval).toEqual({startMs:3000,endMs:4800});
+    expect(report.before.samples.find(s=>s.sourceTimeMs===1300)?.alignedTime).toBe(50);
+    expect(report.after.samples.find(s=>s.sourceTimeMs===3800)?.alignedTime).toBe(50);
+    expect(report.before.stats.minDeg).toBe(105);
+    expect(report.after.stats.minDeg).toBe(95);
+    expect(report.flexionProxyChangeDeg).toBe(10);
+    expect(report.change.romDeg).toBe(10);
+    expect(run(b,a).change.romDeg).toBe(-10);
+    expect(comparisonCsv(report)).toContain('single-squat-knee-v1');
+  });
+  it('blocks same recordings, viewpoint mismatch and mixed model fingerprints', () => {
+    expect(()=>run(a,a)).toThrow(/不同的錄影/);
+    expect(()=>run(a,{...b,data:{...b.data,source:{...b.data.source,view:'front'}}})).toThrow(/視角/);
+    expect(()=>run(a,{...b,data:{...b.data,source:{...b.data.source,assetSha256:'other-model'}}})).toThrow(/同一版本/);
+  });
+});

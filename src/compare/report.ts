@@ -1,7 +1,8 @@
 import { flexionProxy } from '../biomechanics/knee';
 import { hipFlexionProxy, POSTURE_POLICY } from '../biomechanics/posture';
 import { PROXY_DEFINITION } from '../domain/analysis';
-import { alignedCoordinates, resolveAlignment, type Alignment, type Role } from './alignment';
+import { detectSquat } from './autoSquat';
+import { AlignmentError, angleKind, alignedCoordinates, resolveAlignment, type Alignment, type Role } from './alignment';
 import { plannedCoverage } from './coverage';
 import pkg from '../../package.json';
 import { serializeCsv } from '../export/csv';
@@ -64,6 +65,35 @@ export function compare(before: Selection, after: Selection, metric: Metric, bui
   const first = before.data.source, second = after.data.source;
   if (first.pipeline !== second.pipeline || first.pipeline === unknown || first.numPoses !== second.numPoses || first.inputSpace !== second.inputSpace)
     throw new Error(`分析管線未知或不一致。前測 ${first.pipeline}；後測 ${second.pipeline}（輸入空間與候選人數也須相符）。`);
+  const automatic = options.method === 'auto-squat';
+  if (automatic) {
+    if (!metric.startsWith('knee.') || a.space !== 'image-plane-2d' || a.method !== 'image-plane-geometry' ||
+        first.inputKind !== 'video' || second.inputKind !== 'video')
+      throw new AlignmentError('自動對齊目前需要兩份影片的同側 2D 膝角。');
+    if (first.assetSha256 === unknown || first.packageVersion === unknown ||
+        first.assetSha256 !== second.assetSha256 || first.packageVersion !== second.packageVersion ||
+        first.qcPolicyVersion === unknown || first.qcPolicyVersion !== second.qcPolicyVersion ||
+        first.replayStrategy !== second.replayStrategy || first.trackingPolicyVersion !== second.trackingPolicyVersion)
+      throw new AlignmentError('請以同一版本的模型與品質規則重新分析前後測，再使用自動對齊。');
+    if ((first.sessionId !== unknown && first.sessionId === second.sessionId) ||
+        (first.sourceSha256 !== unknown && first.sourceSha256 === second.sourceSha256))
+      throw new AlignmentError('前測與後測必須是兩次不同的錄影，不能使用同一份影片或量測。');
+    if ((['view', 'protocol'] as const).some(field => first[field] !== unknown && second[field] !== unknown && first[field] !== second[field]))
+      throw new AlignmentError('前後測的視角或動作規程不同，無法自動比較。');
+    const kind = angleKind(a.definition);
+    if (kind === 'other') throw new AlignmentError('自動對齊不支援此膝角定義。');
+    function find(selection: Selection, measurement: Descriptor, title: string) {
+      const hz = selection.data.source.samplingHz;
+      const full = { ...selection, interval: extent(selection.data) };
+      const result = detectSquat(describe(full, metric, measurement).samples, kind as 'interior' | 'flexion', typeof hz === 'number' ? hz : NaN);
+      if (!result.events) throw new AlignmentError(title + '：' + result.reason);
+      const { startMs, endMs, bottomMs } = result.events;
+      return { range: { ...selection, interval: { startMs, endMs } }, mark: { sourceTimeMs: bottomMs, confirmedBy: 'algorithm' as const } };
+    }
+    const x = find(before, a, '前測'), y = find(after, b, '後測');
+    before = x.range; after = y.range;
+    options = { method: 'auto-squat', event: { name: '自動判定的最大膝屈曲時點', before: x.mark, after: y.mark } };
+  }
   const left = describe(before, metric, a), right = describe(after, metric, b);
   const warnings: string[] = [];
   if (first.assetSha256 !== second.assetSha256 || first.packageVersion !== second.packageVersion || first.assetSha256 === unknown || first.packageVersion === unknown)
@@ -100,7 +130,7 @@ export function comparisonCsv(report: Report): string {
   const sourceFields = Object.keys(report.before.source) as (keyof ComparisonInput['source'])[];
   const header = ['comparison_schema','role','origin','comparison_app_version','comparison_build_revision',...sourceFields,'joint','side','method','measurement_space','definition','unit',
     'start_ms','end_ms','duration_ms','valid_samples','recorded_samples','valid_rate','time_gaps','max_deg','min_deg','rom_deg',
-    'change_convention','peak_change_deg','rom_change_deg','min_change_deg','alignment_method','alignment_version','axis_unit','event_name','event_source_ms','event_confirmation',
+    'change_convention','peak_change_deg','rom_change_deg','min_change_deg','alignment_method','alignment_version','axis_unit','event_name','event_source_ms','event_confirmation','detector_version',
     'coverage_basis','planned_slots','recorded_slots','planned_coverage','flexion_proxy_definition','max_flexion_proxy_deg','flexion_proxy_change_deg','warnings'];
   return serializeCsv([header, ...sides.map(role => {
     const r = report[role], s = r.stats;
@@ -108,7 +138,7 @@ export function comparisonCsv(report: Report): string {
       r.interval.startMs,r.interval.endMs,s.durationMs,s.valid,s.total,s.validRate,s.gaps,s.maxDeg,s.minDeg,s.romDeg,
       report.changeConvention,report.change.peakDeg,report.change.romDeg,report.change.minDeg,
       report.alignment.method, report.alignment.version, report.alignment.unit, report.alignment.event?.name ?? null,
-      report.alignment.event?.[role].sourceTimeMs ?? null, report.alignment.event?.[role].confirmedBy ?? null,
+      report.alignment.event?.[role].sourceTimeMs ?? null, report.alignment.event?.[role].confirmedBy ?? null, report.alignment.detector?.version ?? null,
       r.plannedCoverage.basis,r.plannedCoverage.planned,r.plannedCoverage.recorded,r.plannedCoverage.rate,
       r.flexionProxy?.definition ?? null,r.flexionProxy?.maxDeg ?? null,report.flexionProxyChangeDeg,[...report.warnings,...r.warnings].join(' ')];
   })]);
