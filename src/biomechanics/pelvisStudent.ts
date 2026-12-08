@@ -1,9 +1,10 @@
 /**
- * Drawing only (ADR-107): estimated skin-marker positions C7, PSIS L/R and ASIS L/R in video pixels, predicted from one
+ * ADR-107: estimated skin-marker positions C7, PSIS L/R and ASIS L/R in video pixels, predicted from one
  * frame of MediaPipe Pose Landmarker (Heavy) landmarks by a small network (2 hidden layers × 64, ≈14k weights).
  * Trained on projected motion-capture markers of 4 LabValidation people plus HSMR-teacher labels
  * (body-model-try/distill2, recipe "v4"). Leave-one-person-out error vs mocap ≈ 2–3 cm (side and front views of a squat);
- * not a clinical measurement and not used for any number in the app. L/R = the person's anatomical left/right.
+ * not a clinical measurement. Since ADR-108 the uploaded-video pelvic tilt change is computed from the drawn near-side
+ * PSIS→ASIS segment (src/motion/pelvicTiltPoints.ts). L/R = the person's anatomical left/right.
  */
 import type { Landmark } from '../domain/analysis';
 import type { Point } from './knee';

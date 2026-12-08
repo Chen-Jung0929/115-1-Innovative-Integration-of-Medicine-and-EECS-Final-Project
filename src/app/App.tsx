@@ -28,6 +28,7 @@ import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
 import { clampBody, pelvisAtTime, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { PelvisOverlay } from '../visualization/PelvisOverlay';
 import { loadPelvisStudent } from './studentAsset';
+import { PELVIC_POINTS_DEFINITION, sessionPointsTilt } from '../motion/pelvicTiltPoints';
 import { studentFeatures, type PelvisStudentModel } from '../biomechanics/pelvisStudent';
 import { calibrationNote, liftSession, poseAt, sessionFlexion } from '../motion/world3d';
 import { MANUAL_PITCH_RANGE, manualPitch, pitchLabel } from '../motion/devicePitch';
@@ -226,11 +227,14 @@ export function App() {
   /** ADR-107: the point model that places the drawn ASIS/PSIS/C7 (falls back to the enhancer points until loaded or if it fails). */
   const [pelvisStudent, setPelvisStudent] = useState<PelvisStudentModel | undefined>(undefined);
   useEffect(() => {
-    if (!frameSide || !pelvic || pelvisStudent) return; // preloaded with the pelvic card so the toggle text is right before it is checked
+    if (!sideIndex.size || pelvisStudent) return; // loaded with any side view: it also gives the pelvic number (ADR-108)
     let alive = true;
     loadPelvisStudent().then(m => { if (alive) setPelvisStudent(m); }, () => { /* keep the enhancer points */ });
     return () => { alive = false; };
-  }, [frameSide, pelvic, pelvisStudent]);
+  }, [sideIndex, pelvisStudent]);
+  /** ADR-108: the shown pelvic number comes from the drawn points when the point model is available, else the enhancer. */
+  const pelvicPts = useMemo(() => session && pelvic && pelvisStudent ? sessionPointsTilt(session.samples, pelvisStudent, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx, s => sideIndex.has(s.sampleIndex), pelvic) : null, [session, pelvic, pelvisStudent, sideIndex]);
+  const pelvicShown = pelvicPts ?? pelvic;
   /** Whether the drawn points on this frame come from the point model (else the enhancer fallback, no C7): the toggle text says which. */
   const pelvisFromStudent = !!pelvisStudent && !!drawn && studentFeatures(pelvisStudent, drawn.landmarks, info?.width ?? 640, info?.height ?? 360) !== null;
   const notices = useMemo(() => session ? trackingNotices(session.samples, 'video', session.metadata.sourceWidthPx, session.metadata.sourceHeightPx) : null, [session]);
@@ -338,8 +342,8 @@ export function App() {
           return <Metric key={s} name={`${sideName(s)}髖彎曲`} value={showClinicalFlexion(f)} alt={w === null ? undefined : `3D 骨架 ${w.toFixed(0)}°`} note={angle?.valid ? '站直約 0°，身體越往前折數字越大' : plainReason(angle, !!sample, trackNotice)}>
             <p>髖彎曲（站直 0°、彎曲為正、伸展為負）= 大腿偏離「肩→髖延長線」的角度；側面拍攝時依面向分正負（膝在延長線前方 = 彎曲），其他拍攝角度不分正負（= 180° − 髖角）。數值：{clinicalFlexionDetail(f)}。髖角 = 肩–髖–膝在髖的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定髖屈曲 proxy：{angle?.valid ? `${hipFlexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角）。</p><p>{qcStatus(angle, !!sample)}</p><p>3D 骨架（試驗）：{w === null ? 'N/A' : `${w.toFixed(1)}°`}（同一個肩–髖–膝角度改用 3D 骨架點計算，自訂）。3D 髖角只是近似值：MediaPipe 的髖點不是真正的髖關節中心，與 OpenCap 比對時不同受試者的偏差方向甚至相反（−14° 到 +25°），請勿當作臨床髖屈曲角。</p></Metric>;
         })}
-        {frameSide && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} />}
-        {frameSide && pelvic && <label className="compact pelvis-toggle"><input type="checkbox" checked={pelvisPoints} onChange={e => setPelvisPoints(e.target.checked)} /><span>{pelvisFromStudent ? <>在影片上畫估計的點：ASIS（髂前上棘）、PSIS（髂後上棘）與 C7（第七頸椎），<span style={{ color: '#8e6fd8' }}>淡紫色虛線圈與連線</span>。由團隊用動捕資料訓練的小模型估計（4 人驗證，誤差中位數約 2–3 公分，個別點可到 4–5 公分），不是骨頭的真實位置；骨盆前傾的數字不是用這些點算的。</> : <>在影片上畫估計的骨盆前後點：ASIS（髂前上棘）、PSIS（髂後上棘），<span style={{ color: '#8e6fd8' }}>淡紫色虛線圈與連線</span>。目前用的是較粗略的備用估計（約差 5 公分，不畫 C7），只用來看骨盆轉動，不是骨頭的真實位置。</>}</span></label>}
+        {frameSide && <PelvicMetric point={pelvicShown?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvicShown ? 'ready' : 'loading'} body={body} onBody={setBody} source={pelvicPts ? 'points' : 'enhancer'} />}
+        {frameSide && pelvic && <label className="compact pelvis-toggle"><input type="checkbox" checked={pelvisPoints} onChange={e => setPelvisPoints(e.target.checked)} /><span>{pelvisFromStudent ? <>在影片上畫估計的點：ASIS（髂前上棘）、PSIS（髂後上棘）與 C7（第七頸椎），<span style={{ color: '#8e6fd8' }}>淡紫色虛線圈與連線</span>。由團隊用動捕資料訓練的小模型估計（4 人驗證，誤差中位數約 2–3 公分，個別點可到 4–5 公分），不是骨頭的真實位置；骨盆前傾的數字就是用這兩個點的連線算的。</> : <>在影片上畫估計的骨盆前後點：ASIS（髂前上棘）、PSIS（髂後上棘），<span style={{ color: '#8e6fd8' }}>淡紫色虛線圈與連線</span>。目前用的是較粗略的備用估計（約差 5 公分，不畫 C7），只用來看骨盆轉動，不是骨頭的真實位置。</>}</span></label>}
         <Metric name="上身（軀幹）前傾" value={showAngle(sample?.posture?.final.trunkLean)} note={sample?.posture?.final.trunkLean.valid ? '0° = 上身直立' : plainReason(sample?.posture?.final.trunkLean, !!sample, trackNotice)}>
           <p>兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。</p><p>{qcStatus(sample?.posture?.final.trunkLean, !!sample)}</p></Metric>
         {sides.map(s => {
@@ -359,10 +363,10 @@ export function App() {
       {sample.search.suggestedRoi && <button className="secondary" disabled={busy||seeking} onClick={()=>{beginSelection();setDraft(sample.search!.suggestedRoi!);setDraftMode('adaptive-roi');}}>檢查搜尋建議 ROI（仍需人工 Apply）</button>}</aside>}
     <section className="card" aria-labelledby="chart-title"><div className="card-head"><h2 id="chart-title">角度曲線與匯出</h2>
       {session && <label className="compact">曲線指標<select aria-label="曲線指標" value={chartMetric} onChange={e=>setChartMetric(e.target.value as ChartMetric)}>{(Object.keys(CHART_METRICS) as ChartMetric[]).map(k=><option key={k} value={k}>{CHART_METRICS[k].label}</option>)}</select></label>}</div>
-      {session ? <><AngleChart samples={session.samples} side={side} timeMs={timeMs} metric={chartMetric} poses={poses3d} size={{ width: session.metadata.sourceWidthPx, height: session.metadata.sourceHeightPx }} pelvic={pelvic} />{chartMetric==='pelvicTilt'&&!sideIndex.size&&<p>骨盆前傾變化只在正側面拍攝的影片顯示。</p>}{chartMetric.endsWith('3d')&&!session.samples.some(s=>s.landmarks.some(p=>p.world))&&<p>這次分析沒有 3D 骨架點，請重新分析。</p>}{chartMetric!=='knee'&&chartMetric!=='knee3d'&&!session.samples.some(s=>s.posture)&&<p>此分析版本沒有姿勢指標，請重新分析。</p>}
+      {session ? <><AngleChart samples={session.samples} side={side} timeMs={timeMs} metric={chartMetric} poses={poses3d} size={{ width: session.metadata.sourceWidthPx, height: session.metadata.sourceHeightPx }} pelvic={pelvicShown} />{chartMetric==='pelvicTilt'&&!sideIndex.size&&<p>骨盆前傾變化只在正側面拍攝的影片顯示。</p>}{chartMetric.endsWith('3d')&&!session.samples.some(s=>s.landmarks.some(p=>p.world))&&<p>這次分析沒有 3D 骨架點，請重新分析。</p>}{chartMetric!=='knee'&&chartMetric!=='knee3d'&&!session.samples.some(s=>s.posture)&&<p>此分析版本沒有姿勢指標，請重新分析。</p>}
         <p className="muted small">已分析 {session.samples.length} 個取樣；每秒 {hz} 次目標取樣，不代表全部影格。可辨識的重複呈現時間已排除；無效取樣保留為曲線斷點。</p>
         <div className="actions">
-        <button className="secondary" onClick={() => downloadFile(`knee-${session.metadata.sessionId}.csv`, toCsv(session, pelvic ? { pelvic, body } : undefined), 'text/csv;charset=utf-8')}>下載 CSV</button>
+        <button className="secondary" onClick={() => downloadFile(`knee-${session.metadata.sessionId}.csv`, toCsv(session, pelvicShown ? { pelvic: pelvicShown, body, ...(pelvicPts ? { definition: PELVIC_POINTS_DEFINITION } : {}) } : undefined), 'text/csv;charset=utf-8')}>下載 CSV</button>
         <button className="secondary" onClick={() => downloadFile(`research-${session.metadata.sessionId}.json`, JSON.stringify(session, null, 2), 'application/json')}>下載研究 JSON（含 landmarks）</button>
       </div><p className="muted small">輸出含來源檔名、角度及人體特徵，請保存於受限空間，不要提交到 Public GitHub。</p></> : <p className="muted">完成分析後顯示曲線與匯出按鈕；目前沒有分析結果。</p>}
     </section>

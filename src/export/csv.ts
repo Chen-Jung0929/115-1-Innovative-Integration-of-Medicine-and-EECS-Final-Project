@@ -18,7 +18,7 @@ export function serializeCsv(rows:readonly(readonly(string|number|boolean|null)[
   return '\uFEFF'+rows.map(row=>row.map(cell).join(',')).join('\r\n')+'\r\n';
 }
 /** extras.pelvic (ADR-101, experimental): one 'pelvic_tilt_change' row per sample, value in metric_value; definition carries the body size used. */
-export function toCsv(session: Session, extras?: { pelvic: ReadonlyMap<number, PelvicPoint>; body: BodySize }): string {
+export function toCsv(session: Session, extras?: { pelvic: ReadonlyMap<number, PelvicPoint>; body: BodySize; definition?: string }): string {
   const run=session.run??session.qcReplay?.detectionRun;
   const header = ['session_id', 'source_filename', 'source_time_ms', 'requested_time_ms', 'sample_index', 'joint', 'side', 'raw_angle_deg', 'provisional_flexion_proxy_deg', 'valid', 'invalid_reason', 'angle_definition_version', 'proxy_definition_version', 'model_version', 'model_asset_sha256', 'qc_policy_version', 'schema_version', 'sampling_hz', 'selection_id', 'roi_x', 'roi_y', 'roi_width', 'roi_height', 'tracking_identity', 'tracking_reasons', 'landmark_confidence', 'anatomical_plausibility', 'temporal_continuity', 'ungated_geometric_angle_deg', 'auto_valid', 'auto_invalid_reason', 'human_label', 'human_identity_id', 'reviewer_id', 'tracking_policy_version', 'ungated_invalid_reason', 'timestamp_basis', 'decode_method', 'decode_warnings', 'roi_source', 'roi_update_reason', 'manual_keyframe_id', 'selection_revision', 'parent_session_id', 'tracking_state', 'full_frame_search_status', 'pipeline_id', 'inference_space', 'num_poses', 'source_sha256', 'comparison_id', 'selected_candidate_index', 'proposed_candidate_index', 'subject_selection_reason', 'analysis_duration_ms', 'target_reference_x', 'target_reference_y', 'target_reference_width', 'target_reference_height','subject_tracking_accepted','joint_qc_state','joint_qc_valid','joint_qc_reasons','joint_recovery_confirmations','qc_replay_strategy','metric_value','metric_unit','ungated_metric_value','clinical_flexion_deg','clinical_flexion_signed','clinical_flexion_definition_version'];
   const rows: (string | number | boolean | null)[][] = [header];
@@ -28,7 +28,7 @@ export function toCsv(session: Session, extras?: { pelvic: ReadonlyMap<number, P
     ({ joint, side, angle: final.rawAngleDeg, proxy, final, raw, auto, rawValue: raw.rawAngleDeg, angleDefinition, proxyDefinition, qc, value: final.rawAngleDeg, unit: 'deg' });
   // ADR-100: clinical signed flexion of the final (QC-gated) angle, derived from the saved landmarks; empty when invalid.
   const clinical = (s: Session['samples'][number], joint: 'knee' | 'hip', side: AnatomicalSide, final: AngleValue) => clinicalFlexion(s.landmarks, m.sourceWidthPx, m.sourceHeightPx, joint, side, final);
-  const pelvicDefinition = extras ? `${PELVIC_TILT_POLICY.definition};height_cm=${extras.body.heightCm};mass_kg=${extras.body.massKg}` : '';
+  const pelvicDefinition = !extras ? '' : extras.definition ?? `${PELVIC_TILT_POLICY.definition};height_cm=${extras.body.heightCm};mass_kg=${extras.body.massKg}`;
   const pelvicRow = (s: Session['samples'][number]): MetricRow => {
     const p = extras!.pelvic.get(s.sampleIndex);
     const v: ScalarValue = p && p.changeDeg !== null ? { valid: true, value: p.changeDeg, invalidReasons: [] } : { valid: false, value: null, invalidReasons: [p?.reason === 'not-side' ? 'unsupported-view' : p?.reason === 'baseline-pending' ? 'baseline-pending' : p?.reason === 'not-tracked' ? 'identity-uncertain' : 'missing-landmark'] };
