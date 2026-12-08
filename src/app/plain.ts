@@ -138,12 +138,13 @@ export function noticeText(cause: TrackingCause, locked: boolean, mode: NoticeMo
   return `${t.problem}：${t[mode]}`;
 }
 /** Full sentence for the "paused" banner: since when, why, what to do. */
-export function lockedBannerText(cause: TrackingCause, mode: NoticeMode, sinceMs?: number): string {
+export function lockedBannerText(cause: TrackingCause, mode: NoticeMode, sinceMs?: number, reasons: readonly string[] = []): string {
   const t = TRACKING_TEXT[cause];
   const action = cause === 'confirming' || cause === 'rejected' ? TRACKING_TEXT['lost-track'][mode] : t[mode];
   const since = sinceMs === undefined ? '' : `從 ${(sinceMs / 1000).toFixed(1)} 秒起`;
+  const pending = reasons.some(r => r === 'restart-pending-steady-single-person' || r === 'restart-pending-still-standing');
   return mode === 'video'
-    ? `${since}無法確定是同一人（${t.problem}），暫停判斷。畫面上只剩一個人、連續看清楚約 1 秒（或站直不動）後會自動重新開始一段。重拍時${action}。`
+    ? `${since}無法確定是同一人（${t.problem}），暫停判斷。${pending ? '這個取樣正在確認新追蹤段，尚未恢復。' : '這個取樣尚未恢復；畫面回框不代表系統已確認可重新追蹤。'} 可用逐格檢查查看後續；若仍未恢復，請裁出單人完整片段再分析，或重拍時${action}。`
     : `${since}無法確定是同一人（${t.problem}），暫停判斷，數字不顯示。${action}。`;
 }
 
@@ -193,6 +194,19 @@ export function createNoticeHold(mode: NoticeMode = 'video', width = 1, height =
 export function trackingNotices(samples: readonly Sample[], mode: NoticeMode = 'video', width = 1, height = 1): Map<number, TrackingNotice | null> {
   const hold = createNoticeHold(mode, width, height);
   return new Map([...samples].sort((a, b) => a.sourceTimeMs - b.sourceTimeMs).map(s => [s.sampleIndex, hold.update(s)] as const));
+}
+
+/** Display timestamps of existing automatic new-segment events, without relabeling identity. */
+export function trackingRestarts(samples: readonly Sample[]): Map<number, number> {
+  const result = new Map<number, number>();
+  let since: number | undefined;
+  for (const s of samples) {
+    if (s.tracking.state === 'MANUAL_REVIEW_REQUIRED') since = undefined;
+    if (!s.tracking.accepted || (s.review && s.review.label !== 'correct-target')) continue;
+    if (s.tracking.reasons.some(r => r === 'restart-after-steady-single-person' || r === 'restart-after-still-standing')) since = s.sourceTimeMs;
+    if (since !== undefined) result.set(s.sampleIndex, since);
+  }
+  return result;
 }
 
 /** Knee-to-toe-line values closer than this (hip widths) read as "on the line" (dead band, provisional; ADR-085). */

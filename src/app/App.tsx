@@ -32,11 +32,12 @@ import { studentFeatures, type PelvisStudentModel } from '../biomechanics/pelvis
 import { calibrationNote, liftSession, poseAt, sessionFlexion } from '../motion/world3d';
 import { MANUAL_PITCH_RANGE, manualPitch, pitchLabel } from '../motion/devicePitch';
 import { Skeleton3D } from '../visualization/Skeleton3D';
-import { clinicalFlexionDetail, kneeToeNote, kneeToeValue, lockedBannerText, plainReason, qcStatus, showAngle, showClinicalFlexion, SIGNED_FLEXION_HELP, trackingNotices, UNSIGNED_FLEXION_HELP } from './plain';
+import { clinicalFlexionDetail, kneeToeNote, kneeToeValue, lockedBannerText, plainReason, qcStatus, showAngle, showClinicalFlexion, SIGNED_FLEXION_HELP, trackingNotices, trackingRestarts, UNSIGNED_FLEXION_HELP } from './plain';
 import { frontalTimeline, type BaselineSource, type ViewChoice } from '../motion/frontalTimeline';
 import { FrontalOverlay, FrontalCuePanel, FrontalLegend, linesDrawn } from '../visualization/FrontalOverlay';
 import { CUE_POLICY } from '../motion/frontalCues';
 import { createLiveKeep, LivePanel } from './LivePanel';
+import { VideoReview } from './VideoReview';
 import { ShootingTips } from './shootingTips';
 
 export function App() {
@@ -76,6 +77,9 @@ export function App() {
   const [diagnostic,setDiagnostic]=useState(false);
   const [sampleIndex, setSampleIndex] = useState(0);
   const [chartMetric,setChartMetric]=useState<ChartMetric>('knee');
+  const [activityType, setActivityType] = useState<'unknown' | 'squat' | 'other'>('unknown');
+  const squatChecks = activityType === 'squat';
+  const displayedChartMetric = squatChecks ? chartMetric : (chartMetric === 'knee3d' ? 'knee3d' : 'knee');
   const [frontalView,setFrontalView]=useState(true);
   const [baselineSource,setBaselineSource]=useState<BaselineSource>('standing-trunk');
   const [obliqueRef,setObliqueRef]=useState(true);
@@ -108,7 +112,7 @@ export function App() {
     task.current?.abort(); uiSeek.current?.abort();
     const controller = new AbortController(); task.current = controller;
     video.current.pause();
-    sourceFile.current=file;setComparison(null);
+    sourceFile.current=file;setComparison(null);setActivityType('unknown');setChartMetric('knee');
     setSelection(null); setSelecting(false); setSession(null); setStale(false); setInfo(null); setError(''); setNotice(''); setBusy(false); setLoading(true); setTimeMs(0); setSeeking(true);
     if (url.current) URL.revokeObjectURL(url.current);
     url.current = null;
@@ -136,7 +140,9 @@ export function App() {
       },{pipeline:{id:pipeline,numPoses:pipeline==='full-frame-multi'?multiPoses:1},samplingHz:samplingHzFrom(location.search),...(sourceSha256?{sourceSha256}:{})});
       controller.signal.throwIfAborted(); if(storedSession)setHistory(h=>[...h,storedSession]);setSession({...result,analysisRevision:{...result.analysisRevision,parentSessionId:storedSession?.metadata.sessionId??null}});setStale(false);
       if (video.current && result.samples[0]) video.current.currentTime = result.samples[0].requestedTimeMs / 1000;
-      setNotice('分析完成；播放不會再次推論。可用取樣滑桿檢查每個已分析影格。');
+      const usable = result.samples.filter(s => s.left.valid || s.right.valid).length;
+      const blocked = result.samples.filter(s => s.tracking.state === 'MANUAL_REVIEW_REQUIRED').length;
+      setNotice(`分析完成；至少一側膝角有效的取樣：${usable}／${result.samples.length}，因人物追蹤停判：${blocked}。完成不代表全部影格可量測；可用取樣滑桿核對。`);
     } catch (e) { if (!controller.signal.aborted) setError(message(e)); }
     finally { if (!controller.signal.aborted) setBusy(false); }
   }
@@ -222,7 +228,7 @@ export function App() {
   const frameSide = !!sample && sideIndex.has(sample.sampleIndex);
   /** ADR-103/105: estimated ASIS/PSIS drawn on the video (default off since 12/01 醫學組 review; side view with the pelvic card only). */
   const [pelvisPoints, setPelvisPoints] = useState(false);
-  const drawPelvis = frameSide && pelvisPoints && !!pelvic && !selecting;
+  const drawPelvis = squatChecks && frameSide && pelvisPoints && !!pelvic && !selecting;
   /** ADR-107: the point model that places the drawn ASIS/PSIS/C7 (falls back to the enhancer points until loaded or if it fails). */
   const [pelvisStudent, setPelvisStudent] = useState<PelvisStudentModel | undefined>(undefined);
   useEffect(() => {
@@ -234,6 +240,8 @@ export function App() {
   /** Whether the drawn points on this frame come from the point model (else the enhancer fallback, no C7): the toggle text says which. */
   const pelvisFromStudent = !!pelvisStudent && !!drawn && studentFeatures(pelvisStudent, drawn.landmarks, info?.width ?? 640, info?.height ?? 360) !== null;
   const notices = useMemo(() => session ? trackingNotices(session.samples, 'video', session.metadata.sourceWidthPx, session.metadata.sourceHeightPx) : null, [session]);
+  const restarts = useMemo(() => session ? trackingRestarts(session.samples) : null, [session]);
+  const restartMs = sample ? restarts?.get(sample.sampleIndex) : undefined;
   const trackNotice = sample ? notices?.get(sample.sampleIndex) ?? null : null;
   // While a seek is in flight there is no sample yet: keep the last prompt instead of flashing "no result".
   const lastCue = useRef<{ frame: typeof frontalFrame; hasSample: boolean; notice: typeof trackNotice } | null>(null);
@@ -263,11 +271,16 @@ export function App() {
       {!info && <ShootingTips />}
       <div className="setup-row">
         <label className="file-pick"><span className="file-btn">選擇影片</span><span className="hint">影片檔：MP4、MOV（iPhone）、M4V、WebM（最多 500 MB、10 分鐘）</span><input type="file" accept={VIDEO_ACCEPT} disabled={busy || loading} onChange={e => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void choose(f); }} /></label>
-        <div className="actions"><button className="primary" disabled={!info || !selection || selecting || busy || loading} onClick={() => void run()}>{error === MODEL_LOAD_ERROR ? '重試分析' : session ? '重新分析' : '開始分析'}</button>{busy && <button className="secondary" onClick={cancel}>取消分析</button>}</div>
+        <div className="actions">{busy ? <button className="secondary" onClick={cancel}>取消分析</button> : <button className="primary" disabled={!info || !selection || selecting || loading} onClick={() => void run()}>{error === MODEL_LOAD_ERROR ? '重試分析' : session ? '重新分析' : '開始分析'}</button>}</div>
       </div>
       {loading && <p role="status">讀取影片中…</p>}
-      {info && <p className="file-info">{info.name} · {info.duration.toFixed(2)} 秒 · {info.width} × {info.height} 像素</p>}
-      {busy && <div role="status" className="progress"><p>{progress.phase} · {progress.done} / {progress.total || '準備中'}</p><progress max={progress.total || 1} value={progress.done} /></div>}
+      {info && <p className="file-info"><span className="file-ready" role="status">✓ 本機影片已載入</span> · {info.name} · {info.duration.toFixed(2)} 秒 · {info.width} × {info.height} 像素</p>}
+      {info && <label className="compact">影片動作<select aria-label="影片動作" value={activityType} disabled={busy} onChange={e=>setActivityType(e.target.value as typeof activityType)}>
+        <option value="unknown">未指定（基本回放）</option><option value="squat">深蹲（顯示姿勢檢查）</option><option value="other">其他（伏地挺身／坐到站等）</option>
+      </select></label>}
+      {info && !squatChecks && <p className="muted small">只提供骨架與基本膝角觀察，不套用深蹲提示；尚未提供伏地挺身或坐到站的專用評估。</p>}
+      {busy && <div role="status" className="progress"><p>{progress.phase} · {progress.done} / {progress.total || '準備中'}</p><progress aria-label="分析進度" max={progress.total || 1} value={progress.total ? progress.done : undefined} /><p className="small">可取消。準備、解碼與辨識耗時因裝置與影片而異，暫不顯示完成時間。</p></div>}
+      {info && <p className="muted small">請保持此分頁開啟。切到背景或鎖屏，瀏覽器可能暫停處理；切回後請確認進度是否繼續。重新整理或關閉分頁不保留進度，完成後請下載要留存的結果。</p>}
       {error && <p role="alert" className="error">{error}</p>}{notice && <p role="status" className="notice">{notice}</p>}
       <p className="muted">適用：單人、鏡頭固定、頭到腳完整入鏡，不需框選。目前模式：{pipeline===DEFAULT_PIPELINE.id&&selection?.correctionSource==='controlled-single-default'?'單人完整影格（主要模式）':info?`${PIPELINE_NAMES[pipeline]}（實驗設定）`:'單人完整影格（主要模式）'}。</p>
       {info && <details className="fold"><summary>怎麼拍最準</summary><ShootingTips title="" /></details>}
@@ -287,38 +300,41 @@ export function App() {
     <section className="card" aria-labelledby="review-title">
       <div className="card-head"><h2 id="review-title">動作檢查</h2>
         <div className="toolbar">
-          <label className="switch"><input type="checkbox" role="switch" checked={frontalView} onChange={e=>setFrontalView(e.target.checked)} /><span>姿勢檢查線</span></label>
-          {frontalView && <label className="compact">基準線位置<select aria-label="基準線位置" value={baselineSource} onChange={e=>setBaselineSource(e.target.value as BaselineSource)}><option value="standing-trunk">站直時的軀幹中線（預設）</option><option value="heel-midpoint">兩腳跟中點</option></select></label>}
-          {frontalView && <label className="compact">檢查方式<select aria-label="檢查方式" value={viewChoice} onChange={e=>setViewChoice(e.target.value as ViewChoice)}><option value="auto">自動判斷拍攝角度（預設）</option><option value="frontal">一律用正面檢查</option><option value="side">一律用側面檢查</option></select></label>}
-          {frontalView && viewChoice==='auto' && <label className="switch"><input type="checkbox" role="switch" checked={obliqueRef} onChange={e=>setObliqueRef(e.target.checked)} /><span>斜角也判斷（僅供參考）</span></label>}
+          {squatChecks && <label className="switch"><input type="checkbox" role="switch" checked={frontalView} onChange={e=>setFrontalView(e.target.checked)} /><span>姿勢檢查線</span></label>}
+          {squatChecks && frontalView && <label className="compact">基準線位置<select aria-label="基準線位置" value={baselineSource} onChange={e=>setBaselineSource(e.target.value as BaselineSource)}><option value="standing-trunk">站直時的軀幹中線（預設）</option><option value="heel-midpoint">兩腳跟中點</option></select></label>}
+          {squatChecks && frontalView && <label className="compact">檢查方式<select aria-label="檢查方式" value={viewChoice} onChange={e=>setViewChoice(e.target.value as ViewChoice)}><option value="auto">自動判斷拍攝角度（預設）</option><option value="frontal">一律用正面檢查</option><option value="side">一律用側面檢查</option></select></label>}
+          {squatChecks && frontalView && viewChoice==='auto' && <label className="switch"><input type="checkbox" role="switch" checked={obliqueRef} onChange={e=>setObliqueRef(e.target.checked)} /><span>斜角也判斷（僅供參考）</span></label>}
           <label className="compact">顯示側別<select value={side} onChange={e => setSide(e.target.value as typeof side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
         </div>
       </div>
-      {sample?.tracking.state==='MANUAL_REVIEW_REQUIRED'&&<aside className="banner warn">{lockedBannerText(trackNotice?.cause ?? 'lost-track', 'video', trackNotice?.sinceMs)}</aside>}
-      <div className="workspace"><div className="stage-col"><div className="video-stage"
-        style={info ? { '--source-ratio': info.width / info.height } as CSSProperties : undefined}><video ref={video} controls={!selecting} playsInline onPlay={()=>{if(selecting)video.current?.pause();}} onLoadedMetadata={e=>{e.currentTarget.defaultPlaybackRate=speed;e.currentTarget.playbackRate=speed;}} onSeeking={() => setSeeking(true)} onSeeked={() => {
+      <div className="workspace"><div className="stage-col"><VideoReview video={video} duration={info?.duration} time={timeMs / 1000} disabled={selecting}
+        onSeek={seconds => void seekPlayback(seconds)} samples={session && <label className="scrub">逐格檢查<input aria-label="已分析取樣" type="range" min={0} max={session.samples.length-1} disabled={selecting || !session.samples.length} value={sampleIndex} onChange={e => jump(Number(e.target.value))} /><span className="muted">#{sampleIndex} / {Math.max(0, session.samples.length-1)}</span></label>}>
+      <div className="video-stage"
+        style={info ? { '--source-ratio': info.width / info.height } as CSSProperties : undefined}><video ref={video} playsInline disablePictureInPicture onPlay={()=>{if(selecting)video.current?.pause();}} onLoadedMetadata={e=>{e.currentTarget.defaultPlaybackRate=speed;e.currentTarget.playbackRate=speed;}} onSeeking={() => setSeeking(true)} onSeeked={() => {
         const v = video.current;
         if (!v) return;
         // Paused/off-screen videos may throttle rVFC. The same completed seek target
         // maps to the decoded frame recorded by the analysis decoder.
         const known = session?.samples.find(s => Math.abs(s.requestedTimeMs - v.currentTime * 1000) <= 1);
         setTimeMs(known?.sourceTimeMs ?? v.currentTime * 1000); setSeeking(false);
-      }} onError={() => { if (info) { setError(`影片播放解碼失敗：${DECODE_HELP}`); setSession(null); } }} /><Overlay sample={drawn} width={info?.width ?? 640} height={info?.height ?? 360} side={side} diagnostic={diagnostic} muted={frontalView && !!session && !selecting} />
-      {frontalView && session && !selecting && <><FrontalOverlay sample={drawn} frame={frontalFrame} width={info?.width ?? 640} height={info?.height ?? 360} shoulderLabelForward={drawPelvis && pelvisFromStudent} /></>}
+      }} onError={() => { if (info) { setError(`影片播放解碼失敗：${DECODE_HELP}`); setSession(null); setInfo(null); setSelection(null); } }} /><Overlay sample={drawn} width={info?.width ?? 640} height={info?.height ?? 360} side={side} diagnostic={diagnostic} muted={squatChecks && frontalView && !!session && !selecting} />
+      {squatChecks && frontalView && session && !selecting && <><FrontalOverlay sample={drawn} frame={frontalFrame} width={info?.width ?? 640} height={info?.height ?? 360} shoulderLabelForward={drawPelvis && pelvisFromStudent} /></>}
       {drawPelvis && session && <PelvisOverlay sample={drawn} pelvis={pelvisAtTime(session.samples, pelvic!, timeMs, drawn, smoothMaxGapMs(hz))} student={pelvisStudent} width={info?.width ?? 640} height={info?.height ?? 360} />}
       {selecting && info && !seeking && <RoiSelector width={info.width} height={info.height} roi={draft} onChange={setDraft} drawNew={drawNew} onDrawEnd={()=>setDrawNew(false)} />}
       {experiments && selection && info && !selecting && <svg className="roi-border" viewBox={`0 0 ${info.width} ${info.height}`} aria-label="受測者 ROI 範圍"><rect {...(pipeline==='roi-crop'?(sample?.roi??displayedRoi(session?.samples??[],timeMs)??roiAt(selection,timeMs,info.width,info.height).roi):(sample?.targetReferenceRoi??selection.roi))} fill="none" stroke="#ffda57" strokeWidth={Math.max(2,info.width/250)} /></svg>}
       {!info && !loading && <p className="stage-empty">選擇影片後，畫面會出現在這裡</p>}</div>
-        {frontalView && session && !selecting && <FrontalCuePanel {...cue} />}
-        {frontalView && session && !selecting && linesDrawn(frontalFrame) && <FrontalLegend view={frontalFrame?.view} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={drawPelvis} />}
-        {frontalView && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">這段影片裡沒有「站直不動 1 秒」的片段，基準線改用整段影片中站得最直的幾格來定。</p>}
+      {sample?.tracking.state==='MANUAL_REVIEW_REQUIRED' && <aside className="banner warn">{lockedBannerText(trackNotice?.cause ?? 'lost-track', 'video', trackNotice?.sinceMs, sample.tracking.reasons)}</aside>}
+      {restartMs !== undefined && <aside className="banner">目前在 {(restartMs / 1000).toFixed(3)} 秒開始的新追蹤段。系統沒有證明中斷前後是同一人。</aside>}
+      </VideoReview>
+        {squatChecks && frontalView && session && !selecting && <FrontalCuePanel {...cue} />}
+        {squatChecks && frontalView && session && !selecting && linesDrawn(frontalFrame) && <FrontalLegend view={frontalFrame?.view} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={drawPelvis} />}
+        {squatChecks && frontalView && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">這段影片裡沒有「站直不動 1 秒」的片段，基準線改用整段影片中站得最直的幾格來定。</p>}
         {session && !selecting && <Skeleton3D sample={drawn} points={pose3d} note={calibrationNote(lift3d?.context)} pitchText={pitchLabel(session.cameraPitch)} uprightDeg={lift3d?.uprightDeg ?? null}>
           <label className="compact pitch-input">拍攝時手機俯角（°）<input type="number" inputMode="decimal" min={MANUAL_PITCH_RANGE.min} max={MANUAL_PITCH_RANGE.max} step={1} placeholder="未提供" disabled={session.cameraPitch?.source === 'device-orientation'}
             value={session.cameraPitch ? String(Math.round(session.cameraPitch.deg)) : ''} onChange={e => { if (!storedSession) return; const p = manualPitch(e.target.value); const { cameraPitch: _old, ...rest } = storedSession; setSession(p ? { ...rest, cameraPitch: p } : rest); }} /></label>
           <p className="muted small">影片檔沒有手機感測器資料。可在拍攝前用手機的水平儀 App 量俯角（鏡頭往下為正，0–30°）填在這裡，或改用「即時鏡頭」模式自動讀取；不填就照原本方式估計。</p>
         </Skeleton3D>}
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>
-        {session && <label className="scrub">逐格檢查<input aria-label="已分析取樣" type="range" min={0} max={session.samples.length-1} disabled={selecting} value={sampleIndex} onChange={e => jump(Number(e.target.value))} /><span className="muted">#{sampleIndex} / {session.samples.length-1}</span></label>}
         <p className="muted small">來源影格時間：{(timeMs/1000).toFixed(3)} 秒。{held ? `顯示最近的分析影格（取樣 #${held.sampleIndex}，相差 ${heldGapS.toFixed(2)} 秒；影片每秒分析 ${hz} 次）` : sample ? `對應取樣 #${sample.sampleIndex}` : '這附近沒有分析結果（可能在分析範圍外），骨架與角度不顯示。'}</p>
       </div><div className="readout">
         <div className="group"><h3 className="group-title">膝蓋</h3>{(frontalFrame?.clipView ?? frontalFrame?.view) === 'frontal' && <p className="muted small">正面拍攝會低估膝彎曲；膝角度以側面拍攝較準。</p>}{sample && sides.some(s => knee(s)?.valid) && <p className="muted small">{sides.some(s => flexOf('knee', s, knee(s))?.signed) ? SIGNED_FLEXION_HELP : UNSIGNED_FLEXION_HELP}</p>}<div className="measurements">
@@ -326,11 +342,11 @@ export function App() {
           const angle = knee(s);
           const f = flexOf('knee', s, angle);
           const w = angle?.valid ? sessionFlexion(poses3d, sample, 'knee', s) : null;
-          return <Metric key={s} name={`${sideName(s)}膝彎曲`} value={showClinicalFlexion(f)} alt={w === null ? undefined : `3D 骨架 ${w.toFixed(0)}°`} note={angle?.valid ? '站直約 0°，蹲越低數字越大' : plainReason(angle, !!sample, trackNotice)}>
+          return <Metric key={s} name={`${sideName(s)}膝彎曲`} value={showClinicalFlexion(f)} alt={w === null ? undefined : `3D 骨架 ${w.toFixed(0)}°`} note={angle?.valid ? '站直約 0°，膝彎越多數字通常越大' : plainReason(angle, !!sample, trackNotice)}>
             <p>膝彎曲（臨床習慣：站直 0°、彎曲為正、過伸為負）= 小腿偏離「大腿延長線」的角度；側面拍攝時依個案面向分正負（踝在延長線後方 = 彎曲），其他拍攝角度不分正負（= 180° − 膝角）。數值：{clinicalFlexionDetail(f)}。膝角 = 髖–膝–踝在膝蓋的夾角（影像平面，0–180°），內角：{showAngle(angle)}（研究資料仍存內角）。</p><p>暫定屈曲 proxy：{angle?.valid ? `${flexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角，不是已確認的臨床屈曲角）</p><p>Tracking Status：{qcStatus(angle, !!sample)}</p><p>有效取樣比例：{pct(s)}</p><p>3D 骨架（試驗）：{w === null ? 'N/A（這次分析沒有 3D 點，請重新分析）' : `${w.toFixed(1)}°`}。用混合式 3D 骨架（左右上下取自影片的 2D 點、前後深度取自 MediaPipe 3D 點；只有確認站直時才做站直校正）算同一個角度，比較不受拍攝角度影響。與 OpenCap 比對（2 位受試者）：整段誤差約 5–19°，站直時常多算 10–25°（為了不蓋掉真的膝蓋彎曲，站直校正最多只扣 10°），僅供比較（自訂）。</p></Metric>;
         })}
         </div></div>
-        <div className="group"><h3 className="group-title">深蹲姿勢（暫定，待物理治療師確認）</h3><div className="posture-measurements">
+        {squatChecks && <div className="group"><h3 className="group-title">深蹲姿勢（暫定，待物理治療師確認）</h3><div className="posture-measurements">
         {sides.map(s => {
           const angle = sample?.posture?.final.hip[s];
           const f = flexOf('hip', s, angle);
@@ -347,24 +363,24 @@ export function App() {
           return <Metric key={`toe-${s}`} name={`${sideName(s)}膝對腳尖線`} value={kneeToeValue(v)} warn={!!frontalFrame?.cues.some(c => c.id === `knee-${s}`)} note={v?.valid && v.value > CUE_POLICY.kneeToeHipWidths && !(((k => k ? flexionProxy(k) : null)(knee(s)) ?? 0) >= CUE_POLICY.kneeMinFlexionDeg) ? '站直時不判斷，蹲下才檢查' : kneeToeNote(v, frontalFrame?.view, !!sample, trackNotice)}>
             <p>膝蓋離「過腳尖的鉛垂線」多遠，以髖寬（兩個髖關節點的距離）為單位；+ = 膝在內側（膝蓋內夾）。標準是在線上或微外側，且左右對稱；只適用正面拍攝。</p><p>{qcStatus(v, !!sample)}</p></Metric>;
         })}
-        </div></div>
+        </div></div>}
       </div></div>
       <details className="fold"><summary>畫面上的線和數字代表什麼？</summary>
-        <p>膝、髖彎曲（大數字與曲線）採臨床習慣：站直約 0°，蹲越低越大；側面拍攝時伸直超過 0°（過伸）為負值，其他拍攝角度不分正負（= 180° − 內角）。膝角定義：髖–膝–踝於膝點的影像平面內角（0–180°）。暫定屈曲 proxy = 180° − 內角；不是已確認的臨床屈曲角。左右為人體解剖側，影片不鏡像。</p>
-        {frontalView && <p className="frontal-note">正面檢查說明：紅色直線是基準線。個案先站直、不動約 1 秒，系統以這段時間的軀幹中線（兩肩中點與兩髖中點）定出位置並固定；之後身體怎麼動線都不動，腳跟明顯移動才重新定位。也可切換成「兩腳跟中點」。斜角拍攝時也會判斷：比較接近正面就用正面檢查、比較接近側面就用側面檢查，但 2D 投影誤差大、僅供參考；可關掉「斜角也判斷（僅供參考）」。側面拍攝時，紅線改為過腳踝點的垂直線（腳踝點約在外踝前方（正側面約 2 公分），不是外踝本身），同樣在個案站直不動約 1 秒時鎖定，用來看蹲下時肩膀往前超過多少（暫定 {CUE_POLICY.sideShoulderForwardShank} 個小腿長）。「膝超過腳尖」量的是膝關節點（膝蓋中間），不是髕骨最前緣；髕骨前緣更靠前，所以實際超過得比顯示的多。黃線為目前的兩肩線、髖關節連線（兩個髖關節點，不是骨盆前上棘），白色虛線是「站直時」的肩線／髖關節連線，兩條線張開代表變歪了；藍色虛線為軀幹，綠色虛線為過腳尖的鉛垂線；偏離時變紅並出現提示。綠色骨架在此模式下會淡化。左右指個案本身的左右。提示門檻為暫定值（頭 {CUE_POLICY.headHipWidths} 個髖寬、肩 {CUE_POLICY.shoulderDeg}°、軀幹 {CUE_POLICY.trunkDeg}°、髖關節連線 {CUE_POLICY.pelvisDeg}°、膝 {CUE_POLICY.kneeToeHipWidths} 個髖寬），待治療師確認；以上正面門檻只用於正面拍攝，皆為 2D 影像平面幾何。</p>}
-        <p>姿勢指標定義：髖角 = 肩–髖–膝於髖點的影像平面內角（0–180°），暫定髖屈曲 proxy = 180° − 內角。上身（軀幹）前傾 = 兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。膝蓋對腳尖線 = 膝蓋離「過腳尖的鉛垂線」多遠，以髖寬（兩個髖關節點的距離）為單位；+ = 膝在內側（膝蓋內夾），標準是在線上或微外側，且左右對稱；只適用正面拍攝。三者都是 2D 影像平面幾何，不是經驗證的臨床角度；點位不可靠時顯示 N/A，不補值。</p>
+        <p>膝彎曲採屈曲角的顯示方式：站直約 0°，彎曲越大數字通常越大；側面拍攝時伸直超過 0°（過伸）為負值，其他拍攝角度不分正負（= 180° − 內角）。膝角定義：髖–膝–踝於膝點的影像平面內角（0–180°）。暫定屈曲 proxy = 180° − 內角；不是已確認的臨床屈曲角。左右為人體解剖側，影片不鏡像。</p>
+        {squatChecks && frontalView && <p className="frontal-note">正面檢查說明：紅色直線是基準線。個案先站直、不動約 1 秒，系統以這段時間的軀幹中線（兩肩中點與兩髖中點）定出位置並固定；之後身體怎麼動線都不動，腳跟明顯移動才重新定位。也可切換成「兩腳跟中點」。斜角拍攝時也會判斷：比較接近正面就用正面檢查、比較接近側面就用側面檢查，但 2D 投影誤差大、僅供參考；可關掉「斜角也判斷（僅供參考）」。側面拍攝時，紅線改為過腳踝點的垂直線（腳踝點約在外踝前方（正側面約 2 公分），不是外踝本身），同樣在個案站直不動約 1 秒時鎖定，用來看蹲下時肩膀往前超過多少（暫定 {CUE_POLICY.sideShoulderForwardShank} 個小腿長）。「膝超過腳尖」量的是膝關節點（膝蓋中間），不是髕骨最前緣；髕骨前緣更靠前，所以實際超過得比顯示的多。黃線為目前的兩肩線、髖關節連線（兩個髖關節點，不是骨盆前上棘），白色虛線是「站直時」的肩線／髖關節連線，兩條線張開代表變歪了；藍色虛線為軀幹，綠色虛線為過腳尖的鉛垂線；偏離時變紅並出現提示。綠色骨架在此模式下會淡化。左右指個案本身的左右。提示門檻為暫定值（頭 {CUE_POLICY.headHipWidths} 個髖寬、肩 {CUE_POLICY.shoulderDeg}°、軀幹 {CUE_POLICY.trunkDeg}°、髖關節連線 {CUE_POLICY.pelvisDeg}°、膝 {CUE_POLICY.kneeToeHipWidths} 個髖寬），待治療師確認；以上正面門檻只用於正面拍攝，皆為 2D 影像平面幾何。</p>}
+        {squatChecks && <p>姿勢指標定義：髖角 = 肩–髖–膝於髖點的影像平面內角（0–180°），暫定髖屈曲 proxy = 180° − 內角。上身（軀幹）前傾 = 兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。膝蓋對腳尖線 = 膝蓋離「過腳尖的鉛垂線」多遠，以髖寬（兩個髖關節點的距離）為單位；+ = 膝在內側（膝蓋內夾），標準是在線上或微外側，且左右對稱；只適用正面拍攝。三者都是 2D 影像平面幾何，不是經驗證的臨床角度；點位不可靠時顯示 N/A，不補值。</p>}
       </details>
     </section>
     {experiments && sample?.search && <aside className="banner">全畫面搜尋：{sample.search.status}（候選不代表確認身分）。{sample.search.error && <p>全畫面搜尋不可用，請改用 Manual Keyframes 並人工確認；本次搜尋不作身分放行依據。</p>}
       {sample.search.suggestedRoi && <button className="secondary" disabled={busy||seeking} onClick={()=>{beginSelection();setDraft(sample.search!.suggestedRoi!);setDraftMode('adaptive-roi');}}>檢查搜尋建議 ROI（仍需人工 Apply）</button>}</aside>}
     <section className="card" aria-labelledby="chart-title"><div className="card-head"><h2 id="chart-title">角度曲線與匯出</h2>
-      {session && <label className="compact">曲線指標<select aria-label="曲線指標" value={chartMetric} onChange={e=>setChartMetric(e.target.value as ChartMetric)}>{(Object.keys(CHART_METRICS) as ChartMetric[]).map(k=><option key={k} value={k}>{CHART_METRICS[k].label}</option>)}</select></label>}</div>
-      {session ? <><AngleChart samples={session.samples} side={side} timeMs={timeMs} metric={chartMetric} poses={poses3d} size={{ width: session.metadata.sourceWidthPx, height: session.metadata.sourceHeightPx }} pelvic={pelvic} />{chartMetric==='pelvicTilt'&&!sideIndex.size&&<p>骨盆前傾變化只在正側面拍攝的影片顯示。</p>}{chartMetric.endsWith('3d')&&!session.samples.some(s=>s.landmarks.some(p=>p.world))&&<p>這次分析沒有 3D 骨架點，請重新分析。</p>}{chartMetric!=='knee'&&chartMetric!=='knee3d'&&!session.samples.some(s=>s.posture)&&<p>此分析版本沒有姿勢指標，請重新分析。</p>}
+      {session && <label className="compact">曲線指標<select aria-label="曲線指標" value={displayedChartMetric} onChange={e=>setChartMetric(e.target.value as ChartMetric)}>{(Object.keys(CHART_METRICS) as ChartMetric[]).filter(k=>squatChecks || k==='knee' || k==='knee3d').map(k=><option key={k} value={k}>{CHART_METRICS[k].label}</option>)}</select></label>}</div>
+      {session ? <><AngleChart samples={session.samples} side={side} timeMs={timeMs} metric={displayedChartMetric} poses={poses3d} size={{ width: session.metadata.sourceWidthPx, height: session.metadata.sourceHeightPx }} pelvic={pelvic} />{displayedChartMetric==='pelvicTilt'&&!sideIndex.size&&<p>骨盆前傾變化只在正側面拍攝的影片顯示。</p>}{displayedChartMetric.endsWith('3d')&&!session.samples.some(s=>s.landmarks.some(p=>p.world))&&<p>這次分析沒有 3D 骨架點，請重新分析。</p>}{displayedChartMetric!=='knee'&&displayedChartMetric!=='knee3d'&&!session.samples.some(s=>s.posture)&&<p>此分析版本沒有姿勢指標，請重新分析。</p>}
         <p className="muted small">已分析 {session.samples.length} 個取樣；每秒 {hz} 次目標取樣，不代表全部影格。可辨識的重複呈現時間已排除；無效取樣保留為曲線斷點。</p>
         <div className="actions">
         <button className="secondary" onClick={() => downloadFile(`knee-${session.metadata.sessionId}.csv`, toCsv(session, pelvic ? { pelvic, body } : undefined), 'text/csv;charset=utf-8')}>下載 CSV</button>
         <button className="secondary" onClick={() => downloadFile(`research-${session.metadata.sessionId}.json`, JSON.stringify(session, null, 2), 'application/json')}>下載研究 JSON（含 landmarks）</button>
-      </div><p className="muted small">輸出含來源檔名、角度及人體特徵，請保存於受限空間，不要提交到 Public GitHub。</p></> : <p className="muted">完成分析後顯示曲線與匯出按鈕；目前沒有分析結果。</p>}
+      </div><p className="muted small">輸出含來源檔名、角度及人體特徵，請保存於受限空間，不要提交到 Public GitHub。動作選擇僅控制回放提示，不變更研究資料；不能把非深蹲影片的深蹲欄位當成評估結果。</p></> : <p className="muted">完成分析後顯示曲線與匯出按鈕；目前沒有分析結果。</p>}
     </section>
     <h2 className="section-label">進階（研究用）</h2>
     <details className="experimental" open={experiments} onToggle={e=>{setExperiments(e.currentTarget.open);if(!e.currentTarget.open)setSelecting(false);}}>

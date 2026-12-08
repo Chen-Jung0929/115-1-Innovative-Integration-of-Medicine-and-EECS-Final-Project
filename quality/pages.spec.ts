@@ -5,6 +5,7 @@ import { expectAlignedPicture, syntheticPose } from '../e2e/fixtures';
 import { verifySite } from './site';
 
 const official = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task';
+const officialLive = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
 // Generated with makeSyntheticVideo in e2e/fixtures.ts. Contains only two colour bars.
 const video = resolve('quality/fixtures/color-bars.mp4');
 
@@ -73,7 +74,8 @@ test('@smoke synthetic video retries download, renders and exports (mock inferen
 
 test('@smoke fake Chromium camera starts and releases its track (mock inference)', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'This test uses the Chromium fake camera');
-  await page.route(official, route => route.fulfill({ body: 'synthetic-model' }));
+  // Main now uses Full for camera and Heavy for uploaded files. Keep the mock camera test offline.
+  await page.route(officialLive, route => route.fulfill({ body: 'synthetic-model' }));
   await page.goto('./');
   await mockInference(page);
   await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
@@ -109,4 +111,69 @@ test('@official real Google Heavy download and MediaPipe inference on synthetic 
   expect(session.metadata.model.assetId).toBe(official);
   expect(session.metadata.model.assetSha256).toBe('64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b');
   expect(session.samples).toHaveLength(10);
+});
+
+test('@smoke enlarged review keeps the same frame and both overlays; other activities hide squat checks', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let releaseModel: () => void = () => {};
+  const waitForTest = new Promise<void>(resolve => { releaseModel = resolve; });
+  await page.route(official, async route => {
+    await waitForTest;
+    await route.fulfill({ body: 'synthetic-model' });
+  });
+  await page.goto('./');
+  await mockInference(page);
+  const input = page.getByLabel('影片檔：');
+  await input.setInputFiles({ name: 'unreadable.mp4', mimeType: 'video/mp4', buffer: Buffer.from('not a movie') });
+  await expect(page.getByRole('alert')).toContainText('無法解碼影片');
+  await expect(page.getByText('本機影片已載入')).toHaveCount(0);
+  await input.setInputFiles(video);
+  await expect(page.getByText('本機影片已載入')).toBeVisible();
+  const activity = page.getByLabel('影片動作', { exact: true });
+  await expect(activity).toHaveValue('unknown');
+  await activity.selectOption('other');
+  await page.getByRole('button', { name: '開始分析', exact: true }).click();
+  try {
+    await expect(page.getByRole('button', { name: '取消分析', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '開始分析', exact: true })).toHaveCount(0);
+  } finally { releaseModel(); }
+  await expect(page.getByText('分析完成；', { exact: false })).toContainText('至少一側膝角有效');
+  await expect(page.locator('.frontal-layer')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: /深蹲姿勢/ })).toHaveCount(0);
+  await expect(page.getByLabel('曲線指標')).not.toContainText('髖');
+  await activity.selectOption('squat');
+  await expect(page.getByRole('heading', { name: /深蹲姿勢/ })).toBeVisible();
+  const stage = page.locator('.video-stage:visible');
+  const pixels = (selector: string) => stage.locator(selector).evaluate((canvas: HTMLCanvasElement) =>
+    canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data.some((v, i) => i % 4 === 3 && v > 0));
+  await expect.poll(() => pixels('.overlay')).toBe(true);
+  await expect.poll(() => pixels('.frontal-layer')).toBe(true);
+  const media = await stage.locator('video').elementHandle();
+  const t = await media!.evaluate((node: HTMLVideoElement) => node.currentTime);
+  await page.getByRole('button', { name: '放大檢查（含疊圖）' }).click();
+  const dialog = page.getByRole('dialog', { name: '放大影片檢查' });
+  await expect(dialog).toBeVisible();
+  expect(await dialog.locator('video').evaluate((node, original) => node === original, media)).toBe(true);
+  expect(await media!.evaluate(node => (node as HTMLVideoElement).currentTime)).toBe(t);
+  await expect.poll(() => pixels('.overlay')).toBe(true);
+  await expect.poll(() => pixels('.frontal-layer')).toBe(true);
+  await expectAlignedPicture(stage, 320 / 180);
+  const scrub = dialog.getByRole('slider', { name: '已分析取樣' });
+  await scrub.fill('5');
+  await expect.poll(() => media!.evaluate(node => (node as HTMLVideoElement).currentTime)).toBeCloseTo(0.5, 2);
+  await expect.poll(() => pixels('.overlay')).toBe(true);
+  await expect.poll(() => pixels('.frontal-layer')).toBe(true);
+  await scrub.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '放大檢查（含疊圖）' })).toBeFocused();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('button', { name: '放大檢查（含疊圖）' }).click();
+  await expectAlignedPicture(stage, 320 / 180);
+  await expect.poll(() => pixels('.overlay')).toBe(true);
+  await expect.poll(() => pixels('.frontal-layer')).toBe(true);
+  await dialog.getByRole('button', { name: '退出放大檢查' }).click();
+  await activity.selectOption('other');
+  await expect(page.locator('.frontal-layer')).toHaveCount(0);
+  await input.setInputFiles(video);
+  await expect(activity).toHaveValue('unknown');
 });
