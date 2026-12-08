@@ -50,6 +50,16 @@ describe('session 3D poses', () => {
     expect(groundForDisplay(undefined)).toBeUndefined();
     expect(floating[27]![1]).toBeCloseTo(pose[27]![1] - 0.4, 9); // input untouched
   });
+  it('a lying clip is turned so a hand and a foot both touch the floor, angles unchanged (ADR-108)', () => {
+    const pose = liftSession([at(0)], 640, 480).poses.get(0)!;
+    // Lay the standing pose down (head toward −x) and tilt it so the feet float 30 cm above the hands.
+    const lying = pose.map(p => { const x = p[1], y = -p[0]; return [x, y - 0.3 * (x + 1) / 2, p[2]] as Vec3; });
+    const shown = groundForDisplay(lying, true)!;
+    const low = (ids: number[]) => Math.max(...ids.map(i => shown[i]![1]));
+    expect(low([15, 16, 17, 18, 19, 20, 21, 22])).toBeCloseTo(low([27, 28, 29, 30, 31, 32]), 4);
+    expect(Math.max(...shown.map(p => p[1]))).toBeCloseTo(0, 9);
+    for (const joint of ['knee', 'hip'] as const) for (const side of ['left', 'right'] as const) expect(flexion3D(shown, joint, side)).toBeCloseTo(flexion3D(lying, joint, side)!, 4);
+  });
 
   it('turns a clip upright from its standing frames with one rigid rotation (ADR-094)', () => {
     const pose = liftSession([at(0)], 640, 480).poses.get(0)!;

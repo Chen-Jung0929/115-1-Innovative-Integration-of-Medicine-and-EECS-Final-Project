@@ -75,13 +75,42 @@ const HEEL_TOE = [[29, 31], [30, 32]] as const;
  * is a pure translation, so every angle is unchanged; the pelvis still moves relative to the feet (a squat
  * still goes down and back). Jumps are not shown.
  */
-export function groundForDisplay(pose: readonly Vec3[] | undefined): Vec3[] | undefined {
+export function groundForDisplay(pose: readonly Vec3[] | undefined, lying = false): Vec3[] | undefined {
   if (!pose || pose.length < 33 || !FEET.every(i => pose[i]?.every(Number.isFinite))) return pose ? pose.map(p => [...p] as Vec3) : undefined;
-  const flat = pose.map(p => [...p] as Vec3);
+  let flat = pose.map(p => [...p] as Vec3);
   for (const [h, t] of HEEL_TOE) { const y = Math.max(flat[h]![1], flat[t]![1]); flat[h]![1] = y; flat[t]![1] = y; } // y down: max = lower
-  const floor = Math.max(...FEET.map(i => flat[i]![1]));
-  const x = (flat[27]![0] + flat[28]![0]) / 2, z = (flat[27]![2] + flat[28]![2]) / 2;
+  // A clip judged as lying (push-up etc., decided once per clip so the view does not jump, ADR-108): turn the
+  // body so the lowest hand point and the lowest foot point are level, then centre the whole body. The model's
+  // depth for a body lying down is poor; without this the feet hung in the air and one arm held the body up.
+  if (lying) flat = levelHandsAndFeet(flat);
+  const valid = flat.filter(p => p.every(Number.isFinite));
+  // Upright: feet on the floor and the ankle midpoint at the grid centre (ADR-093). Lying: lowest point on the floor.
+  const floor = lying ? Math.max(...valid.map(p => p[1])) : Math.max(...FEET.map(i => flat[i]![1]));
+  const xs = valid.map(p => p[0]), zs = valid.map(p => p[2]);
+  const x = lying ? (Math.min(...xs) + Math.max(...xs)) / 2 : (flat[27]![0] + flat[28]![0]) / 2;
+  const z = lying ? (Math.min(...zs) + Math.max(...zs)) / 2 : (flat[27]![2] + flat[28]![2]) / 2;
   return flat.map(p => [p[0] - x, p[1] - floor, p[2] - z] as Vec3);
+}
+
+const HANDS = [15, 16, 17, 18, 19, 20, 21, 22];
+/** Rotate (about a horizontal axis through the hand point) so the lowest hand and lowest foot point share one height. */
+function levelHandsAndFeet(pose: Vec3[]): Vec3[] {
+  const lowest = (ids: number[]) => ids.map(i => pose[i]).filter((p): p is Vec3 => !!p && p.every(Number.isFinite)).sort((a, b) => b[1] - a[1])[0];
+  const hand = lowest(HANDS), foot = lowest(FEET);
+  if (!hand || !foot) return pose;
+  const v: Vec3 = [foot[0] - hand[0], foot[1] - hand[1], foot[2] - hand[2]];
+  const horiz = Math.hypot(v[0], v[2]);
+  if (horiz < 1e-6) return pose;
+  const angle = -Math.atan2(v[1], horiz); // tilt that brings the foot to the hand's height
+  // Axis = horizontal direction perpendicular to the hand→foot line.
+  const k: Vec3 = [-v[2] / horiz, 0, v[0] / horiz];
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return pose.map(p => {
+    const r: Vec3 = [p[0] - hand[0], p[1] - hand[1], p[2] - hand[2]];
+    const kxr: Vec3 = [k[1] * r[2] - k[2] * r[1], k[2] * r[0] - k[0] * r[2], k[0] * r[1] - k[1] * r[0]];
+    const kd = k[0] * r[0] + k[1] * r[1] + k[2] * r[2];
+    return [0, 1, 2].map(i => hand[i]! + r[i]! * c + kxr[i]! * s + k[i]! * kd * (1 - c)) as Vec3;
+  });
 }
 
 /** 3D flexion for one sample, or null when it has no lifted pose. */

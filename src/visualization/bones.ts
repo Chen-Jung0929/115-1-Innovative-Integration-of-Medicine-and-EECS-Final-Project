@@ -60,14 +60,17 @@ export async function createBones(scene: THREE.Scene, baseUrl: string): Promise<
     const midSh = p(11).clone().add(p(12)).multiplyScalar(0.5);
     // MediaPipe hip points sit wider than the joint centres, so size the pelvis from thigh length.
     const thighScale = (p(24).distanceTo(p(26)) / (seg.femur_r?.L ?? 1) + p(23).distanceTo(p(25)) / (seg.femur_l?.L ?? 1)) / 2;
-    place('pelvis', midHip, basis(up, right), thighScale);
+    // Pelvis follows the trunk (not world up), so a body lying down does not get a standing pelvis.
+    place('pelvis', midHip, basis(midSh.clone().sub(midHip), right), thighScale);
     limb('torso', midSh, midHip, shRight);
     for (const [s, hip, knee, ank, heel, toe, sh, el, wr] of [['r', 24, 26, 28, 30, 32, 12, 14, 16], ['l', 23, 25, 27, 29, 31, 11, 13, 15]] as const) {
       const legAxis = hingeAxis(p(hip), p(knee), p(ank), right);
       limb(`femur_${s}`, p(hip), p(knee), legAxis);
       const shin = limb(`tibia_${s}`, p(knee), p(ank), legAxis);
       const fwd = unit(p(toe).clone().sub(p(heel)));
-      const footRight = new THREE.Vector3().crossVectors(fwd, up).normalize();
+      // Foot "up" from the shin, not world up: on tiptoe or lying down the foot turns with the leg.
+      const shinUp = unit(p(knee).clone().sub(p(ank)));
+      const footRight = new THREE.Vector3().crossVectors(fwd, Math.abs(shinUp.dot(fwd)) > 0.95 ? up : shinUp).normalize();
       const footUp = new THREE.Vector3().crossVectors(footRight, fwd);
       place(`foot_${s}`, p(ank), basis(footUp, footRight), shin);
       const armAxis = hingeAxis(p(sh), p(el), p(wr), shRight);
@@ -77,6 +80,8 @@ export async function createBones(scene: THREE.Scene, baseUrl: string): Promise<
     // The landmarks already stand on y = 0 (ADR-093), but the foot meshes sit up to ~11 cm higher or lower than
     // the heel/toe landmarks; lift the whole group so the lowest foot-mesh point touches the floor.
     let low = Infinity;
+    // Feet only: the forearm mesh carries the hand bones pointing straight on from the wrist, so in a push-up the
+    // fingers would lift the whole body (the landmarks are already levelled for lying clips, ADR-108).
     for (const s of ['foot_l', 'foot_r']) {
       const m = seg[s]?.mesh; if (!m) continue;
       const pos = m.geometry.attributes.position as THREE.BufferAttribute;

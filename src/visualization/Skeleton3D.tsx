@@ -29,9 +29,15 @@ function footShadow(pts: readonly Vec3[], side: 'left' | 'right') {
   return { cx, cz, angle: Math.atan2(dz, dx), half: Math.max(0.08, len / 2 + 0.04), width: 0.07 };
 }
 
-export function Skeleton3D({ sample, points: rawPoints, note, pitchText, uprightDeg, children }: { sample: Sample | undefined; points: Vec3[] | undefined; note?: string | null; pitchText?: string | null; uprightDeg?: number | null; children?: ReactNode }) {
+export function Skeleton3D({ sample, points: rawPoints, note, pitchText, uprightDeg, lying = false, children }: { sample: Sample | undefined; points: Vec3[] | undefined; note?: string | null; pitchText?: string | null; uprightDeg?: number | null; lying?: boolean; children?: ReactNode }) {
   // Feet on the grid, body at the grid centre every frame (ADR-093); angles are translation-free.
-  const points = useMemo(() => groundForDisplay(rawPoints), [rawPoints]);
+  const points = useMemo(() => groundForDisplay(rawPoints, lying), [rawPoints, lying]);
+  /** Camera aim height (m): fixed for an upright body (a squat reads as going down); a lying clip (decided once per clip) is aimed at its middle. */
+  const aimY = useMemo(() => {
+    if (!points || !lying) return AIM_Y;
+    const ys = points.filter(p => p.every(Number.isFinite)).map(p => -p[1]);
+    return ys.length ? Math.max(0.1, (Math.min(...ys) + Math.max(...ys)) / 2) : AIM_Y;
+  }, [points, lying]);
   const ref = useRef<HTMLCanvasElement>(null);
   const gl = useRef<HTMLCanvasElement>(null);
   const labels = useRef<HTMLDivElement>(null);
@@ -51,7 +57,7 @@ export function Skeleton3D({ sample, points: rawPoints, note, pitchText, upright
     if (!ready || (mode === 'bones' && bonesReady)) return;
     const y0 = yaw * Math.PI / 180, p0 = pitch * Math.PI / 180;
     const pts = points!, floorY = 0;
-    const scale = H * 0.82 / 1.75, cx = W / 2, cy = H / 2 + AIM_Y * scale;
+    const scale = H * (lying ? 1.05 : 0.82) / 1.75, cx = W / 2, cy = H / 2 + aimY * scale;
     const proj = (x: number, y: number, z: number) => {
       const rx = x * Math.cos(y0) + z * Math.sin(y0), rz = -x * Math.sin(y0) + z * Math.cos(y0);
       const ry = y * Math.cos(p0) - rz * Math.sin(p0), dz = y * Math.sin(p0) + rz * Math.cos(p0);
@@ -66,7 +72,7 @@ export function Skeleton3D({ sample, points: rawPoints, note, pitchText, upright
     }
     ctx.fillStyle = 'rgba(0,0,0,.25)';
     for (const side of ['left', 'right'] as const) {
-      if (!FOOT_IDX[side].every(i => pts[i]?.every(Number.isFinite))) continue;
+      if (lying || !FOOT_IDX[side].every(i => pts[i]?.every(Number.isFinite))) continue;
       const f = footShadow(pts, side), c = Math.cos(f.angle), sn = Math.sin(f.angle);
       ctx.beginPath();
       for (let k = 0; k <= 24; k++) { const u = Math.cos(k / 24 * 2 * Math.PI) * f.half, v = Math.sin(k / 24 * 2 * Math.PI) * f.width, q = proj(f.cx + u * c - v * sn, floorY, f.cz + u * sn + v * c); if (k) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); }
@@ -82,7 +88,7 @@ export function Skeleton3D({ sample, points: rawPoints, note, pitchText, upright
     const head = P[0]; if (head) { ctx.fillStyle = MID; ctx.beginPath(); ctx.arc(head.x, head.y, 9, 0, 2 * Math.PI); ctx.fill(); }
     for (const i of [11, 12, 23, 24, 25, 26, 27, 28]) { const q = P[i]; if (q) { ctx.fillStyle = '#fff'; ctx.strokeStyle = '#1c1c1e'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(q.x, q.y, 4, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); } }
     ctx.font = '600 13px system-ui, sans-serif'; ctx.textBaseline = 'middle';
-    for (const [side, i, dir] of [['left', 25, 1], ['right', 26, -1]] as const) {
+    for (const [side, i, dir] of lying ? [] : [['left', 25, 1], ['right', 26, -1]] as const) {
       const f = flexion3D(pts, 'knee', side), q = P[i];
       if (f === null || !q) continue;
       const text = `${side === 'left' ? '左' : '右'}膝 ${Math.round(f)}°`;
@@ -90,7 +96,7 @@ export function Skeleton3D({ sample, points: rawPoints, note, pitchText, upright
       ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.beginPath(); ctx.roundRect(x, y, tw, 20, 10); ctx.fill();
       ctx.textAlign = 'left'; ctx.fillStyle = side === 'left' ? LEFT : RIGHT; ctx.fillText(text, x + 6, y + 10);
     }
-  }, [points, ready, yaw, pitch, mode, bonesReady]);
+  }, [points, ready, yaw, pitch, mode, bonesReady, aimY, lying]);
   // Bone meshes (WebGL). Falls back to the line drawing when WebGL or the mesh files are unavailable.
   useEffect(() => {
     const c = gl.current; if (!c) return;
@@ -115,29 +121,36 @@ export function Skeleton3D({ sample, points: rawPoints, note, pitchText, upright
     const P = points?.map(toThree);
     const ok = ready && P && [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32].every(i => P[i]);
     t.bones.group.visible = !!ok; t.grid.visible = !!ok;
-    const target = new THREE.Vector3(0, AIM_Y, 0);
+    const target = new THREE.Vector3(0, aimY, 0);
     if (ok) t.bones.update(P as THREE.Vector3[]);
     t.shadows.forEach((m, k) => {
       const side = k ? 'right' : 'left';
-      m.visible = !!ok && FOOT_IDX[side].every(i => points![i]?.every(Number.isFinite)); if (!m.visible) return;
+      m.visible = !!ok && !lying && FOOT_IDX[side].every(i => points![i]?.every(Number.isFinite)); if (!m.visible) return;
       // Lifted pose → three.js flips y and z, so the floor ellipse uses x and −z.
       const f = footShadow(points!, side);
       m.position.set(f.cx, 0.002, -f.cz); m.rotation.set(-Math.PI / 2, f.angle, 0); m.scale.set(f.half, f.width, 1);
     });
-    const y0 = yaw * Math.PI / 180, p0 = pitch * Math.PI / 180, d = 4.6;
+    const y0 = yaw * Math.PI / 180, p0 = pitch * Math.PI / 180, d = lying ? 3.6 : 4.6; // closer for a low, lying body
     t.camera.position.set(target.x + d * Math.sin(y0) * Math.cos(p0), target.y + d * Math.sin(p0), target.z + d * Math.cos(y0) * Math.cos(p0));
     t.camera.lookAt(target);
     t.renderer.render(t.scene, t.camera);
-    if (!ok || !box) return;
+    // Knee labels only for upright clips: on a body lying down they covered the skeleton (phone test 12/6).
+    if (!ok || !box || lying) return;
+    const placed: { x: number; y: number }[] = [];
     for (const [side, i] of [['left', 25], ['right', 26]] as const) {
       const f = flexion3D(points, 'knee', side); if (f === null) continue;
       const v = (P![i] as THREE.Vector3).clone().add(t.bones.group.position).project(t.camera);
+      let x = (v.x + 1) / 2 * 100, y = (1 - v.y) / 2 * 100;
+      // Keep labels inside the picture and off each other (phone test 12/6: labels covered the skeleton / left the frame).
+      if (x < 2 || x > 98 || y < 4 || y > 96) continue;
+      if (placed.some(p => Math.abs(p.y - y) < 7 && Math.abs(p.x - x) < 30)) y = Math.min(96, placed[0]!.y + 8);
+      placed.push({ x, y });
       const el = document.createElement('span');
       el.className = `skeleton3d-label ${side}`; el.textContent = `${side === 'left' ? '左' : '右'}膝 ${Math.round(f)}°`;
-      el.style.left = `${(v.x + 1) / 2 * 100}%`; el.style.top = `${(1 - v.y) / 2 * 100}%`;
+      el.style.left = `${x}%`; el.style.top = `${y}%`;
       box.append(el);
     }
-  }, [points, ready, yaw, pitch, mode, bonesReady]);
+  }, [points, ready, yaw, pitch, mode, bonesReady, aimY, lying]);
   const down = (e: PointerEvent<HTMLCanvasElement>) => { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, yaw, pitch }; };
   const move = (e: PointerEvent<HTMLCanvasElement>) => {
     const d = drag.current; if (!d) return;

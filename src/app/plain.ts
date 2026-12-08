@@ -75,8 +75,10 @@ export const clinicalFlexionDetail = (f: ClinicalFlexion | null | undefined): st
  * Tracked samples can still carry a non-blocking framing hint (head or feet cut off), shown next to the
  * posture prompts and instead of "stand still" when the cut feet keep the baseline from locking.
  */
-export type TrackingCause = 'rejected' | 'others' | 'teleport' | 'no-person' | 'too-close' | 'head-cut' | 'feet-cut' | 'side-cut' | 'unclear' | 'lost-track' | 'confirming';
+export type TrackingCause = 'rejected' | 'others' | 'teleport' | 'no-person' | 'too-close' | 'head-cut' | 'feet-cut' | 'side-cut' | 'unclear' | 'lost-track' | 'confirming' | 'returning';
 export type NoticeMode = 'video' | 'live';
+/** What lifts a pause automatically (identity.ts: steady single person ~1 s, or standing still), in plain words. */
+const RESTART_RULE = '畫面中只有一個人、穩定入鏡約 1 秒（或站直不動）就會自動接回';
 interface CauseText { problem: string; video: string; live: string }
 export const TRACKING_TEXT: Record<TrackingCause, CauseText> = {
   'rejected': { problem: '已標記為不是個案', video: '這一格不判斷', live: '這一格不判斷' },
@@ -90,6 +92,8 @@ export const TRACKING_TEXT: Record<TrackingCause, CauseText> = {
   'unclear': { problem: '看不清楚身體', video: '光線要足、軀幹別被遮住', live: '光線要足、軀幹別被遮住' },
   'lost-track': { problem: '追蹤中斷', video: '個案需一直留在畫面內', live: '請一直留在畫面內' },
   'confirming': { problem: '無法確認是同一人', video: '這一格暫不判斷', live: '請稍停一下' },
+  // During a pause, once a whole person is visible again (phone test 12/6: the old text kept saying "no person").
+  'returning': { problem: '重新確認個案中', video: '穩定入鏡 1 秒就接回', live: '穩定入鏡 1 秒就接回' },
 };
 /** Landmarks this close to the frame edge (normalized) count as cut by the edge. */
 const EDGE = 0.02;
@@ -140,25 +144,36 @@ export function noticeText(cause: TrackingCause, locked: boolean, mode: NoticeMo
 /** Full sentence for the "paused" banner: since when, why, what to do. */
 export function lockedBannerText(cause: TrackingCause, mode: NoticeMode, sinceMs?: number): string {
   const t = TRACKING_TEXT[cause];
-  const action = cause === 'confirming' || cause === 'rejected' ? TRACKING_TEXT['lost-track'][mode] : t[mode];
   const since = sinceMs === undefined ? '' : `從 ${(sinceMs / 1000).toFixed(1)} 秒起`;
+  if (cause === 'returning') return `${since}暫停判斷。正在重新確認個案：${RESTART_RULE}。`;
+  const action = cause === 'confirming' || cause === 'rejected' ? TRACKING_TEXT['lost-track'][mode] : t[mode];
   return mode === 'video'
-    ? `${since}無法確定是同一人（${t.problem}），暫停判斷。畫面上只剩一個人、連續看清楚約 1 秒（或站直不動）後會自動重新開始一段。重拍時${action}。`
-    : `${since}無法確定是同一人（${t.problem}），暫停判斷，數字不顯示。${action}。`;
+    ? `${since}暫停判斷（${t.problem}）。${RESTART_RULE}。重拍時${action}。`
+    : `${since}暫停判斷（${t.problem}），數字不顯示。${action}。`;
+}
+/** Source times where a pause ended and judging started again (new segment), for the "已接回" note. */
+export function resumeTimes(samples: readonly Pick<Sample, 'tracking' | 'sourceTimeMs'>[]): number[] {
+  const out: number[] = [];
+  let paused = false;
+  for (const s of [...samples].sort((a, b) => a.sourceTimeMs - b.sourceTimeMs)) {
+    if (s.tracking.state === 'MANUAL_REVIEW_REQUIRED') paused = true;
+    else if (paused && s.tracking.accepted) { out.push(s.sourceTimeMs); paused = false; }
+  }
+  return out;
 }
 
 /**
  * A notice must not flicker at the sampling rate (tracking-notice-hold-v1): a blocking notice appears at
  * once on an untracked sample (never claim "OK" for a frame we could not check), but a DIFFERENT notice,
- * or going back to none, is adopted only after it lasted NOTICE_HOLD_MS. During an identity lock the cause
- * shown when it started is kept until the lock clears.
+ * or going back to none, is adopted only after it lasted NOTICE_HOLD_MS. During an identity lock the start
+ * time is kept; the cause follows what is seen now (framing problem, or 're-checking' once a person is back).
  */
 export const NOTICE_HOLD_MS = 500;
 /** Causal (past-only) hold, shared by uploaded videos and the live camera. */
 export function createNoticeHold(mode: NoticeMode = 'video', width = 1, height = 1) {
   let shown: TrackingNotice | null = null;
   let pending = null as { key: string; since: number } | null;
-  let frozen: { cause: TrackingCause; since: number } | null = null;
+  let frozen: { cause: TrackingCause; since: number; gone: boolean } | null = null;
   return {
     update(s: Pick<Sample, 'landmarks' | 'tracking' | 'review' | 'sourceTimeMs'>): TrackingNotice | null {
       const locked = s.tracking.state === 'MANUAL_REVIEW_REQUIRED';
@@ -168,8 +183,13 @@ export function createNoticeHold(mode: NoticeMode = 'video', width = 1, height =
       if (rejected || !s.tracking.accepted) {
         let cause = trackingCause(s, width, height);
         if (locked && !rejected) {
-          frozen ??= { cause: shown && shown.cause !== 'confirming' ? shown.cause : cause === 'confirming' ? 'lost-track' : cause, since: s.sourceTimeMs };
-          cause = frozen.cause;
+          frozen ??= { cause: shown && shown.cause !== 'confirming' ? shown.cause : cause === 'confirming' ? 'lost-track' : cause, since: s.sourceTimeMs, gone: false };
+          const identityOnly = cause === 'confirming' || cause === 'lost-track';
+          if (!identityOnly) frozen.gone = true;
+          // Uploaded video (it resumes by itself): once the person was gone or cut off during this pause and a whole
+          // person is visible again, say it is re-checking instead of repeating "no person" (phone test 12/6). A framing
+          // problem seen now is shown as it is. Otherwise (and always in live mode) keep the cause that started the pause.
+          cause = identityOnly ? (mode === 'video' && frozen.gone && s.landmarks.length ? 'returning' : frozen.cause) : (mode === 'video' ? cause : frozen.cause);
         }
         const isLock = locked && !rejected;
         raw = { cause, blocking: true, locked: isLock, ...(isLock ? { sinceMs: frozen!.since } : {}), text: noticeText(cause, isLock, mode) };

@@ -50,7 +50,7 @@ export function liveStatus(sample: Sample | undefined, notice?: TrackingNotice |
   if (!sample) return '等待畫面中的人…';
   const t = sample.tracking;
   const cause = notice?.cause ?? (t.accepted ? null : trackingCause(sample));
-  if (t.state === 'MANUAL_REVIEW_REQUIRED') return `這一段已結束：${TRACKING_TEXT[cause === 'confirming' || !cause ? 'lost-track' : cause].problem}。`;
+  if (t.state === 'MANUAL_REVIEW_REQUIRED') return `這一段已結束：${TRACKING_TEXT[cause === 'confirming' || cause === 'returning' || !cause ? 'lost-track' : cause].problem}。`;
   // Reasons come from src/app/plain.ts and are held ≥ 0.5 s there, so the line does not flicker.
   if (notice) return notice.text;
   if (cause) return noticeText(cause, false, 'live');
@@ -294,7 +294,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     if (next.tracking.state === 'MANUAL_REVIEW_REQUIRED') {
       // The locked segment is never unlocked; it is saved as-is and the next one starts only after a fresh ready check.
       endSegment(); enterWaiting();
-      const why = held && held.cause !== 'confirming' ? TRACKING_TEXT[held.cause].problem : TRACKING_TEXT['lost-track'].problem;
+      const why = held && held.cause !== 'confirming' && held.cause !== 'returning' ? TRACKING_TEXT[held.cause].problem : TRACKING_TEXT['lost-track'].problem;
       setNotice(`${why}，這一段已結束並保存在下方。站回畫面中不動，會自動開始新的一段。`);
       return;
     }

@@ -13,7 +13,7 @@ describe('plain-language measurement status', () => {
   });
 });
 
-import { framingHint, kneeToeNote, kneeToeValue, lockedBannerText, noticeText, trackingCause, trackingNotices, NOTICE_HOLD_MS, TRACKING_TEXT, type TrackingCause } from './plain';
+import { framingHint, kneeToeNote, kneeToeValue, lockedBannerText, noticeText, resumeTimes, trackingCause, trackingNotices, NOTICE_HOLD_MS, TRACKING_TEXT, type TrackingCause } from './plain';
 import { accepted, humanPose, makeSample } from '../test/fixtures';
 import type { Landmark } from '../domain/analysis';
 import type { TrackingQuality } from '../domain/tracking';
@@ -48,7 +48,8 @@ describe('why the person was not tracked (tracking-notice-v1)', () => {
     expect(noticeText('others', false, 'live')).toBe('畫面有其他人：只留個案一人入鏡');
     expect(noticeText('head-cut', true, 'video')).toBe('頭沒有完整入鏡，暫停判斷');
     expect(noticeText('confirming', false, 'video')).toBe('無法確認是同一人：這一格暫不判斷');
-    expect(lockedBannerText('head-cut', 'video', 2200)).toBe('從 2.2 秒起無法確定是同一人（頭沒有完整入鏡），暫停判斷。畫面上只剩一個人、連續看清楚約 1 秒（或站直不動）後會自動重新開始一段。重拍時手機往後移，讓頭入鏡。');
+    expect(lockedBannerText('head-cut', 'video', 2200)).toBe('從 2.2 秒起暫停判斷（頭沒有完整入鏡）。畫面中只有一個人、穩定入鏡約 1 秒（或站直不動）就會自動接回。重拍時手機往後移，讓頭入鏡。');
+    expect(lockedBannerText('returning', 'video', 4000)).toBe('從 4.0 秒起暫停判斷。正在重新確認個案：畫面中只有一個人、穩定入鏡約 1 秒（或站直不動）就會自動接回。');
   });
   it('never blames other people or blocking unless that is what happened, and shows no codes', () => {
     for (const c of Object.keys(TRACKING_TEXT) as TrackingCause[]) {
@@ -82,12 +83,24 @@ describe('why the person was not tracked (tracking-notice-v1)', () => {
     const fresh = trackingNotices([ok(0, 0), untracked(head, {}, 100, 1)]);
     expect(fresh.get(0)).toBeNull(); expect(fresh.get(1)?.cause).toBe('head-cut');
   });
-  it('keeps the cause that led to an identity lock for the rest of the video', () => {
+  it('keeps the start time of a pause, and says it is re-checking once a whole person is back (not "no person")', () => {
     const head = moved([[0, { y: -0.05 }], [11, { y: 0 }]]);
     const lock = { state: 'MANUAL_REVIEW_REQUIRED' as const, reasons: ['identity-observation-gap-exceeded', 'manual-reselection-required'] };
-    const n = trackingNotices([untracked(head, {}, 0, 0), untracked(head, {}, 700, 1), untracked(humanPose(), lock, 800, 2), untracked(head, lock, 900, 3), untracked(humanPose(), lock, 3000, 4)]);
+    const n = trackingNotices([untracked(head, {}, 0, 0), untracked(head, {}, 700, 1), untracked(head, lock, 800, 2), untracked(head, lock, 900, 3), untracked(humanPose(), lock, 3000, 4), untracked(humanPose(), lock, 3600, 5)]);
     expect(n.get(2)).toEqual({ cause: 'head-cut', blocking: true, locked: true, sinceMs: 800, text: '頭沒有完整入鏡，暫停判斷' });
-    expect(n.get(4)?.text).toBe('頭沒有完整入鏡，暫停判斷');
+    expect(n.get(4)?.text).toBe('頭沒有完整入鏡，暫停判斷'); // held 500 ms against flicker
+    expect(n.get(5)).toEqual({ cause: 'returning', blocking: true, locked: true, sinceMs: 800, text: '重新確認個案中，暫停判斷' });
+    const empty = trackingNotices([untracked([], {}, 0, 0), untracked([], lock, 700, 1), untracked([], lock, 2000, 2)]);
+    expect(empty.get(2)?.cause).toBe('no-person');
+    // A pause that starts while the person is in view keeps its reason; live mode never says "re-checking" (it does not resume).
+    const inView = trackingNotices([untracked(head, {}, 0, 0), untracked(humanPose(), lock, 700, 1), untracked(humanPose(), lock, 2000, 2)]);
+    expect(inView.get(2)?.cause).toBe('head-cut');
+    const live = trackingNotices([untracked(head, {}, 0, 0), untracked(head, lock, 700, 1), untracked(humanPose(), lock, 2000, 2), untracked(humanPose(), lock, 2600, 3)], 'live');
+    expect(live.get(3)?.cause).toBe('head-cut');
+  });
+  it('lists where a pause ended', () => {
+    const t = (state: 'TRACKING' | 'MANUAL_REVIEW_REQUIRED', accepted: boolean, ms: number) => { const s = makeSample({ sourceTimeMs: ms }); return { ...s, tracking: { ...s.tracking, state, accepted } }; };
+    expect(resumeTimes([t('TRACKING', true, 0), t('MANUAL_REVIEW_REQUIRED', false, 100), t('MANUAL_REVIEW_REQUIRED', false, 200), t('TRACKING', true, 300), t('TRACKING', true, 400)])).toEqual([300]);
   });
 });
 
