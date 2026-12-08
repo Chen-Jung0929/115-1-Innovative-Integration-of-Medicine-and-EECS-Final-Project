@@ -6,8 +6,8 @@
 </style></head><body><main>
 <header><div class="eyebrow">桌面原型 · 單次深蹲 · BB v0.1</div><h1>同一個動作階段，兩個視角</h1><p>各選一支正面與側面原片，在每支標出<b>開始下蹲、最低點、回到站姿</b>。拖動共同進度，程式會把兩邊跳到對應階段。可用原片播放列找標記，也可微移 0.05 秒。</p><p class="hint">只在本機讀檔。不是同一時刻同步、角度融合或臨床量測。只選一次完整深蹲；無法辨認事件時不要強行對齊。</p></header>
 <div class="grid">
-<section><h2>正面影片</h2><label>選擇正面原片 <input id="file0" type="file" accept="video/*,.mov,.m4v"></label><video id="video0" controls muted playsinline></video><p class="file-status" id="fileStatus0">尚未選檔</p><div class="row" id="marks0"></div><p class="stamp measure" id="time0">—</p></section>
-<section><h2>側面影片</h2><label>選擇側面原片 <input id="file1" type="file" accept="video/*,.mov,.m4v"></label><video id="video1" controls muted playsinline></video><p class="file-status" id="fileStatus1">尚未選檔</p><div class="row" id="marks1"></div><p class="stamp measure" id="time1">—</p></section>
+<section><h2>正面影片</h2><label>選擇正面原片 <input id="file0" type="file" accept="video/*,.mov,.m4v"></label><video id="video0" controls muted playsinline preload="auto"></video><p class="file-status" id="fileStatus0">尚未選檔</p><div class="row" id="marks0"></div><p class="stamp measure" id="time0">—</p></section>
+<section><h2>側面影片</h2><label>選擇側面原片 <input id="file1" type="file" accept="video/*,.mov,.m4v"></label><video id="video1" controls muted playsinline preload="auto"></video><p class="file-status" id="fileStatus1">尚未選檔</p><div class="row" id="marks1"></div><p class="stamp measure" id="time1">—</p></section>
 </div>
 <section class="sync"><h2>共同動作進度</h2><div class="bar"><input id="phase" aria-label="共同動作進度" type="range" min="0" max="100" value="0" step=".25" disabled><output id="progress" for="phase">0%</output></div>
 <div class="row"><button id="start" disabled>0% 開始</button><button id="bottom" disabled>50% 最低點</button><button id="end" disabled>100% 站回</button><button id="step" disabled>逐步預覽</button><button id="edit">回原片調整標記</button></div>
@@ -30,7 +30,7 @@ function phaseTime(percent, anchors, duration) {
 const el=id=>document.getElementById(id), phase=el("phase"), progress=el("progress"), state=el("state");
 const labels=["開始下蹲","最低點","回到站姿"];
 let timer=null, mode="edit", desired=null;
-const slots=[0,1].map(i=>({i,v:el("video"+i),file:el("file"+i),status:el("fileStatus"+i),time:el("time"+i),bar:el("marks"+i),a:[null,null,null],url:null,ready:false,error:false,buttons:[]}));
+const slots=[0,1].map(i=>({i,v:el("video"+i),file:el("file"+i),status:el("fileStatus"+i),time:el("time"+i),bar:el("marks"+i),a:[null,null,null],url:null,ready:false,error:false,loadTimeout:null,buttons:[]}));
 const ready=()=>slots.every(s=>s.ready&&!s.error&&validAnchors(s.a,s.v.duration));
 function stop(){if(timer!==null){clearInterval(timer);timer=null;} el("step").textContent="逐步預覽";}
 function syncUi(){
@@ -75,6 +75,10 @@ function go(p){
 }
 function edit(){stop();mode="edit";desired=null;syncUi();}
 function button(host,label,action){const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=action;host.append(b);return b;}
+function clearLoadTimeout(s){if(s.loadTimeout!==null){clearTimeout(s.loadTimeout);s.loadTimeout=null;}}
+function mediaError(s,message){
+  clearLoadTimeout(s);s.error=true;s.ready=false;s.v.pause();s.status.textContent=message;edit();
+}
 for(const s of slots){
   s.buttons = labels.map((label,i)=>button(s.bar,label,()=>{
     s.v.pause();
@@ -88,17 +92,24 @@ for(const s of slots){
   s.file.onchange=()=>{
     const file=s.file.files?.[0];if(!file)return;
     s.file.value="";
-    edit();s.v.pause();s.ready=false;s.error=false;s.a=[null,null,null];
+    clearLoadTimeout(s);edit();s.v.pause();s.ready=false;s.error=false;s.a=[null,null,null];
     const previous=s.url;s.url=URL.createObjectURL(file);
-    s.v.src=s.url;s.v.load();if(previous)URL.revokeObjectURL(previous);
-    s.status.textContent="正在讀取影片…";syncUi();
+    const source=s.url;
+    s.loadTimeout=setTimeout(()=>{
+      if(s.url===source&&!s.ready)mediaError(s,"讀不到影片畫面。請試 H.264 編碼的 MP4。");
+    },12000);
+    s.v.src=source;s.v.load();if(previous)URL.revokeObjectURL(previous);
+    s.status.textContent="正在讀取影片畫面…";syncUi();
   };
-  s.v.addEventListener("loadedmetadata",()=>{
-    s.ready=Number.isFinite(s.v.duration)&&s.v.duration>0;
-    s.status.textContent=s.ready?"可標記 · 片長 "+s.v.duration.toFixed(2)+" 秒":"無法取得有效片長，請試另一個檔案。";
+  s.v.addEventListener("loadeddata",()=>{
+    if(!s.url||s.v.currentSrc!==s.url||s.error)return;
+    s.ready=Number.isFinite(s.v.duration)&&s.v.duration>0&&s.v.videoWidth>0&&s.v.videoHeight>0;
+    if(!s.ready){mediaError(s,"沒有可顯示的影片畫面。請試 H.264 編碼的 MP4。");return;}
+    clearLoadTimeout(s);
+    s.status.textContent="可標記 · 片長 "+s.v.duration.toFixed(2)+" 秒";
     syncUi();
   });
-  s.v.addEventListener("error",()=>{s.error=true;s.ready=false;s.status.textContent="瀏覽器無法播放此檔。請試 H.264 編碼的 MP4。";edit();});
+  s.v.addEventListener("error",()=>{if(s.url)mediaError(s,"瀏覽器無法播放此檔。請試 H.264 編碼的 MP4。");});
   s.v.addEventListener("play",edit);
   s.v.addEventListener("seeked",()=>draw());
   s.v.addEventListener("timeupdate",syncUi);
@@ -118,6 +129,6 @@ el("step").onclick=()=>{
     go(next);if(next===100)stop();
   },140);
 };
-window.addEventListener("pagehide",e=>{if(!e.persisted){stop();slots.forEach(s=>s.url&&URL.revokeObjectURL(s.url));}});
+window.addEventListener("pagehide",e=>{if(!e.persisted){stop();slots.forEach(s=>{clearLoadTimeout(s);if(s.url)URL.revokeObjectURL(s.url);});}});
 syncUi();
 </script></body></html>

@@ -46,3 +46,45 @@ test('@smoke phase review plays local video and maps different event timestamps'
   expect(external).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+// One second of generated PCM silence. Decodable media with a duration, but no video frames.
+function audioOnlyWav(): Buffer {
+  const samples = 8000;
+  const buffer = Buffer.alloc(44 + samples, 128);
+  buffer.write('RIFF', 0);
+  buffer.writeUInt32LE(buffer.length - 8, 4);
+  buffer.write('WAVEfmt ', 8);
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(samples, 24);
+  buffer.writeUInt32LE(samples, 28);
+  buffer.writeUInt16LE(1, 32);
+  buffer.writeUInt16LE(8, 34);
+  buffer.write('data', 36);
+  buffer.writeUInt32LE(samples, 40);
+  return buffer;
+}
+
+test('@smoke phase review blocks audio-only media and recovers on replacing it', async ({ page }) => {
+  await page.goto('./squat-video-align.html');
+  const input = page.locator('#file0');
+  const media = page.locator('#video0');
+  const status = page.locator('#fileStatus0');
+  const marker = page.locator('#marks0').getByRole('button', { name: '開始下蹲' });
+  const progress = page.getByRole('slider', { name: '共同動作進度' });
+  await input.setInputFiles({ name: 'audio-only.wav', mimeType: 'audio/wav', buffer: audioOnlyWav() });
+
+  await expect.poll(() => media.evaluate(node => {
+    const clip = node as HTMLVideoElement;
+    return [clip.duration, clip.videoWidth, clip.videoHeight];
+  })).toEqual([1, 0, 0]);
+  await expect(marker).toBeDisabled();
+  await expect(progress).toBeDisabled();
+  await expect(status).toContainText('H.264');
+
+  await input.setInputFiles(video);
+  await expect(marker).toBeEnabled();
+  await expect(status).toContainText('可標記');
+  await expect(progress).toBeDisabled();
+});
