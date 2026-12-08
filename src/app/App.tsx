@@ -1,3 +1,7 @@
+import { AnalysisProgress } from './AnalysisProgress';
+import { durationLabel } from './analysisTiming';
+import { ComparePanel } from '../compare/ComparePanel';
+import { useRecentMeasurements } from '../compare/useRecentMeasurements';
 import {fullFrameSelection} from '../input/singleSubject';
 import {DEFAULT_PIPELINE,PIPELINE_NAMES,type PipelineId} from '../domain/pipeline';
 import {comparePipelines,sha256File} from '../motion/compare';
@@ -80,9 +84,11 @@ export function App() {
   const [baselineSource,setBaselineSource]=useState<BaselineSource>('standing-trunk');
   const [obliqueRef,setObliqueRef]=useState(true);
   const [viewChoice,setViewChoice]=useState<ViewChoice>('auto');
-  const [mode, setMode] = useState<'video' | 'camera'>('video');
   /** Optional body size for the experimental pelvic tilt change (ADR-101); shared by video and camera. */
   const [body, setBody] = useState<BodySize>(() => clampBody({}));
+  const [mode, setMode] = useState<'video' | 'camera' | 'compare'>('video');
+  const { recent, notice: comparisonNotice, remember } = useRecentMeasurements();
+  useEffect(() => { if (storedSession) remember(storedSession); }, [storedSession, remember]);
   // A recorded live segment sent to the upload view (ADR-092) is analyzed as soon as it has loaded.
   const autoRun=useRef(false);
   // Saved live segments and recordings outlive the camera page, so a trip to the upload view does not clear them.
@@ -128,6 +134,7 @@ export function App() {
     if (!url.current || !info || !selection) return;
     task.current?.abort(); uiSeek.current?.abort();
     const controller = new AbortController(); task.current = controller;
+    const started = performance.now();
     video.current?.pause(); setError(''); setNotice(''); setBusy(true); setProgress({ done: 0, total: 0, phase: '正在準備姿態辨識功能' }); setSampleIndex(0);
     try {
       const sourceSha256=sourceFile.current?await sha256File(sourceFile.current):undefined;controller.signal.throwIfAborted();
@@ -136,14 +143,14 @@ export function App() {
       },{pipeline:{id:pipeline,numPoses:pipeline==='full-frame-multi'?multiPoses:1},samplingHz:samplingHzFrom(location.search),...(sourceSha256?{sourceSha256}:{})});
       controller.signal.throwIfAborted(); if(storedSession)setHistory(h=>[...h,storedSession]);setSession({...result,analysisRevision:{...result.analysisRevision,parentSessionId:storedSession?.metadata.sessionId??null}});setStale(false);
       if (video.current && result.samples[0]) video.current.currentTime = result.samples[0].requestedTimeMs / 1000;
-      setNotice('分析完成；播放不會再次推論。可用取樣滑桿檢查每個已分析影格。');
+      setNotice(`分析完成；本次用時 ${durationLabel((performance.now()-started)/1000)}。播放不會再次推論。可用取樣滑桿檢查每個已分析影格。`);
     } catch (e) { if (!controller.signal.aborted) setError(message(e)); }
     finally { if (!controller.signal.aborted) setBusy(false); }
   }
   async function runComparison(){
     if(!url.current||!sourceFile.current||!selection)return;
     task.current?.abort();uiSeek.current?.abort();const controller=new AbortController();task.current=controller;
-    video.current?.pause();setBusy(true);setError('');setNotice('');
+    video.current?.pause();setBusy(true);setError('');setNotice('');setProgress({done:0,total:0,phase:'準備管線比較'});
     try{
       const bundle=await comparePipelines(url.current,sourceFile.current,model,true,selection,multiPoses,controller.signal,(done,total,phase)=>{if(!controller.signal.aborted)setProgress({done,total,phase});},undefined,samplingHzFrom(location.search));
       controller.signal.throwIfAborted();setComparison(bundle);
@@ -251,23 +258,27 @@ export function App() {
 
   return <div className="app">
     <header className="topbar"><div className="brand"><p className="eyebrow">臺大 115-1 醫學電資創意整合專題</p><h1>關節動作分析研究工作台</h1><p>影像只在這台裝置上處理，不會上傳</p></div>
-      <div className="segmented" role="group" aria-label="輸入來源">
+      <div className="segmented" role="group" aria-label="工作模式">
         <button aria-pressed={mode==='video'} onClick={()=>setMode('video')}>上傳影片</button>
         <button aria-pressed={mode==='camera'} disabled={busy||loading||selecting} onClick={()=>{video.current?.pause();setMode('camera');}}>即時鏡頭</button>
+        <button aria-pressed={mode==='compare'} disabled={busy||loading||selecting} onClick={() => {
+          video.current?.pause(); setMode('compare');
+        }}>前後測比較</button>
       </div>
     </header>
     <main>
-    {mode==='camera' && <LivePanel keep={liveKeep.current} model={model} side={side} onSide={setSide} body={body} onBody={setBody} disabled={busy||loading} onFullAnalysis={file=>{setMode('video');autoRun.current=true;void choose(file);}} />}
+    {mode==='camera' && <LivePanel onSaveSession={remember} body={body} onBody={setBody} keep={liveKeep.current} model={model} side={side} onSide={setSide} disabled={busy||loading} onFullAnalysis={file=>{setMode('video');autoRun.current=true;void choose(file);}} />}
+    <ComparePanel active={mode === 'compare'} recent={recent} notice={comparisonNotice}/>
     <div hidden={mode!=='video'}>
     <section className="card setup" aria-labelledby="input-title"><h2 id="input-title">選擇影片</h2>
       {!info && <ShootingTips />}
       <div className="setup-row">
         <label className="file-pick"><span className="file-btn">選擇影片</span><span className="hint">影片檔：MP4、MOV（iPhone）、M4V、WebM（最多 500 MB、10 分鐘）</span><input type="file" accept={VIDEO_ACCEPT} disabled={busy || loading} onChange={e => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void choose(f); }} /></label>
-        <div className="actions"><button className="primary" disabled={!info || !selection || selecting || busy || loading} onClick={() => void run()}>{error === MODEL_LOAD_ERROR ? '重試分析' : session ? '重新分析' : '開始分析'}</button>{busy && <button className="secondary" onClick={cancel}>取消分析</button>}</div>
+        <div className="actions">{busy ? <button className="secondary" onClick={cancel}>取消分析</button> : <button className="primary" disabled={!info || !selection || selecting || loading} onClick={() => void run()}>{error === MODEL_LOAD_ERROR ? '重試分析' : session ? '重新分析' : '開始分析'}</button>}</div>
       </div>
       {loading && <p role="status">讀取影片中…</p>}
       {info && <p className="file-info">{info.name} · {info.duration.toFixed(2)} 秒 · {info.width} × {info.height} 像素</p>}
-      {busy && <div role="status" className="progress"><p>{progress.phase} · {progress.done} / {progress.total || '準備中'}</p><progress max={progress.total || 1} value={progress.done} /></div>}
+      {busy && <AnalysisProgress phase={progress.phase} done={progress.done} total={progress.total}/>}
       {error && <p role="alert" className="error">{error}</p>}{notice && <p role="status" className="notice">{notice}</p>}
       <p className="muted">適用：單人、鏡頭固定、頭到腳完整入鏡，不需框選。目前模式：{pipeline===DEFAULT_PIPELINE.id&&selection?.correctionSource==='controlled-single-default'?'單人完整影格（主要模式）':info?`${PIPELINE_NAMES[pipeline]}（實驗設定）`:'單人完整影格（主要模式）'}。</p>
       {info && <details className="fold"><summary>怎麼拍最準</summary><ShootingTips title="" /></details>}
