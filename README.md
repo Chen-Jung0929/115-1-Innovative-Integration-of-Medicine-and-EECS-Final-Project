@@ -316,3 +316,9 @@ npm run test:smoke
 ```
 
 `npm run test:official` 可單獨測試真實模型；`npm run preview` 可開啟相同建置。跨瀏覽器指令、實測時間與人工驗收步驟見[第 23 輪驗證紀錄](docs/updates/iteration-23.md)。
+
+## 實驗性工具：正面／側面深蹲對齊
+
+[正／側面影片對齊頁](https://chen-jung0929.github.io/115-1-Innovative-Integration-of-Medicine-and-EECS-Final-Project/squat-video-align.html)（本機建置可開啟同一站台下的 `squat-video-align.html`）。各選一支原片並分別標記「開始下蹲、最低點、回到站姿」，再用共用進度條查看對應動作階段。影片全程留在瀏覽器，不更動原有量測、研究 JSON 或 Compare。這是視覺對照，不是同步採集或臨床驗證。詳見[本輪紀錄](docs/updates/iteration-30-video-phase-review.md)。
+
+桌面試用建議使用 H.264 編碼的 MP4。讀不到畫面時不會開放標記；可直接換檔重試。
