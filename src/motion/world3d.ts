@@ -138,6 +138,48 @@ export function groundForDisplay(pose: readonly Vec3[] | undefined): Vec3[] | un
   return flat.map(p => [p[0] - x, p[1] - floor, p[2] - z] as Vec3);
 }
 
+/** Hip, knee, ankle and the foot points (ankle, heel, toe) of each leg. */
+const LEG = { left: { hip: 23, knee: 25, ankle: 27, foot: [27, 29, 31] }, right: { hip: 24, knee: 26, ankle: 28, foot: [28, 30, 32] } } as const;
+export interface LegLength { thigh: number; shank: number }
+const dist = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)]! : NaN; };
+
+/**
+ * Display only (ADR-109 follow-up): median thigh and shank length of the leg NEAR the camera over the clip, or
+ * null. In side-view clips the occluded far leg comes out ~10% shorter and its foot floats ~10 cm above the
+ * floor (50 public-dataset side squats); legs differ by only 1–2 cm in real people, so the viewer redraws it at
+ * the near leg’s length with `matchLegLength`.
+ */
+export function nearLegLength(poses: SessionPoses | null | undefined, far: 'left' | 'right' | null | undefined): LegLength | null {
+  if (!poses || !far) return null;
+  const n = LEG[far === 'left' ? 'right' : 'left'], th: number[] = [], sh: number[] = [];
+  for (const p of poses.values()) {
+    const h = p[n.hip], k = p[n.knee], a = p[n.ankle];
+    if (!h || !k || !a || ![...h, ...k, ...a].every(Number.isFinite)) continue;
+    th.push(dist(h, k)); sh.push(dist(k, a));
+  }
+  return th.length ? { thigh: median(th), shank: median(sh) } : null;
+}
+
+/**
+ * Display only: the far leg rescaled to `len`, keeping the hip and the thigh and shank directions (so every
+ * knee/hip angle is unchanged) and moving the foot with the ankle. Returns a copy; the input is not changed.
+ */
+export function matchLegLength(pose: readonly Vec3[] | undefined, far: 'left' | 'right', len: LegLength): Vec3[] | undefined {
+  if (!pose) return undefined;
+  const g = LEG[far], out = pose.map(p => p ? [...p] as Vec3 : p);
+  const h = pose[g.hip], k = pose[g.knee], a = pose[g.ankle];
+  if (!h || !k || !a || !(len.thigh > 0 && len.shank > 0)) return out;
+  const t = dist(h, k), s = dist(k, a);
+  if (!(t > 1e-6 && s > 1e-6)) return out;
+  const knee = [0, 1, 2].map(i => h[i]! + (k[i]! - h[i]!) / t * len.thigh) as Vec3;
+  const ankle = [0, 1, 2].map(i => knee[i]! + (a[i]! - k[i]!) / s * len.shank) as Vec3;
+  const d = [0, 1, 2].map(i => ankle[i]! - a[i]!);
+  out[g.knee] = knee;
+  for (const i of g.foot) { const q = pose[i]; if (q) out[i] = [q[0] + d[0]!, q[1] + d[1]!, q[2] + d[2]!]; }
+  return out;
+}
+
 /** 3D flexion for one sample, or null when it has no lifted pose. */
 export function sessionFlexion(poses: SessionPoses | null | undefined, sample: Sample | undefined, joint: 'knee' | 'hip', side: 'left' | 'right'): number | null {
   return sample && poses ? flexion3D(poses.get(sample.sampleIndex), joint, side) : null;
