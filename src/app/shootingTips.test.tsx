@@ -11,6 +11,12 @@ describe('filming tips (ADR-098)', () => {
     const all = SHOOTING_TIPS.map(t => t.text).join('');
     for (const w of ['SOMA', 'Panni', 'Tayko', '文獻', '講義', 'et al', '%']) expect(all).not.toContain(w);
   });
+  it('shares the optional foot-position tip with upload and live views', () => {
+    for (const html of [renderToStaticMarkup(<ShootingTips />), renderToStaticMarkup(<ShootingTips ids={LIVE_TIP_IDS} />)]) {
+      expect(html).toContain('腳尖可自然朝前，不必勉強');
+      expect(html).toContain('若不是要比較腳尖方向');
+    }
+  });
   it('a subset can be shown', () => {
     const html = renderToStaticMarkup(<ShootingTips ids={LIVE_TIP_IDS} />);
     expect(html).not.toContain('從正面拍'); expect(html).toContain('正側面');
