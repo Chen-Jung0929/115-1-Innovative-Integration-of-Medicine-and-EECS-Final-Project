@@ -3,7 +3,7 @@ import type { Sample } from '../domain/analysis';
 import * as THREE from 'three';
 import { flexion3D, type Vec3 } from '../biomechanics/lift3d';
 import { createBones, type Bones } from './bones';
-import { groundForDisplay } from '../motion/world3d';
+import { groundForDisplay, matchLegLength, type LegLength } from '../motion/world3d';
 
 const W = 480, H = 360;
 const BONES: [number, number][] = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 29], [29, 31], [27, 31], [28, 30], [30, 32], [28, 32]];
@@ -31,9 +31,10 @@ function footShadow(pts: readonly Vec3[], side: 'left' | 'right') {
   return { cx, cz, angle: Math.atan2(dz, dx), half: Math.max(0.08, len / 2 + 0.04), width: 0.07 };
 }
 
-export function Skeleton3D({ sample, points: rawPoints, note, pitchText, uprightDeg, supportDeg, farSide, children }: { sample: Sample | undefined; points: Vec3[] | undefined; note?: string | null; pitchText?: string | null; uprightDeg?: number | null; supportDeg?: number | null; farSide?: 'left' | 'right' | null; children?: ReactNode }) {
+export function Skeleton3D({ sample, points: rawPoints, note, pitchText, uprightDeg, supportDeg, farSide, farLegLength, children }: { sample: Sample | undefined; points: Vec3[] | undefined; note?: string | null; pitchText?: string | null; uprightDeg?: number | null; supportDeg?: number | null; farSide?: 'left' | 'right' | null; farLegLength?: LegLength | null; children?: ReactNode }) {
   // Feet on the grid, body at the grid centre every frame (ADR-093); angles are translation-free.
-  const points = useMemo(() => groundForDisplay(rawPoints), [rawPoints]);
+  // The occluded far leg is redrawn at the near leg’s length (directions kept, so angles are unchanged).
+  const points = useMemo(() => groundForDisplay(farSide && farLegLength ? matchLegLength(rawPoints, farSide, farLegLength) : rawPoints), [rawPoints, farSide, farLegLength]);
   const ref = useRef<HTMLCanvasElement>(null);
   const gl = useRef<HTMLCanvasElement>(null);
   const labels = useRef<HTMLDivElement>(null);
@@ -165,7 +166,7 @@ export function Skeleton3D({ sample, points: rawPoints, note, pitchText, upright
     {pitchText && <p className="muted small">{pitchText}，已用來把骨架轉正。</p>}
     {supportDeg !== null && supportDeg !== undefined && <p className="muted small">身體有部分穿到地板下（趴、躺的動作常見），已把整段骨架轉 {Math.round(supportDeg)}° 讓身體不穿過地板；角度數字不受影響。</p>}
     {uprightDeg !== null && uprightDeg !== undefined && <p className="muted small">已用站直的畫面把骨架轉正（修正 {Math.round(uprightDeg)}°），角度數字不受影響。如果個案站直時本來就駝背或前傾，這裡會被畫成直立。</p>}
-    {farSide && <p className="muted small">這段是從側面拍的，{farSide === 'left' ? '左' : '右'}腳和{farSide === 'left' ? '左' : '右'}手被身體擋住，位置多半是模型猜的（常常不準），所以畫成半透明；它的膝角只供參考，請看靠近鏡頭那一側。</p>}
+    {farSide && <p className="muted small">這段是從側面拍的，{farSide === 'left' ? '左' : '右'}腳和{farSide === 'left' ? '左' : '右'}手被身體擋住，位置多半是模型猜的（常常不準），所以畫成半透明，腿長也改成和靠近鏡頭那隻腳一樣（只改長度、不改彎曲角度）；它的膝角只供參考，請看靠近鏡頭那一側。</p>}
     {note && <p className="muted small">{note}</p>}
     <p className="muted small">拖曳可旋轉。藍色 = 個案左側、橘色 = 右側。骨頭模型取自 OpenSim（只用來顯示，長度依個案縮放）。骨架的左右上下位置跟著影片，前後深度是模型估計的，腳踩在地板格線上；要做站直校正，請在開始或結束時站穩約 1 秒。{pitchText || (uprightDeg !== null && uprightDeg !== undefined) ? '' : '沒有鏡頭俯角時，手機若上下傾斜，整副骨架會跟著前後傾。'}僅供參考。</p>
   </div>;
