@@ -12,6 +12,8 @@ export interface SessionLift {
   poses: SessionPoses; context: LiftContext | null;
   /** Degrees the whole clip was turned to stand upright from its standing frames (ADR-094), or null when not applied. */
   uprightDeg: number | null;
+  /** Degrees the clip was tilted so no body point goes under the floor (support-tilt-v2), or null. */
+  supportDeg?: number | null;
 }
 const mid = (P: readonly Vec3[], a: number, b: number): Vec3 => [(P[a]![0] + P[b]![0]) / 2, (P[a]![1] + P[b]![1]) / 2, (P[a]![2] + P[b]![2]) / 2];
 /** Most extended frames: ankle-to-shoulder length ≥ this share of the clip's 95th percentile. */
@@ -39,6 +41,55 @@ export function uprightRotation(poses: readonly Vec3[][]): { rotation: number[];
   if (!(deg <= UPRIGHT_MAX_DEG)) return null;
   return { rotation: rotationToUp([x, y, z]), deg };
 }
+/** Body points that must not go through the floor (nose, shoulders, elbows, wrists, hips, knees). */
+const SUPPORT_BODY = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26];
+/** Largest tilt the support check may apply (自訂). */
+const SUPPORT_MAX_DEG = 40;
+/** Only act when the body goes this far below the feet's floor (m, 自訂)… */
+const SUPPORT_MIN_PENETRATION = 0.03;
+/** …in at least this share of the frames: a lying / plank clip, not a few noisy frames of a toe touch (自訂). */
+const SUPPORT_MIN_SHARE = 0.2;
+const SUPPORT_POINTS = [...SUPPORT_BODY, 27, 28, 29, 30, 31, 32];
+/** Per frame: height of the lowest body point relative to the feet's floor (m, + = under the floor). */
+function lowest(poses: readonly Vec3[][], m: number[] | null): number[] {
+  return poses.map(P0 => {
+    const y = (i: number) => m ? m[3]! * P0[i]![0] + m[4]! * P0[i]![1] + m[5]! * P0[i]![2] : P0[i]![1];
+    const floor = Math.max(...[27, 28, 29, 30, 31, 32].map(y)); // y down
+    return Math.max(...SUPPORT_BODY.map(y)) - floor;
+  });
+}
+const tilt = (pitchDeg: number, rollDeg: number): number[] => { // Rz(roll) · Rx(pitch), proper rotation
+  const a = pitchDeg * Math.PI / 180, b = rollDeg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+  return [cb, -sb * ca, sb * sa, sb, cb * ca, -cb * sa, 0, sa, ca];
+};
+/**
+ * Floor support for lying poses (support-tilt-v2, ADR-109, 自訂). The lift's "up" comes from the world model;
+ * in a push-up or plank it is often tilted 5–40°, so the head and hands were drawn up to 40 cm under the floor
+ * the feet stand on. Acts only when the body is under that floor by > 3 cm in ≥ 20 % of frames (standing clips
+ * never are) and the clip had no standing frames to turn upright (a mixed stand-then-plank clip is left alone).
+ * Then the whole clip is turned by the tilt (≤ 40°, pitch and roll grid search) that brings the lowest body
+ * point (in a plank: the hands) closest to the floor on average — penalising floating as much as sinking, so a
+ * few bad frames do not lift the hands off the floor everywhere. One rigid rotation: every 3D angle is unchanged.
+ */
+export function supportTilt(poses: readonly Vec3[][]): { rotation: number[]; deg: number } | null {
+  if (poses.length < 3) return null;
+  const sample = poses.length > 120 ? poses.filter((_, i) => i % Math.ceil(poses.length / 120) === 0) : poses;
+  const pts = sample.map(P => P.map((p, i) => SUPPORT_POINTS.includes(i) ? p : [0, 0, 0] as Vec3));
+  const under = lowest(pts, null);
+  if (under.filter(d => d > SUPPORT_MIN_PENETRATION).length < SUPPORT_MIN_SHARE * under.length) return null;
+  const score = (a: number, b: number) => { const d = lowest(pts, tilt(a, b)); return d.reduce((s, x) => s + x * x, 0) / d.length + 1e-3 * ((a * Math.PI / 180) ** 2 + (b * Math.PI / 180) ** 2); };
+  let best = { a: 0, b: 0, c: score(0, 0) };
+  for (let a = -SUPPORT_MAX_DEG; a <= SUPPORT_MAX_DEG; a += 4) for (let b = -SUPPORT_MAX_DEG; b <= SUPPORT_MAX_DEG; b += 4) {
+    if (Math.hypot(a, b) > SUPPORT_MAX_DEG) continue;
+    const c = score(a, b); if (c < best.c) best = { a, b, c };
+  }
+  for (const step of [2, 1, 0.5]) for (let a = best.a - 2 * step; a <= best.a + 2 * step; a += step) for (let b = best.b - 2 * step; b <= best.b + 2 * step; b += step) {
+    if (Math.hypot(a, b) > SUPPORT_MAX_DEG) continue;
+    const c = score(a, b); if (c < best.c) best = { a, b, c };
+  }
+  const deg = Math.hypot(best.a, best.b);
+  return deg > 0 ? { rotation: tilt(best.a, best.b), deg } : null;
+}
 const rotate = (m: number[], p: Vec3): Vec3 => [m[0]! * p[0] + m[1]! * p[1] + m[2]! * p[2], m[3]! * p[0] + m[4]! * p[1] + m[5]! * p[2], m[6]! * p[0] + m[7]! * p[1] + m[8]! * p[2]];
 /** cameraPitchDeg (+ = lens tilted down), when known from the phone sensor or typed in, stands the skeleton upright (ADR-080). */
 export function liftSession(samples: readonly Sample[], width: number, height: number, cameraPitchDeg?: number | null): SessionLift {
@@ -46,9 +97,12 @@ export function liftSession(samples: readonly Sample[], width: number, height: n
   const { poses, context } = liftClip(samples.map(s => ({ timeMs: sampleTime(s), landmarks: trusted(s) ? s.landmarks : null })), width, height, pitch);
   // A known camera pitch already stood the skeleton upright (ADR-080); otherwise use the standing frames.
   const up = 'cameraPitchDeg' in pitch ? null : uprightRotation(poses.filter((p): p is Vec3[] => !!p));
+  const turned = poses.map(p => p ? (up ? p.map(q => rotate(up.rotation, q)) : p) : null);
+  // Only for clips with no standing frames (otherwise the upright turn already set "up" from them).
+  const support = up || 'cameraPitchDeg' in pitch ? null : supportTilt(turned.filter((p): p is Vec3[] => !!p));
   const out = new Map<number, Vec3[]>();
-  samples.forEach((s, i) => { const p = poses[i]; if (p) out.set(s.sampleIndex, up ? p.map(q => rotate(up.rotation, q)) : p); });
-  return { poses: out, context, uprightDeg: up ? up.deg : null };
+  samples.forEach((s, i) => { const p = turned[i]; if (p) out.set(s.sampleIndex, support ? p.map(q => rotate(support.rotation, q)) : p); });
+  return { poses: out, context, uprightDeg: up ? up.deg : null, supportDeg: support ? support.deg : null };
 }
 
 /** Plain-language straight-leg calibration status for the 3D view (ADR-075). */
@@ -82,6 +136,48 @@ export function groundForDisplay(pose: readonly Vec3[] | undefined): Vec3[] | un
   const floor = Math.max(...FEET.map(i => flat[i]![1]));
   const x = (flat[27]![0] + flat[28]![0]) / 2, z = (flat[27]![2] + flat[28]![2]) / 2;
   return flat.map(p => [p[0] - x, p[1] - floor, p[2] - z] as Vec3);
+}
+
+/** Hip, knee, ankle and the foot points (ankle, heel, toe) of each leg. */
+const LEG = { left: { hip: 23, knee: 25, ankle: 27, foot: [27, 29, 31] }, right: { hip: 24, knee: 26, ankle: 28, foot: [28, 30, 32] } } as const;
+export interface LegLength { thigh: number; shank: number }
+const dist = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)]! : NaN; };
+
+/**
+ * Display only (ADR-109 follow-up): median thigh and shank length of the leg NEAR the camera over the clip, or
+ * null. In side-view clips the occluded far leg comes out ~10% shorter and its foot floats ~10 cm above the
+ * floor (50 public-dataset side squats); legs differ by only 1–2 cm in real people, so the viewer redraws it at
+ * the near leg’s length with `matchLegLength`.
+ */
+export function nearLegLength(poses: SessionPoses | null | undefined, far: 'left' | 'right' | null | undefined): LegLength | null {
+  if (!poses || !far) return null;
+  const n = LEG[far === 'left' ? 'right' : 'left'], th: number[] = [], sh: number[] = [];
+  for (const p of poses.values()) {
+    const h = p[n.hip], k = p[n.knee], a = p[n.ankle];
+    if (!h || !k || !a || ![...h, ...k, ...a].every(Number.isFinite)) continue;
+    th.push(dist(h, k)); sh.push(dist(k, a));
+  }
+  return th.length ? { thigh: median(th), shank: median(sh) } : null;
+}
+
+/**
+ * Display only: the far leg rescaled to `len`, keeping the hip and the thigh and shank directions (so every
+ * knee/hip angle is unchanged) and moving the foot with the ankle. Returns a copy; the input is not changed.
+ */
+export function matchLegLength(pose: readonly Vec3[] | undefined, far: 'left' | 'right', len: LegLength): Vec3[] | undefined {
+  if (!pose) return undefined;
+  const g = LEG[far], out = pose.map(p => p ? [...p] as Vec3 : p);
+  const h = pose[g.hip], k = pose[g.knee], a = pose[g.ankle];
+  if (!h || !k || !a || !(len.thigh > 0 && len.shank > 0)) return out;
+  const t = dist(h, k), s = dist(k, a);
+  if (!(t > 1e-6 && s > 1e-6)) return out;
+  const knee = [0, 1, 2].map(i => h[i]! + (k[i]! - h[i]!) / t * len.thigh) as Vec3;
+  const ankle = [0, 1, 2].map(i => knee[i]! + (a[i]! - k[i]!) / s * len.shank) as Vec3;
+  const d = [0, 1, 2].map(i => ankle[i]! - a[i]!);
+  out[g.knee] = knee;
+  for (const i of g.foot) { const q = pose[i]; if (q) out[i] = [q[0] + d[0]!, q[1] + d[1]!, q[2] + d[2]!]; }
+  return out;
 }
 
 /** 3D flexion for one sample, or null when it has no lifted pose. */

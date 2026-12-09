@@ -22,7 +22,7 @@ import type { AnatomicalSide } from '../domain/measurement';
  * y DOWN (floor at y = 0, body at negative y), z = away from the camera, gravity-upright.
  * Display / experimental angles only; the exported measurements stay 2D.
  */
-export const LIFT3D_DEFINITION = 'hybrid-2d-world-lift-v1';
+export const LIFT3D_DEFINITION = 'hybrid-2d-world-lift-v2-bone-length';
 export type Vec3 = [number, number, number];
 export interface LiftFrame { timeMs: number; landmarks: readonly Landmark[] | null | undefined }
 export interface LiftContext {
@@ -84,8 +84,10 @@ export interface LiftOptions {
   cameraPitchDeg?: number;
   /** Seconds of still, near-full-length leg that count as standing (ADR-079). */
   stillSeconds?: number;
+  /** Bone-length knee depth (ADR-109): thigh and shank keep their clip length; whole clips only. */
+  boneLength?: boolean;
 }
-export const LIFT_DEFAULTS: Required<LiftOptions> = { imageXY: true, kneeCalibration: true, fadeFrom: 0.75, smoothSeconds: 0.1, gravity: true, upCue: 'world', footLock: true, cameraPitchDeg: 0, stillSeconds: STILL_SECONDS };
+export const LIFT_DEFAULTS: Required<LiftOptions> = { imageXY: true, kneeCalibration: true, fadeFrom: 0.75, smoothSeconds: 0.1, gravity: true, upCue: 'world', footLock: true, cameraPitchDeg: 0, stillSeconds: STILL_SECONDS, boneLength: true };
 
 /** Joints used for the camera fit, extension and floor (shoulders, hips, knees, ankles, heels, toes). */
 const BODY = [11, 12, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
@@ -202,6 +204,57 @@ function applyKnee(P: Vec3[], ctx: LiftContext, fadeFrom: number): void {
     const e = inPlane(P[h]!, P[a]!) / leg.standingExtension;
     P[k]![2] -= leg.kneeDepthOffset * clamp01((e - fadeFrom) / (1 - fadeFrom));
   }
+}
+// ---------- bone-length knee depth (ADR-109) ----------
+/**
+ * Share of the bone-length knee depth in the final knee depth (the rest stays the calibrated world depth).
+ * Against OpenCap LabValidation mocap (4 people, squat + sit-to-stand, 5 cameras, ~10 Hz like the app), near-leg
+ * knee MAE: hybrid lift without this 7.0°, with it 6.2° (better or equal in 9 of 10 camera × task cells;
+ * MediaPipe world 8.0°, 2D 24.4°). Replacing the depth outright (weight 1) was noisier in an earlier, two-sided
+ * trial; 0.5 (an even mix of the two estimates) was kept. Chosen on those same 4 people (fitness-eval/lv_*.py).
+ */
+export const BONE_WEIGHT = 0.5;
+/**
+ * Clip thigh and shank lengths (m) for one leg: the 95th percentile of their in-plane (image) lengths.
+ * A segment is longest in the image when it lies in the image plane, which every clip has while standing
+ * (both segments vertical), whatever the camera angle; so this is the true length in the same units as x/y.
+ */
+export function boneLengths(P: readonly Vec3[][], side: AnatomicalSide): { thigh: number; shank: number } {
+  const [h, k, a] = LEG[side];
+  const pick = (i: number, j: number) => { const v = P.map(p => inPlane(p[i]!, p[j]!)).filter(Number.isFinite); return v.length ? percentile(v, 95) : NaN; };
+  return { thigh: pick(h, k), shank: pick(k, a) };
+}
+/**
+ * Knee depth from the bone lengths (Taylor 2000-style 2D→3D with fixed segment lengths, as in 2D+3D fusion
+ * studies): hip and ankle keep their x/y/z, the knee keeps its image x/y, and its depth is the one that makes
+ * the thigh and shank closest to their clip lengths (least squares; a segment longer in the image than its
+ * length counts as lying in the image plane). The knee stays on the side of the hip–ankle chord the toes point
+ * to (toe vs heel depth); when the foot is side-on the world landmarks' own side is kept. A thigh that looks
+ * short in the image (pointing at the camera in a frontal squat) therefore regains its depth.
+ * Only ever adds flexion (moves the knee further from the chord toward the toes), never removes it: a knee
+ * that cannot straighten looks full length in the image from the front, so "straightening" would hide a
+ * flexion contracture (same safety reason as MAX_CORRECTION_DEG). The result is blended in by `weight`.
+ */
+export function applyBoneLength(P: Vec3[], side: AnatomicalSide, len: { thigh: number; shank: number }, weight = 1): void {
+  if (!(len.thigh > 0) || !(len.shank > 0)) return;
+  const [h, k, a] = LEG[side], H = P[h]!, K = P[k]!, A = P[a]!;
+  const [heel, toe] = side === 'left' ? [29, 31] : [30, 32];
+  const foot = P[toe]![2] - P[heel]![2], chord = kneeChordDepth(P, side);
+  const s = Math.abs(foot) > 0.02 ? Math.sign(foot) : Math.sign(chord) || 1;
+  const zc = K[2] - chord;
+  const dh = Math.hypot(K[0] - H[0], K[1] - H[1]), da = Math.hypot(K[0] - A[0], K[1] - A[1]);
+  const cost = (d: number) => { const z = zc + s * d; return (Math.hypot(dh, z - H[2]) - len.thigh) ** 2 + (Math.hypot(da, z - A[2]) - len.shank) ** 2; };
+  const span = len.thigh + len.shank, N = 80;
+  let best = 0, bc = cost(0);
+  for (let i = 1; i <= N; i++) { const d = span * i / N, c = cost(d); if (c < bc) { bc = c; best = d; } }
+  let lo = Math.max(0, best - span / N), hi = best + span / N;
+  for (let i = 0; i < 40; i++) { const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3; if (cost(m1) < cost(m2)) hi = m2; else lo = m1; }
+  const z = zc + s * (lo + hi) / 2;
+  // Only when the knee already sits on the toe side of the chord (or on it) and the new depth is further out:
+  // a knee on the heel side (depth sign error, or hyperextension) is left alone, since pulling it toward the
+  // chord would reduce its flexion.
+  const before = s * chord, after = s * (z - zc);
+  if (Number.isFinite(z) && before >= 0 && after > before) K[2] += weight * (z - K[2]);
 }
 /** Minimal rotation taking unit vector `from` onto (0, −1, 0) (camera "up", y down). */
 export function rotationToUp(from: Vec3): number[] {
@@ -437,6 +490,7 @@ export function liftClip(frames: readonly LiftFrame[], width: number, height: nu
   let ctx: LiftContext = { width, height, ...cam, pxPerM: median(scales), legs: { left: NO_LEG, right: NO_LEG }, gravity: rotationToUp(up), upSource: source, floorY: 0, originX: 0, originZ: 0 };
   if (o.kneeCalibration) ctx = { ...ctx, legs: { left: legStats(camera, smooth, times, 'left', up, o.stillSeconds), right: legStats(camera, smooth, times, 'right', up, o.stillSeconds) } };
   camera.forEach(P => { if (o.kneeCalibration) applyKnee(P, ctx, o.fadeFrom); });
+  if (o.boneLength) for (const side of SIDES) { const len = boneLengths(camera, side); camera.forEach(P => applyBoneLength(P, side, len, BONE_WEIGHT)); }
   if (o.footLock) { const lock = footLock(); camera.forEach(P => lock(P, ctx.gravity)); }
   ctx = finishContext(ctx, camera, o.gravity);
   const poses: (Vec3[] | null)[] = frames.map(() => null);

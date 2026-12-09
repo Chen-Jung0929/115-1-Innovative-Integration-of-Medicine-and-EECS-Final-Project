@@ -17,8 +17,10 @@ import pkg from '../../package.json';
 import { Metric } from './Metric';
 import { clinicalFlexionDetail, UNSIGNED_FLEXION_HELP, createNoticeHold, noticeText, showAngle, showClinicalFlexion, SIGNED_KNEE_HELP, trackingCause, TRACKING_TEXT, type TrackingNotice } from './plain';
 import { createPitchRecorder, pitchFromOrientation, pitchLabel, requestOrientationPermission } from '../motion/devicePitch';
-import { calibrationNote, liftSession } from '../motion/world3d';
+import { calibrationNote, liftSession, nearLegLength } from '../motion/world3d';
 import { Skeleton3D } from '../visualization/Skeleton3D';
+import { occludedSide, wholeVideoView } from '../motion/frontalTimeline';
+import { defaultChartMetric } from '../motion/primaryAngle';
 import { LIVE_TIP_IDS, ShootingTips } from './shootingTips';
 import { classifyView } from '../biomechanics/lateral';
 import { clampBody, createLiveBaseline, createPelvicTracker, nearKneeFlexion, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
@@ -422,6 +424,11 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const resultRec = resultLink ? recordings.find(r => r.id === resultLink.recordingId) : undefined;
   const hasVideo = recordings.some(r => r.raw || r.skeleton);
   const resultLift = useMemo(() => result ? liftSession(result.samples, result.metadata.sourceWidthPx, result.metadata.sourceHeightPx, result.cameraPitch?.deg) : null, [result]);
+  // ADR-109: a saved segment filmed from the front or obliquely shows the 3D-skeleton knee curve (same rule as uploads).
+  const resultView = useMemo(() => result ? wholeVideoView(result.samples, result.metadata.sourceWidthPx, result.metadata.sourceHeightPx) : null, [result]);
+  const resultFar = useMemo(() => result ? occludedSide(result.samples, resultView) : null, [result, resultView]);
+  const resultFarLen = useMemo(() => nearLegLength(resultLift?.poses, resultFar), [resultLift, resultFar]);
+  const resultMetric = defaultChartMetric(resultView, !!resultLift && resultLift.poses.size > 0);
   // Playback of a saved segment's video inside the page (ADR-092): the chart cursor and 3D skeleton follow the video time.
   const [playKind, setPlayKind] = useState<'skeleton' | 'raw'>('skeleton');
   const [playMs, setPlayMs] = useState<number | null>(null);
@@ -511,8 +518,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           {outside && <p className="muted small">目前播放的位置不在這一段內（等待或其他段的時間），曲線與 3D 骨架停在最接近的取樣。</p>}
           <p className="muted small">這是整段錄影，已跳到這一段開始的位置（第 {offsetS.toFixed(1)} 秒）。播放或拖動時，下方曲線的直線和 3D 骨架會跟著影片時間移動（大約對齊，誤差約 0.1–0.2 秒）。</p>
         </div>}
-        <AngleChart samples={result.samples} side={side} size={{ width: result.metadata.sourceWidthPx, height: result.metadata.sourceHeightPx }} timeMs={playMs === null ? (result.samples.at(-1)?.sourceTimeMs ?? 0) : Math.min(Math.max(playMs, 0), result.samples.at(-1)?.sourceTimeMs ?? 0)} />
-        {resultLift && resultLast && <Skeleton3D sample={resultLast} points={resultLift.poses.get(resultLast.sampleIndex)} note={calibrationNote(resultLift.context)} pitchText={pitchLabel(result.cameraPitch)} uprightDeg={resultLift.uprightDeg} />}
+        {resultMetric === 'knee3d' && <p className="muted small">這一段是從{resultView === 'frontal' ? '正面' : '斜角'}拍的：畫面上的 2D 角度會少算很多，所以下方曲線改用 3D 骨架估計的膝彎曲（站直時常多算約 10–30°；要最準請從正側面拍）。錄影當下的即時數字仍是 2D。</p>}
+        <AngleChart samples={result.samples} side={side} metric={resultMetric} poses={resultLift?.poses ?? null} size={{ width: result.metadata.sourceWidthPx, height: result.metadata.sourceHeightPx }} timeMs={playMs === null ? (result.samples.at(-1)?.sourceTimeMs ?? 0) : Math.min(Math.max(playMs, 0), result.samples.at(-1)?.sourceTimeMs ?? 0)} />
+        {resultLift && resultLast && <Skeleton3D sample={resultLast} points={resultLift.poses.get(resultLast.sampleIndex)} note={calibrationNote(resultLift.context)} pitchText={pitchLabel(result.cameraPitch)} uprightDeg={resultLift.uprightDeg} supportDeg={resultLift.supportDeg ?? null} farSide={resultFar} farLegLength={resultFarLen} />}
         <div className="actions">
           <button className="secondary" onClick={() => downloadFile(`knee-live-${result.metadata.sessionId}.csv`, toCsv(result, resultPelvic ? { pelvic: resultPelvic, body } : undefined), 'text/csv;charset=utf-8')}>下載 CSV</button>
           <button className="secondary" onClick={() => downloadFile(`research-live-${result.metadata.sessionId}.json`, JSON.stringify(result, null, 2), 'application/json')}>下載研究 JSON（含 landmarks）</button>

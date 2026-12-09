@@ -33,11 +33,13 @@ import { clampBody, pelvisAtTime, sessionPelvicTiltAsync, type BodySize, type Pe
 import { PelvisOverlay } from '../visualization/PelvisOverlay';
 import { loadPelvisStudent } from './studentAsset';
 import { studentFeatures, type PelvisStudentModel } from '../biomechanics/pelvisStudent';
-import { calibrationNote, liftSession, poseAt, sessionFlexion } from '../motion/world3d';
+import { calibrationNote, liftSession, nearLegLength, poseAt, sessionFlexion } from '../motion/world3d';
 import { MANUAL_PITCH_RANGE, manualPitch, pitchLabel } from '../motion/devicePitch';
 import { Skeleton3D } from '../visualization/Skeleton3D';
 import { clinicalFlexionDetail, kneeToeNote, kneeToeValue, lockedBannerText, plainReason, qcStatus, showAngle, showClinicalFlexion, SIGNED_FLEXION_HELP, trackingNotices, UNSIGNED_FLEXION_HELP } from './plain';
-import { frontalTimeline, type BaselineSource, type ViewChoice } from '../motion/frontalTimeline';
+import { frontalTimeline, occludedSide, type BaselineSource, type ViewChoice } from '../motion/frontalTimeline';
+import { defaultChartMetric, primarySource } from '../motion/primaryAngle';
+import { flexion3D } from '../biomechanics/lift3d';
 import { FrontalOverlay, FrontalCuePanel, FrontalLegend, linesDrawn } from '../visualization/FrontalOverlay';
 import { CUE_POLICY } from '../motion/frontalCues';
 import { createLiveKeep, LivePanel } from './LivePanel';
@@ -215,7 +217,15 @@ export function App() {
   const heldGapS = held ? Math.abs(timeMs - (held.decode.timeBasis === 'presentation' ? held.sourceTimeMs : held.requestedTimeMs)) / 1000 : 0;
   const frontal = useMemo(() => session && info ? frontalTimeline(session.samples, info.width, info.height, baselineSource, obliqueRef, viewChoice) : [], [session, info, baselineSource, obliqueRef, viewChoice]);
   const frontalFrame = sample ? frontal.find(f => f.sampleIndex === sample.sampleIndex) : undefined;
+  /** ADR-109: whole-clip view decides whether the big knee/hip number is 2D (side) or the 3D skeleton (frontal/oblique). */
+  // Whole clip only (never frame by frame); the manual 「檢查方式」 choice wins over the automatic view.
+  const clipView = viewChoice === 'side' ? 'side' : viewChoice === 'frontal' ? 'frontal' : frontal.find(f => f.clipView)?.clipView ?? null;
+  const clipHas3d = !!session?.samples.some(s => s.landmarks.some(p => p.world));
+  useEffect(() => { if (session) setChartMetric(m => (m === 'knee' || m === 'knee3d') ? defaultChartMetric(clipView, clipHas3d) : m); }, [session, clipView, clipHas3d]);
   // ADR-101: experimental pelvic tilt change from standing, side view only (display/export, not persisted).
+  // Which side the body hides depends on where the camera was, not on the check the user forced, so use the auto whole-clip view.
+  const farSide = useMemo(() => session ? occludedSide(session.samples, frontal.find(f => f.clipView)?.clipView ?? null) : null, [session, frontal]);
+  const farLegLength = useMemo(() => nearLegLength(poses3d, farSide), [poses3d, farSide]);
   const sideIndex = useMemo(() => new Set(frontal.filter(f => (f.clipView ?? f.view) === 'side').map(f => f.sampleIndex)), [frontal]);
   const pelvicWeights = usePelvicWeights(sideIndex.size > 0);
   const [pelvic, setPelvic] = useState<Map<number, PelvicPoint> | null>(null);
@@ -323,7 +333,7 @@ export function App() {
         {frontalView && session && !selecting && <FrontalCuePanel {...cue} />}
         {frontalView && session && !selecting && linesDrawn(frontalFrame) && <FrontalLegend view={frontalFrame?.view} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={drawPelvis} />}
         {frontalView && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">這段影片裡沒有「站直不動 1 秒」的片段，基準線改用整段影片中站得最直的幾格來定。</p>}
-        {session && !selecting && <Skeleton3D sample={drawn} points={pose3d} note={calibrationNote(lift3d?.context)} pitchText={pitchLabel(session.cameraPitch)} uprightDeg={lift3d?.uprightDeg ?? null}>
+        {session && !selecting && <Skeleton3D sample={drawn} points={pose3d} note={calibrationNote(lift3d?.context)} pitchText={pitchLabel(session.cameraPitch)} uprightDeg={lift3d?.uprightDeg ?? null} supportDeg={lift3d?.supportDeg ?? null} farSide={farSide} farLegLength={farLegLength}>
           <label className="compact pitch-input">拍攝時手機俯角（°）<input type="number" inputMode="decimal" min={MANUAL_PITCH_RANGE.min} max={MANUAL_PITCH_RANGE.max} step={1} placeholder="未提供" disabled={session.cameraPitch?.source === 'device-orientation'}
             value={session.cameraPitch ? String(Math.round(session.cameraPitch.deg)) : ''} onChange={e => { if (!storedSession) return; const p = manualPitch(e.target.value); const { cameraPitch: _old, ...rest } = storedSession; setSession(p ? { ...rest, cameraPitch: p } : rest); }} /></label>
           <p className="muted small">影片檔沒有手機感測器資料。可在拍攝前用手機的水平儀 App 量俯角（鏡頭往下為正，0–30°）填在這裡，或改用「即時鏡頭」模式自動讀取；不填就照原本方式估計。</p>
@@ -332,27 +342,37 @@ export function App() {
         {session && <label className="scrub">逐格檢查<input aria-label="已分析取樣" type="range" min={0} max={session.samples.length-1} disabled={selecting} value={sampleIndex} onChange={e => jump(Number(e.target.value))} /><span className="muted">#{sampleIndex} / {session.samples.length-1}</span></label>}
         <p className="muted small">來源影格時間：{(timeMs/1000).toFixed(3)} 秒。{held ? `顯示最近的分析影格（取樣 #${held.sampleIndex}，相差 ${heldGapS.toFixed(2)} 秒；影片每秒分析 ${hz} 次）` : sample ? `對應取樣 #${sample.sampleIndex}` : '這附近沒有分析結果（可能在分析範圍外），骨架與角度不顯示。'}</p>
       </div><div className="readout">
-        <div className="group"><h3 className="group-title">膝蓋</h3>{(frontalFrame?.clipView ?? frontalFrame?.view) === 'frontal' && <p className="muted small">正面拍攝會低估膝彎曲；膝角度以側面拍攝較準。</p>}{sample && sides.some(s => knee(s)?.valid) && <p className="muted small">{sides.some(s => flexOf('knee', s, knee(s))?.signed) ? SIGNED_FLEXION_HELP : UNSIGNED_FLEXION_HELP}</p>}<div className="measurements">
+        <div className="group"><h3 className="group-title">膝蓋</h3>{(clipView === 'frontal' || clipView === 'oblique') && <p className="muted small">{clipView === 'frontal' ? '正面' : '斜角'}拍攝時，畫面上的 2D 角度會少算很多，所以大數字改用 3D 骨架估計（小字是畫面 2D）。3D 估計在站直時常多算約 10–30°（健康的人也可能看起來膝蓋沒打直）；要最準請從正側面拍。</p>}{sample && sides.some(s => knee(s)?.valid) && <p className="muted small">{sides.some(s => flexOf('knee', s, knee(s))?.signed) ? SIGNED_FLEXION_HELP : UNSIGNED_FLEXION_HELP}</p>}<div className="measurements">
         {sides.map(s => {
           const angle = knee(s);
           const f = flexOf('knee', s, angle);
-          const w = angle?.valid ? sessionFlexion(poses3d, sample, 'knee', s) : null;
-          return <Metric key={s} name={`${sideName(s)}膝彎曲`} value={showClinicalFlexion(f)} alt={w === null ? undefined : `3D 骨架 ${w.toFixed(0)}°`} note={angle?.valid ? '站直約 0°，蹲越低數字越大' : plainReason(angle, !!sample, trackNotice)}>
-            <p>膝彎曲（臨床習慣：站直 0°、彎曲為正、過伸為負）= 小腿偏離「大腿延長線」的角度；側面拍攝時依個案面向分正負（踝在延長線後方 = 彎曲），其他拍攝角度不分正負（= 180° − 膝角）。數值：{clinicalFlexionDetail(f)}。膝角 = 髖–膝–踝在膝蓋的夾角（影像平面，0–180°），內角：{showAngle(angle)}（研究資料仍存內角）。</p><p>暫定屈曲 proxy：{angle?.valid ? `${flexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角，不是已確認的臨床屈曲角）</p><p>Tracking Status：{qcStatus(angle, !!sample)}</p><p>有效取樣比例：{pct(s)}</p><p>3D 骨架（試驗）：{w === null ? 'N/A（這次分析沒有 3D 點，請重新分析）' : `${w.toFixed(1)}°`}。用混合式 3D 骨架（左右上下取自影片的 2D 點、前後深度取自 MediaPipe 3D 點；只有確認站直時才做站直校正）算同一個角度，比較不受拍攝角度影響。與 OpenCap 比對（2 位受試者）：整段誤差約 5–19°，站直時常多算 10–25°（為了不蓋掉真的膝蓋彎曲，站直校正最多只扣 10°），僅供比較（自訂）。</p></Metric>;
+          const w = angle?.valid ? (pose3d ? flexion3D(pose3d, 'knee', s) : sessionFlexion(poses3d, sample, 'knee', s)) : null;
+          const use3d = primarySource(clipView, w) === '3d';
+          return <Metric key={s} name={`${sideName(s)}膝彎曲${use3d ? '（3D 估計）' : ''}`} value={use3d ? `${Math.round(w!)}°` : showClinicalFlexion(f)} alt={use3d ? `畫面 2D ${showClinicalFlexion(f)}` : w === null ? undefined : `3D 骨架 ${w.toFixed(0)}°`} note={angle?.valid ? (use3d ? '站直約 0°（3D 估計站直時常多算），蹲越低數字越大' : '站直約 0°，蹲越低數字越大') : plainReason(angle, !!sample, trackNotice)}>
+            <p>膝彎曲（臨床習慣：站直 0°、彎曲為正、過伸為負）= 小腿偏離「大腿延長線」的角度；側面拍攝時依個案面向分正負（踝在延長線後方 = 彎曲），其他拍攝角度不分正負（= 180° − 膝角）。數值：{clinicalFlexionDetail(f)}。膝角 = 髖–膝–踝在膝蓋的夾角（影像平面，0–180°），內角：{showAngle(angle)}（研究資料仍存內角）。</p><p>暫定屈曲 proxy：{angle?.valid ? `${flexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角，不是已確認的臨床屈曲角）</p><p>Tracking Status：{qcStatus(angle, !!sample)}</p><p>有效取樣比例：{pct(s)}</p><p>3D 骨架（試驗）：{w === null ? 'N/A（這次分析沒有 3D 點，請重新分析）' : `${w.toFixed(1)}°`}。用混合式 3D 骨架（左右上下取自影片的 2D 點、前後深度取自 MediaPipe 3D 點；只有確認站直時才做站直校正）算同一個角度，比較不受拍攝角度影響。整支影片的大腿、小腿長度固定，用來補回正面拍時大腿朝鏡頭伸出的深度（只會加彎、不會拉直）。與 4 人動捕資料比對：正面、斜前方平均差約 7°；站直時常多算 10–30°（為了不蓋掉真的膝蓋彎曲，站直校正最多只扣 10°）（自訂）。</p><p>大數字用哪一個（ADR-109）：整段影片判為側面時用畫面 2D；判為正面或斜角時用 3D 骨架，因為 2D 看不到朝鏡頭方向的彎曲（團隊 OpenCap 驗證：正面／斜前方 2D 誤差 17–33°、MediaPipe 3D 10–12°；側面兩者相近；另用 4 人的動捕資料對照正面、斜前方 3 個鏡頭：畫面 2D 平均差約 33°，本 App 的 3D 骨架（含骨長固定）約 7°）。匯出的 CSV 仍是 2D。</p></Metric>;
         })}
         </div></div>
         <div className="group"><h3 className="group-title">深蹲姿勢（暫定，待物理治療師確認）</h3><div className="posture-measurements">
         {sides.map(s => {
           const angle = sample?.posture?.final.hip[s];
           const f = flexOf('hip', s, angle);
-          const w = angle?.valid ? sessionFlexion(poses3d, sample, 'hip', s) : null;
-          return <Metric key={s} name={`${sideName(s)}髖彎曲`} value={showClinicalFlexion(f)} alt={w === null ? undefined : `3D 骨架 ${w.toFixed(0)}°`} note={angle?.valid ? '站直約 0°，身體越往前折數字越大' : plainReason(angle, !!sample, trackNotice)}>
-            <p>髖彎曲（站直 0°、彎曲為正、伸展為負）= 大腿偏離「肩→髖延長線」的角度；側面拍攝時依面向分正負（膝在延長線前方 = 彎曲），其他拍攝角度不分正負（= 180° − 髖角）。數值：{clinicalFlexionDetail(f)}。髖角 = 肩–髖–膝在髖的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定髖屈曲 proxy：{angle?.valid ? `${hipFlexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角）。</p><p>{qcStatus(angle, !!sample)}</p><p>3D 骨架（試驗）：{w === null ? 'N/A' : `${w.toFixed(1)}°`}（同一個肩–髖–膝角度改用 3D 骨架點計算，自訂）。3D 髖角只是近似值：MediaPipe 的髖點不是真正的髖關節中心，與 OpenCap 比對時不同受試者的偏差方向甚至相反（−14° 到 +25°），請勿當作臨床髖屈曲角。</p></Metric>;
+          const w = angle?.valid ? (pose3d ? flexion3D(pose3d, 'hip', s) : sessionFlexion(poses3d, sample, 'hip', s)) : null;
+          const use3d = primarySource(clipView, w) === '3d';
+          return <Metric key={s} name={`${sideName(s)}髖彎曲${use3d ? '（3D 估計）' : ''}`} value={use3d ? `${Math.round(w!)}°` : showClinicalFlexion(f)} alt={use3d ? `畫面 2D ${showClinicalFlexion(f)}` : w === null ? undefined : `3D 骨架 ${w.toFixed(0)}°`} note={angle?.valid ? (use3d ? '站直約 0°，身體越往前折數字越大（3D 估計仍可能差約 10°）' : '站直約 0°，身體越往前折數字越大') : plainReason(angle, !!sample, trackNotice)}>
+            <p>髖彎曲（站直 0°、彎曲為正、伸展為負）= 大腿偏離「肩→髖延長線」的角度；側面拍攝時依面向分正負（膝在延長線前方 = 彎曲），其他拍攝角度不分正負（= 180° − 髖角）。數值：{clinicalFlexionDetail(f)}。髖角 = 肩–髖–膝在髖的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定髖屈曲 proxy：{angle?.valid ? `${hipFlexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角）。</p><p>{qcStatus(angle, !!sample)}</p><p>3D 骨架（試驗）：{w === null ? 'N/A' : `${w.toFixed(1)}°`}（同一個肩–髖–膝角度改用 3D 骨架點計算，自訂）。3D 髖角只是近似值：MediaPipe 的髖點不是真正的髖關節中心，與 OpenCap 比對時不同受試者的偏差方向甚至相反（−14° 到 +25°），請勿當作臨床髖屈曲角。與 4 人動捕資料比對正面、斜前方 3 個鏡頭的平均差：畫面 2D 約 35°、本 App 的 3D 骨架約 11°、MediaPipe 原始 3D 約 9°（3D 雖然比 2D 好很多，但仍有約 10° 的誤差）。</p><p>大數字用哪一個（ADR-109）：側面用畫面 2D，正面／斜角用 3D 骨架（團隊 OpenCap 驗證：正面／斜前方軀幹–大腿角 2D 誤差 33–44°、3D 17–21°）。匯出的 CSV 仍是 2D。</p></Metric>;
         })}
         {frameSide && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} />}
         {frameSide && pelvic && <label className="compact pelvis-toggle"><input type="checkbox" checked={pelvisPoints} onChange={e => setPelvisPoints(e.target.checked)} /><span>{pelvisFromStudent ? <>在影片上畫估計的點：ASIS（髂前上棘）、PSIS（髂後上棘）與 C7（第七頸椎），<span style={{ color: '#8e6fd8' }}>淡紫色虛線圈與連線</span>。由團隊用動捕資料訓練的小模型估計（4 人驗證，誤差中位數約 2–3 公分，個別點可到 4–5 公分），不是骨頭的真實位置；骨盆前傾的數字不是用這些點算的。</> : <>在影片上畫估計的骨盆前後點：ASIS（髂前上棘）、PSIS（髂後上棘），<span style={{ color: '#8e6fd8' }}>淡紫色虛線圈與連線</span>。目前用的是較粗略的備用估計（約差 5 公分，不畫 C7），只用來看骨盆轉動，不是骨頭的真實位置。</>}</span></label>}
         <Metric name="上身（軀幹）前傾" value={showAngle(sample?.posture?.final.trunkLean)} note={sample?.posture?.final.trunkLean.valid ? '0° = 上身直立' : plainReason(sample?.posture?.final.trunkLean, !!sample, trackNotice)}>
           <p>兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。</p><p>{qcStatus(sample?.posture?.final.trunkLean, !!sample)}</p></Metric>
+        {(() => {
+          // ADR-109: ankle shown as the near-side shank forward lean (team OpenCap validation: side/oblique MAE 4.9–7.1° vs
+          // ankle_angle, the closest of all ankle methods; the 2D/3D heel–toe ankle angle is not shown). Side-view checks only.
+          const lat = frontalFrame?.lateral, t = lat?.tibiaLean;
+          const name = `${lat ? `${sideName(lat.side)}` : ''}踝（小腿前傾）`;
+          return <Metric name={name} value={t?.valid ? `${t.value!.toFixed(0)}°` : 'N/A'} note={t?.valid ? '0° = 小腿垂直；蹲下時小腿往前倒、數字變大' : lat ? plainReason(t, !!sample, trackNotice) : '從正側面拍攝才量得到'}>
+            <p>靠鏡頭那隻腳「踝→膝」連線與畫面垂直線的夾角（+ = 小腿往前倒），用來代表踝關節背屈（往上勾腳）的程度。團隊用 OpenCap 動捕資料驗證，側面與斜前方的誤差約 5–7°，是幾種踝角算法中最接近的；用腳跟–腳尖算的踝角誤差大、方向也可能相反，所以不顯示。只在判斷為側面拍攝時計算（手機需擺正）；不是經醫學組確認的臨床踝角。</p><p>{qcStatus(t, !!sample)}</p></Metric>;
+        })()}
         {sides.map(s => {
           const v = sample?.posture?.final.kneeToe[s];
           return <Metric key={`toe-${s}`} name={`${sideName(s)}膝對腳尖線`} value={kneeToeValue(v)} warn={!!frontalFrame?.cues.some(c => c.id === `knee-${s}`)} note={v?.valid && v.value > CUE_POLICY.kneeToeHipWidths && !(((k => k ? flexionProxy(k) : null)(knee(s)) ?? 0) >= CUE_POLICY.kneeMinFlexionDeg) ? '站直時不判斷，蹲下才檢查' : kneeToeNote(v, frontalFrame?.view, !!sample, trackNotice)}>

@@ -3,10 +3,12 @@ import type { Sample } from '../domain/analysis';
 import * as THREE from 'three';
 import { flexion3D, type Vec3 } from '../biomechanics/lift3d';
 import { createBones, type Bones } from './bones';
-import { groundForDisplay } from '../motion/world3d';
+import { groundForDisplay, matchLegLength, type LegLength } from '../motion/world3d';
 
 const W = 480, H = 360;
 const BONES: [number, number][] = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 29], [29, 31], [27, 31], [28, 30], [30, 32], [28, 32]];
+/** Opacity of the occluded side in side-view clips. */
+const FADED = 0.3;
 const LEFT = '#0071e3', RIGHT = '#e8590c', MID = '#8e8e93';
 const VIEWS = [{ id: 'front', label: '正面', yaw: 0 }, { id: 'oblique', label: '斜角', yaw: 45 }, { id: 'side', label: '側面', yaw: 90 }] as const;
 const colorOf = (a: number, b: number) => a % 2 === 1 && b % 2 === 1 ? LEFT : a % 2 === 0 && b % 2 === 0 && a > 10 ? RIGHT : MID;
@@ -29,9 +31,10 @@ function footShadow(pts: readonly Vec3[], side: 'left' | 'right') {
   return { cx, cz, angle: Math.atan2(dz, dx), half: Math.max(0.08, len / 2 + 0.04), width: 0.07 };
 }
 
-export function Skeleton3D({ sample, points: rawPoints, note, pitchText, uprightDeg, children }: { sample: Sample | undefined; points: Vec3[] | undefined; note?: string | null; pitchText?: string | null; uprightDeg?: number | null; children?: ReactNode }) {
+export function Skeleton3D({ sample, points: rawPoints, note, pitchText, uprightDeg, supportDeg, farSide, farLegLength, children }: { sample: Sample | undefined; points: Vec3[] | undefined; note?: string | null; pitchText?: string | null; uprightDeg?: number | null; supportDeg?: number | null; farSide?: 'left' | 'right' | null; farLegLength?: LegLength | null; children?: ReactNode }) {
   // Feet on the grid, body at the grid centre every frame (ADR-093); angles are translation-free.
-  const points = useMemo(() => groundForDisplay(rawPoints), [rawPoints]);
+  // The occluded far leg is redrawn at the near leg’s length (directions kept, so angles are unchanged).
+  const points = useMemo(() => groundForDisplay(farSide && farLegLength ? matchLegLength(rawPoints, farSide, farLegLength) : rawPoints), [rawPoints, farSide, farLegLength]);
   const ref = useRef<HTMLCanvasElement>(null);
   const gl = useRef<HTMLCanvasElement>(null);
   const labels = useRef<HTMLDivElement>(null);
@@ -43,6 +46,8 @@ export function Skeleton3D({ sample, points: rawPoints, note, pitchText, upright
   const usable = !!sample && sample.tracking.accepted && (!sample.review || sample.review.label === 'correct-target');
   const hasWorld = !!sample && sample.landmarks.some(p => p.world);
   const ready = usable && hasWorld && !!points;
+  const isFar = (i: number) => !!farSide && i > 10 && (i % 2 === 1) === (farSide === 'left');
+  const kneeText = (side: 'left' | 'right', f: number) => `${side === 'left' ? '左' : '右'}膝 ${Math.round(f)}°${side === farSide ? '（被擋住）' : ''}`;
   useEffect(() => {
     const c = ref.current, ctx = c?.getContext('2d'); if (!c || !ctx) return;
     const dpr = window.devicePixelRatio || 1;
@@ -76,21 +81,23 @@ export function Skeleton3D({ sample, points: rawPoints, note, pitchText, upright
     const bones = BONES.filter(([a, b]) => P[a] && P[b]).map(([a, b]) => ({ a, b, z: (P[a]!.z + P[b]!.z) / 2 })).sort((m, n) => n.z - m.z);
     ctx.lineCap = 'round';
     for (const { a, b } of bones) {
-      ctx.strokeStyle = colorOf(a, b); ctx.lineWidth = 5;
+      ctx.globalAlpha = isFar(a) && isFar(b) ? FADED : 1; ctx.strokeStyle = colorOf(a, b); ctx.lineWidth = 5;
       ctx.beginPath(); ctx.moveTo(P[a]!.x, P[a]!.y); ctx.lineTo(P[b]!.x, P[b]!.y); ctx.stroke();
     }
+    ctx.globalAlpha = 1;
     const head = P[0]; if (head) { ctx.fillStyle = MID; ctx.beginPath(); ctx.arc(head.x, head.y, 9, 0, 2 * Math.PI); ctx.fill(); }
-    for (const i of [11, 12, 23, 24, 25, 26, 27, 28]) { const q = P[i]; if (q) { ctx.fillStyle = '#fff'; ctx.strokeStyle = '#1c1c1e'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(q.x, q.y, 4, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); } }
+    for (const i of [11, 12, 23, 24, 25, 26, 27, 28]) { const q = P[i]; if (q) { ctx.globalAlpha = isFar(i) ? FADED : 1; ctx.fillStyle = '#fff'; ctx.strokeStyle = '#1c1c1e'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(q.x, q.y, 4, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); } }
+    ctx.globalAlpha = 1;
     ctx.font = '600 13px system-ui, sans-serif'; ctx.textBaseline = 'middle';
     for (const [side, i, dir] of [['left', 25, 1], ['right', 26, -1]] as const) {
       const f = flexion3D(pts, 'knee', side), q = P[i];
       if (f === null || !q) continue;
-      const text = `${side === 'left' ? '左' : '右'}膝 ${Math.round(f)}°`;
+      const text = kneeText(side, f);
       const tw = ctx.measureText(text).width + 12, x = dir > 0 ? q.x + 10 : q.x - 10 - tw, y = q.y + (side === 'left' ? 4 : -4) - 10;
       ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.beginPath(); ctx.roundRect(x, y, tw, 20, 10); ctx.fill();
-      ctx.textAlign = 'left'; ctx.fillStyle = side === 'left' ? LEFT : RIGHT; ctx.fillText(text, x + 6, y + 10);
+      ctx.textAlign = 'left'; ctx.fillStyle = side === 'left' ? LEFT : RIGHT; ctx.globalAlpha = side === farSide ? 0.6 : 1; ctx.fillText(text, x + 6, y + 10); ctx.globalAlpha = 1;
     }
-  }, [points, ready, yaw, pitch, mode, bonesReady]);
+  }, [points, ready, yaw, pitch, mode, bonesReady, farSide]);
   // Bone meshes (WebGL). Falls back to the line drawing when WebGL or the mesh files are unavailable.
   useEffect(() => {
     const c = gl.current; if (!c) return;
@@ -116,7 +123,7 @@ export function Skeleton3D({ sample, points: rawPoints, note, pitchText, upright
     const ok = ready && P && [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32].every(i => P[i]);
     t.bones.group.visible = !!ok; t.grid.visible = !!ok;
     const target = new THREE.Vector3(0, AIM_Y, 0);
-    if (ok) t.bones.update(P as THREE.Vector3[]);
+    if (ok) { t.bones.update(P as THREE.Vector3[]); t.bones.fade(farSide ?? null); }
     t.shadows.forEach((m, k) => {
       const side = k ? 'right' : 'left';
       m.visible = !!ok && FOOT_IDX[side].every(i => points![i]?.every(Number.isFinite)); if (!m.visible) return;
@@ -133,11 +140,11 @@ export function Skeleton3D({ sample, points: rawPoints, note, pitchText, upright
       const f = flexion3D(points, 'knee', side); if (f === null) continue;
       const v = (P![i] as THREE.Vector3).clone().add(t.bones.group.position).project(t.camera);
       const el = document.createElement('span');
-      el.className = `skeleton3d-label ${side}`; el.textContent = `${side === 'left' ? '左' : '右'}膝 ${Math.round(f)}°`;
+      el.className = `skeleton3d-label ${side}${side === farSide ? ' far' : ''}`; el.textContent = kneeText(side, f);
       el.style.left = `${(v.x + 1) / 2 * 100}%`; el.style.top = `${(1 - v.y) / 2 * 100}%`;
       box.append(el);
     }
-  }, [points, ready, yaw, pitch, mode, bonesReady]);
+  }, [points, ready, yaw, pitch, mode, bonesReady, farSide]);
   const down = (e: PointerEvent<HTMLCanvasElement>) => { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, yaw, pitch }; };
   const move = (e: PointerEvent<HTMLCanvasElement>) => {
     const d = drag.current; if (!d) return;
@@ -157,7 +164,9 @@ export function Skeleton3D({ sample, points: rawPoints, note, pitchText, upright
     </div>
     {children}
     {pitchText && <p className="muted small">{pitchText}，已用來把骨架轉正。</p>}
+    {supportDeg !== null && supportDeg !== undefined && <p className="muted small">身體有部分穿到地板下（趴、躺的動作常見），已把整段骨架轉 {Math.round(supportDeg)}° 讓身體不穿過地板；角度數字不受影響。</p>}
     {uprightDeg !== null && uprightDeg !== undefined && <p className="muted small">已用站直的畫面把骨架轉正（修正 {Math.round(uprightDeg)}°），角度數字不受影響。如果個案站直時本來就駝背或前傾，這裡會被畫成直立。</p>}
+    {farSide && <p className="muted small">這段是從側面拍的，{farSide === 'left' ? '左' : '右'}腳和{farSide === 'left' ? '左' : '右'}手被身體擋住，位置多半是模型猜的（常常不準），所以畫成半透明，腿長也改成和靠近鏡頭那隻腳一樣（只改長度、不改彎曲角度）；它的膝角只供參考，請看靠近鏡頭那一側。</p>}
     {note && <p className="muted small">{note}</p>}
     <p className="muted small">拖曳可旋轉。藍色 = 個案左側、橘色 = 右側。骨頭模型取自 OpenSim（只用來顯示，長度依個案縮放）。骨架的左右上下位置跟著影片，前後深度是模型估計的，腳踩在地板格線上；要做站直校正，請在開始或結束時站穩約 1 秒。{pitchText || (uprightDeg !== null && uprightDeg !== undefined) ? '' : '沒有鏡頭俯角時，手機若上下傾斜，整副骨架會跟著前後傾。'}僅供參考。</p>
   </div>;

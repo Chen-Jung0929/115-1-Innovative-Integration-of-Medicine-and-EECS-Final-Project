@@ -273,7 +273,7 @@ function offlineSideCalibration(samples: readonly Sample[], width: number, heigh
 }
 
 /** The camera view most usable samples agree on, or null when no view reaches the required share. */
-function wholeVideoView(samples: readonly Sample[], width: number, height: number): ViewKind | null {
+export function wholeVideoView(samples: readonly Sample[], width: number, height: number): ViewKind | null {
   // Judge the view while the person is upright: in a deep squat the trunk leans forward, looks shorter
   // in the image and makes a diagonal camera look frontal. Fall back to all samples if too few are upright.
   const usable = samples.flatMap(s => {
@@ -289,6 +289,21 @@ function wholeVideoView(samples: readonly Sample[], width: number, height: numbe
   for (const { v } of pool) counts.set(v, (counts.get(v) ?? 0) + 1);
   for (const [v, n] of counts) if (total > 0 && n / total >= WHOLE_VIDEO_VIEW_MIN_SHARE) return v;
   return null;
+}
+
+/**
+ * Side-view clips only: the leg/arm side away from the camera (the opposite of the side that is nearer in most
+ * usable samples), or null. MediaPipe often guesses that side’s points (median knee visibility ~0.1 on the public
+ * dataset), so the 3D viewer draws it faded and marks its knee number as uncertain (ADR-109 follow-up).
+ */
+export function occludedSide(samples: readonly Sample[], view: ViewKind | null): 'left' | 'right' | null {
+  if (view !== 'side') return null;
+  let left = 0, right = 0;
+  for (const s of samples) {
+    if ((s.review !== undefined && s.review.label !== 'correct-target') || !s.tracking.accepted) continue;
+    if (nearSide(s.landmarks) === 'left') left++; else right++;
+  }
+  return left + right === 0 ? null : left >= right ? 'right' : 'left';
 }
 
 /** Median shoulder/torso ratio of the upright usable samples (all usable samples if too few are upright). */
