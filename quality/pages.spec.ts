@@ -11,7 +11,7 @@ const video = resolve('quality/fixtures/color-bars.mp4');
 
 // Patch only the SDK factory in this browser context. All production application code,
 // including asset resolution, HTTP, retry, hashing and exports, runs normally.
-async function mockInference(page: Page) {
+async function mockInference(page: Page, pose = syntheticPose()) {
   const runtime = page.locator('link[rel=modulepreload][href*="/pose-runtime-"]');
   const url = await runtime.evaluate(node => (node as HTMLLinkElement).href);
   await page.evaluate(async ({ url, pose }) => {
@@ -25,7 +25,7 @@ async function mockInference(page: Page) {
       }
       return { detectForVideo: () => ({ landmarks: [pose] }), close() {} };
     } });
-  }, { url, pose: syntheticPose() });
+  }, { url, pose });
 }
 
 async function downloadText(page: Page, name: RegExp) {
@@ -82,6 +82,27 @@ test('@smoke synthetic video retries download, renders and exports (mock inferen
   expect(comparison.before.samples[0].alignedTime).toBe(0);
   expect(comparison.before.samples.at(-1).alignedTime).toBe(100);
   expect(comparison.before.stats.total).toBe(session.samples.length);
+});
+
+test('@smoke shank lean uses reliable side-view landmarks only', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route(official, route => route.fulfill({ body: 'synthetic-model' }));
+  const side = syntheticPose();
+  side[12] = { ...side[12]!, x: .43 };
+  side[29] = { ...side[29]!, x: .37, y: .93 };
+  side[31] = { ...side[31]!, x: .52, y: .93 };
+  const occluded = side.map((point, i) => i === 27 || i === 28 ? { ...point, visibility: 0 } : point);
+  for (const [pose, expected] of [[side, '24.0°'], [syntheticPose(), 'N/A'], [occluded, 'N/A']] as const) {
+    await page.goto('./');
+    await mockInference(page, pose);
+    await page.getByLabel('影片檔：').setInputFiles(video);
+    await page.getByRole('button', { name: '開始分析', exact: true }).click();
+    await expect(page.getByText('分析完成；', { exact: false })).toBeVisible({ timeout: 25_000 });
+    const metric = page.locator('.metric').filter({ has: page.getByRole('heading', { name: '小腿前傾（側面估計）' }) });
+    await expect(metric.locator('.angle')).toHaveText(expected);
+    const csv = await downloadText(page, /^下載 CSV$/);
+    expect(csv.split('\n')[0]).not.toMatch(/tibia|shank/i);
+  }
 });
 
 test('@smoke fake Chromium camera starts and releases its track (mock inference)', async ({ page, browserName }) => {

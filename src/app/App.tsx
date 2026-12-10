@@ -243,6 +243,8 @@ export function App() {
   const notices = useMemo(() => session ? trackingNotices(session.samples, 'video', session.metadata.sourceWidthPx, session.metadata.sourceHeightPx) : null, [session]);
   const trackNotice = sample ? notices?.get(sample.sampleIndex) ?? null : null;
   // While a seek is in flight there is no sample yet: keep the last prompt instead of flashing "no result".
+  // Read the existing gated side-view metric; never show an oblique approximation as a side measure.
+  const shank = frontalFrame?.view === 'side' && !frontalFrame.approximate ? frontalFrame.lateral : null;
   const lastCue = useRef<{ frame: typeof frontalFrame; hasSample: boolean; notice: typeof trackNotice } | null>(null);
   const cue = seeking && lastCue.current ? lastCue.current : { frame: frontalFrame, hasSample: !!sample, notice: trackNotice };
   if (!seeking) lastCue.current = cue;
@@ -351,6 +353,11 @@ export function App() {
         })}
         {frameSide && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} />}
         {frameSide && pelvic && <label className="compact pelvis-toggle"><input type="checkbox" checked={pelvisPoints} onChange={e => setPelvisPoints(e.target.checked)} /><span>{pelvisFromStudent ? <>在影片上畫估計的點：ASIS（髂前上棘）、PSIS（髂後上棘）與 C7（第七頸椎），<span style={{ color: '#8e6fd8' }}>淡紫色虛線圈與連線</span>。由團隊用動捕資料訓練的小模型估計（4 人驗證，誤差中位數約 2–3 公分，個別點可到 4–5 公分），不是骨頭的真實位置；骨盆前傾的數字不是用這些點算的。</> : <>在影片上畫估計的骨盆前後點：ASIS（髂前上棘）、PSIS（髂後上棘），<span style={{ color: '#8e6fd8' }}>淡紫色虛線圈與連線</span>。目前用的是較粗略的備用估計（約差 5 公分，不畫 C7），只用來看骨盆轉動，不是骨頭的真實位置。</>}</span></label>}
+        {session && <Metric name="小腿前傾（側面估計）"
+          value={shank?.tibiaLean.valid ? `${shank.tibiaLean.value.toFixed(1)}°` : 'N/A'}
+          note={shank?.tibiaLean.valid ? `靠鏡頭側：${sideName(shank.side)}腳；0° = 小腿垂直` : !sample || shank ? '目前取樣沒有可靠的點位或足部方向' : '請使用正側面拍攝的影片'}>
+          <p>取靠近鏡頭的腳，在畫面上量腳踝到膝蓋的連線與垂直線的角度。膝蓋往腳尖方向為正；相機需擺正。這是 2D 姿勢估計，不是踝關節背屈角度，也不納入前後測或匯出。</p>
+        </Metric>}
         <Metric name="上身（軀幹）前傾" value={showAngle(sample?.posture?.final.trunkLean)} note={sample?.posture?.final.trunkLean.valid ? '0° = 上身直立' : plainReason(sample?.posture?.final.trunkLean, !!sample, trackNotice)}>
           <p>兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。</p><p>{qcStatus(sample?.posture?.final.trunkLean, !!sample)}</p></Metric>
         {sides.map(s => {
