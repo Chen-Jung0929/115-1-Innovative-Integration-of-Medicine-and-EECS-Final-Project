@@ -94,7 +94,7 @@ npm ci --cache /workspace/.cache/npm
 正式建置使用 `npm run build`，`npm run preview` 可在本機檢查建置結果。
 ## 首次使用姿態辨識
 
-選取影片後按「開始分析」，或切到「即時鏡頭」按「開啟鏡頭」。看到「正在準備姿態辨識功能」時稍候即可。首次使用時，若本站沒有提供模型，瀏覽器會自動向 Google 取得固定版本的模型：**上傳影片用 Pose Landmarker Heavy**（約 29 MB，最準但較慢），**即時鏡頭用 Pose Landmarker Full**（約 9 MB，能即時）；第 29 輪以前的分析用的是 Lite，研究 JSON 的模型來源與 SHA-256 可以區分（ADR-100、[第 30 輪](docs/updates/iteration-30-heavy-model-signed-angles.md)）。影片、鏡頭影像與分析結果都在本機處理。
+選取影片後按「開始分析」，或切到「即時鏡頭」按「開啟鏡頭」。GitHub Pages 直接提供即時鏡頭與快速影片模式使用的 **Pose Landmarker Full**（約 9 MB）。上傳影片的標準模式使用 **Pose Landmarker Heavy**（約 29 MB）。自架站缺少對應模型時，瀏覽器會向 Google 下載固定版本。首次使用要等模型與 WASM 下載和初始化。影片、鏡頭影像與分析結果都在本機處理。詳見[模型與資源說明](docs/MODEL_SETUP.md)。
 
 若看到「模型載入失敗，請確認網路後重試」，恢復網路後按重試即可。需使用指定模型的研究者，可在「上傳影片 → 進階設定：辨識模型」選取本機 .task。兩種輸入共用此選擇；研究 JSON 保存實際來源、套件版本與 SHA-256。詳見[模型與資源說明](docs/MODEL_SETUP.md)及[本次驗證紀錄](docs/updates/iteration-19.md)。
 

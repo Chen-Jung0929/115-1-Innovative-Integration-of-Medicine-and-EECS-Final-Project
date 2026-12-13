@@ -12,7 +12,8 @@ const officialUrl = (v: ModelVariant) => `https://storage.googleapis.com/mediapi
 export const MODEL_URLS: Readonly<Record<ModelVariant, string>> = { lite: officialUrl('lite'), full: officialUrl('full'), heavy: officialUrl('heavy') };
 export const PROJECT_MODEL_URLS: Readonly<Record<ModelVariant, string>> = {
   lite: `${import.meta.env.BASE_URL}models/pose_landmarker_lite.task`,
-  full: `${import.meta.env.BASE_URL}models/pose_landmarker_full.task`,
+  // The pinned variant uses a new cache key when the Pages release starts serving this asset.
+  full: `${import.meta.env.BASE_URL}models/pose_landmarker_full.task?v=5134a3aa`,
   heavy: `${import.meta.env.BASE_URL}models/pose_landmarker_heavy.task`,
 };
 /** Uploaded video (analyze.ts, compare.ts). */
@@ -76,7 +77,8 @@ async function readModel(file: File | null, signal: AbortSignal, allowOfficialDo
     if (!file.size || file.size > 50 * 1024 * 1024) throw new Error('模型檔須介於 1 byte 與 50 MB。');
     buffer = await file.arrayBuffer();
   } else {
-    const response = await fetch(PROJECT_MODEL_URLS[variant], { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
+    const projectTimeoutMs = variant === 'full' ? 60_000 : 15_000;
+    const response = await fetch(PROJECT_MODEL_URLS[variant], { signal: AbortSignal.any([signal, AbortSignal.timeout(projectTimeoutMs)]) });
     // SPA servers often return index.html with HTTP 200 for a missing public asset.
     const missing = response.status === 404 || (response.ok && response.headers.get('content-type')?.includes('text/html'));
     if (missing) {
