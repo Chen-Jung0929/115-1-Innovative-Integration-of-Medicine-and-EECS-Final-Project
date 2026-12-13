@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { frontalTimeline } from './frontalTimeline';
+import { frontalTimeline, occludedSide } from './frontalTimeline';
 import { humanPose, makeSample } from '../test/fixtures';
 import type { Landmark } from '../domain/analysis';
 const v = (x: number, y: number): Landmark => ({ x, y, visibility: 1 });
@@ -254,5 +254,21 @@ describe('manual check type (ADR-098)', () => {
     const lost = { ...makeSample().tracking, accepted: false };
     const t = frontalTimeline([at(0, pose(), { tracking: lost })], 100, 100, 'standing-trunk', false, 'side');
     expect(t[0]!.view).toBeNull(); expect(t[0]!.manual).toBe(false);
+  });
+});
+
+describe('occludedSide (side-view far limbs drawn faded in the 3D viewer)', () => {
+  const dim = (side: 'left' | 'right') => { const p = pose(); for (const i of side === 'left' ? [11, 23, 25, 27, 29, 31] : [12, 24, 26, 28, 30, 32]) p[i] = { ...p[i]!, visibility: .1 }; return p; };
+  it('is the side that is dim in most samples, only for side-view clips', () => {
+    const s = [0, 1, 2].map(i => at(i, dim('right'))).concat(at(3, dim('left')));
+    expect(occludedSide(s, 'side')).toBe('right');
+    expect(occludedSide(s, 'frontal')).toBeNull();
+    expect(occludedSide(s, 'oblique')).toBeNull();
+    expect(occludedSide(s, null)).toBeNull();
+  });
+  it('ignores rejected samples and returns null when none are usable', () => {
+    const rejected = { ...makeSample().tracking, accepted: false, identity: 'target-lost' as const };
+    expect(occludedSide([0, 1].map(i => at(i, dim('left'), { tracking: rejected })), 'side')).toBeNull();
+    expect(occludedSide([at(0, dim('left')), ...[1, 2, 3].map(i => at(i, dim('right'), { tracking: rejected }))], 'side')).toBe('left');
   });
 });
