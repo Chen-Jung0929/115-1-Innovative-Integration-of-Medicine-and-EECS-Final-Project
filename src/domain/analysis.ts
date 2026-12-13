@@ -17,7 +17,7 @@ export interface Sample extends RoiProposal {
   requestedTimeMs: number;
   search:SearchObservation|null;
   decode: FrameRead;
-  sourceTimeMs: number; // Decoded frame presentation timestamp, from requestVideoFrameCallback.
+  sourceTimeMs: number; // Decoded frame time; `decode.timeBasis` distinguishes a presented timestamp from a seek estimate.
   landmarks: Landmark[];
   // Legacy cropLandmarks field means input-normalized estimates; A/C input is the full image.
   candidates: { cropLandmarks: Landmark[]; landmarks: Landmark[] }[];
@@ -40,7 +40,17 @@ export interface Session {
   livePerformance?: LivePerformance;
   cameraPitch?: CameraPitch;
   qcReplay?:{strategy:string;originalSessionId:string;usesSavedObservations:true;detectionRun?:NonNullable<Session['run']>};
-  run?:{pipeline:PipelineConfig;inputSpace:'full-frame'|'roi-crop';sourceSha256:string|null;comparisonId:string|null;analysisDurationMs:number;modelPreparationMs:number;requestedSamples:number};
+  run?: {
+    pipeline: PipelineConfig;
+    inputSpace: 'full-frame' | 'roi-crop';
+    sourceSha256: string | null;
+    comparisonId: string | null;
+    analysisDurationMs: number;
+    modelPreparationMs: number;
+    requestedSamples: number;
+    /** Measured portions of the sampling loop. Setup and other work are included in analysisDurationMs. */
+    timingMs?: { decode: number; inference: number; trackingAndMeasurements: number };
+  };
   metadata: AnalysisMetadata;
   analysisRevision:{parentSessionId:string|null;selectionRevision:number;correctionSource:string};
   subjectSelection: SubjectSelection;
@@ -57,7 +67,7 @@ export const ANALYSIS_SCHEMA_VERSION = '10';
 /** Uploaded-video analysis rate (ADR-081: 5 → 10 Hz; old sessions keep their own samplingHz). */
 export const SAMPLING_HZ = 10;
 export const MAX_DURATION_SECONDS = 600;
-/** Rates an uploaded video may be analysed at: 10 Hz default, 5 Hz only to compare with sessions made before ADR-081. */
+/** Rates for uploaded video: 10 Hz default, 5 Hz for quick analysis or reproducing older runs. */
 export const ALLOWED_SAMPLING_HZ = [5, 10] as const;
 /** `?hz=5` in the page address re-runs the frozen 5 Hz setting (AGENTS.md comparisons); anything else = SAMPLING_HZ. */
 export function samplingHzFrom(search: string): number {

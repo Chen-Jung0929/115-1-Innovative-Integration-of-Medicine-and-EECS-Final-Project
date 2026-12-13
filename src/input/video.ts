@@ -51,6 +51,8 @@ export async function loadVideo(video: HTMLVideoElement, url: string, signal: Ab
   if (!video.requestVideoFrameCallback) throw new Error('此瀏覽器不支援精確的影格回呼，請使用新版 Chrome 或 Edge。');
 }
 const frames = new WeakMap<HTMLVideoElement, {position:number; frame:FrameRead}>();
+// Chromium rounds seeks through media time units. A few microseconds of drift must not stall a drawable frame.
+export const SEEK_POSITION_TOLERANCE_SECONDS = 0.00005;
 export function observePresentedFrame(video:HTMLVideoElement, mediaTimeSeconds:number):void {
   if (!video.seeking && Number.isFinite(mediaTimeSeconds)) frames.set(video,{position:video.currentTime,frame:{sourceTimeMs:mediaTimeSeconds*1000,timeBasis:'presentation',method:'callback',warnings:[]}});
 }
@@ -60,33 +62,48 @@ export class FrameReadError extends Error {
   }
 }
 /** Read a settled frame. A callback is preferred, but not required to re-fire on no-op seeks. */
-export function seekFrame(video: HTMLVideoElement, seconds: number, signal: AbortSignal): Promise<FrameRead> {
+export function seekFrame(video: HTMLVideoElement, seconds: number, signal: AbortSignal, presentationGraceMs = 150): Promise<FrameRead> {
   if (!Number.isFinite(seconds) || seconds<0) return Promise.reject(new Error('無效的取樣時間'));
   if(signal.aborted)return Promise.reject(new DOMException('已取消','AbortError'));
-  const atTarget=()=>Math.abs(video.currentTime-seconds)<1e-6;
-  const drawable=()=>!video.seeking && atTarget() && video.readyState>=2;
+  const atTarget=()=>Math.abs(video.currentTime-seconds)<=SEEK_POSITION_TOLERANCE_SECONDS;
+  const drawable=()=>!video.seeking && atTarget() && video.readyState>=2 && !video.error;
   const cached=frames.get(video);
-  if(drawable() && cached && Math.abs(cached.position-video.currentTime)<1e-6) return Promise.resolve({...cached.frame,method:'cached'});
+  if(drawable() && cached && Math.abs(cached.position-video.currentTime)<=SEEK_POSITION_TOLERANCE_SECONDS) return Promise.resolve({...cached.frame,method:'cached'});
   return new Promise((resolve,reject)=>{
     let callbackId=0, seekedSeen=false, callbackSeen=false, finished=false;
     const noOp=atTarget() && !video.seeking;
     const started=Date.now();
     const diagnostics=()=>({requestedTime:seconds,currentTime:video.currentTime,readyState:video.readyState,networkState:video.networkState,paused:video.paused,seeking:video.seeking,seekedSeen,callbackSeen,noOp,visibility:typeof document==='undefined'?'unknown':document.visibilityState,mediaError:video.error?.code??null});
-    const cleanup=()=>{clearTimeout(deadline);clearInterval(poll);video.cancelVideoFrameCallback(callbackId);video.removeEventListener('seeked',seeked);video.removeEventListener('error',fail);signal.removeEventListener('abort',abort);};
+    const cleanup = () => {
+      clearTimeout(deadline);
+      clearInterval(poll);
+      video.cancelVideoFrameCallback(callbackId);
+      video.removeEventListener('seeked', seeked);
+      video.removeEventListener('error', fail);
+      signal.removeEventListener('abort', abort);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', settled);
+    };
     const finish=(frame?:FrameRead,error?:Error)=>{
       if(finished)return;finished=true;cleanup();
       if(error)reject(error);else {frames.set(video,{position:video.currentTime,frame:frame!});resolve(frame!);}
     };
-    const seeked=()=>{seekedSeen=true;};
+    // A hidden tab can throttle both rVFC and timers. The settled media event still supplies a drawable frame.
+    const settled = () => {
+      const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+      if (drawable() && (hidden || Date.now() - started >= presentationGraceMs)) {
+        finish({ sourceTimeMs: video.currentTime * 1000, timeBasis: 'seek-position-estimate',
+          method: 'ready-frame', warnings: ['presentation-callback-unavailable'] });
+      }
+    };
+    const seeked=()=>{seekedSeen=true;settled();};
     const fail=()=>finish(undefined,new FrameReadError('media-error',diagnostics()));
     const abort=()=>finish(undefined,new DOMException('已取消','AbortError'));
     const deadline=setTimeout(()=>finish(undefined,new FrameReadError(video.seeking?'seek-not-settled':'frame-unavailable',diagnostics())),15000);
     // A settled HAVE_CURRENT_DATA frame is drawable even when rVFC is throttled.
     // Its currentTime is explicitly an estimate, never relabeled as exact frame PTS.
-    const poll=setInterval(()=>{
-      if(drawable() && Date.now()-started>=150)finish({sourceTimeMs:video.currentTime*1000,timeBasis:'seek-position-estimate',method:'ready-frame',warnings:['presentation-callback-unavailable']});
-    },25);
+    const poll=setInterval(settled,25);
     video.addEventListener('seeked',seeked);video.addEventListener('error',fail);signal.addEventListener('abort',abort,{once:true});
+    if(typeof document!=='undefined') document.addEventListener('visibilitychange',settled);
     const presented:VideoFrameRequestCallback=(_now,data)=>{
       callbackSeen=true;
       if(drawable())finish({sourceTimeMs:data.mediaTime*1000,timeBasis:'presentation',method:'callback',warnings:[]});
@@ -94,6 +111,7 @@ export function seekFrame(video: HTMLVideoElement, seconds: number, signal: Abor
     };
     callbackId=video.requestVideoFrameCallback(presented);
     if(!noOp) {try {video.currentTime=seconds;}catch {finish(undefined,new FrameReadError('seek-rejected',diagnostics()));}}
+    else settled();
   });
 }
 export function releaseVideo(video: HTMLVideoElement): void {

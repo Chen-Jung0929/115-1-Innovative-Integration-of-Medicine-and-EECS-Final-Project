@@ -162,12 +162,21 @@ for (const scenario of ['no-person', 'half-out-and-return', 'two-person'] as con
     const knees = rows.filter(row => row.joint === 'knee');
     const samples = session.samples;
     expect(session.run?.pipeline.id).toBe(scenario === 'two-person' ? 'full-frame-multi' : 'full-frame-single');
-    if (longFile) expect(session.durationMs).toBeGreaterThanOrEqual(120_000);
+    if (longFile) {
+      expect(session.durationMs).toBeCloseTo(129_100, 0);
+      expect(session.samplingHz).toBe(10);
+      expect(session.run?.requestedSamples).toBe(1291);
+      expect(samples).toHaveLength(1291);
+      expect(samples.at(-1)?.requestedTimeMs).toBe(129_000);
+      expect(Math.abs(samples.at(-1)!.sourceTimeMs - 129_000)).toBeLessThanOrEqual(50.001);
+      expect(samples.every((sample, index) => index === 0 || sample.sourceTimeMs > samples[index - 1]!.sourceTimeMs)).toBe(true);
+    }
     expect(knees.map(row => [
-      row.sample_index, row.side, row.source_time_ms, row.tracking_state, row.tracking_reasons,
+      row.sample_index, row.side, row.source_time_ms, row.requested_time_ms, row.timestamp_basis, row.decode_method,
+      row.tracking_state, row.tracking_reasons,
       row.subject_tracking_accepted, row.valid, row.auto_valid, row.raw_angle_deg, row.invalid_reason,
     ])).toEqual(samples.flatMap(sample => (['left', 'right'] as const).map(side => [
-      String(sample.sampleIndex), side, String(sample.sourceTimeMs), sample.tracking.state,
+      String(sample.sampleIndex), side, String(sample.sourceTimeMs), String(sample.requestedTimeMs), sample.decode.timeBasis, sample.decode.method, sample.tracking.state,
       sample.tracking.reasons.join('|'), String(sample.tracking.accepted),
       String(sample[side].valid), String(sample.automaticAngles[side].valid),
       sample[side].rawAngleDeg === null ? '' : String(sample[side].rawAngleDeg), sample[side].invalidReasons.join('|'),
@@ -226,13 +235,22 @@ for (const scenario of ['no-person', 'half-out-and-return', 'two-person'] as con
         expect(locked[0]!.candidates).toHaveLength(2);
         await expect(status).toContainText('畫面有其他人');
         const last = samples.at(-1)!;
+        if (longFile) {
+          const regressionFrame = samples.find(sample => Math.abs(sample.requestedTimeMs - 128_200) < .001)!;
+          expect(regressionFrame).toBeDefined();
+          // The 20 fps fixture may present the frame just before the requested time.
+          expect(Math.abs(regressionFrame.sourceTimeMs - 128_200)).toBeLessThanOrEqual(50.001);
+          expect(regressionFrame.tracking.state).toBe('MANUAL_REVIEW_REQUIRED');
+          await inspect(regressionFrame);
+          await expect(status).toContainText('這筆仍在停判');
+        }
         expect(last.candidates).toHaveLength(1);
         expect(last.tracking.state).toBe('MANUAL_REVIEW_REQUIRED');
         expect(samples.some(sample => sample.tracking.reasons.some(reason => reason.startsWith('restart-after')))).toBe(false);
         await inspect(last);
         await expect(status).toContainText('這筆仍在停判');
         await expect(status).not.toContainText('畫面有其他人');
-        await testInfo.attach('tracking-result', { body: JSON.stringify({ valid, total: samples.length, lock: locked[0]!.sourceTimeMs, last: last.sourceTimeMs, paused: locked.length }), contentType: 'application/json' });
+        await testInfo.attach('tracking-result', { body: JSON.stringify({ valid, total: samples.length, lock: locked[0]!.sourceTimeMs, last: last.sourceTimeMs, paused: locked.length, analysisDurationMs: session.run?.analysisDurationMs, timingMs: session.run?.timingMs }), contentType: 'application/json' });
       }
     }
     await activate(page.getByRole('button', { name: '放大檢查（含疊圖）' }));
@@ -240,6 +258,26 @@ for (const scenario of ['no-person', 'half-out-and-return', 'two-person'] as con
     await expect(enlarged.getByRole('status', { name: '目前取樣的追蹤狀態' })).toBeVisible();
   });
 }
+
+test('@smoke fast video analysis uses Full and saves its 5 Hz rate', async ({ page, browserName }) => {
+  await page.route(officialLive, route => route.fulfill({ body: 'synthetic-full-model' }));
+  await page.route(official, route => route.abort());
+  await page.goto('./');
+  await mockInference(page);
+  await page.getByLabel('影片檔：').setInputFiles(video);
+  const profile = page.getByLabel('分析模式', { exact: true });
+  await expect(profile).toHaveValue('standard');
+  await profile.selectOption('fast');
+  await page.getByRole('button', { name: '開始分析', exact: true }).press('Enter');
+  await expect(page.getByText('分析完成；', { exact: false })).toBeVisible();
+  const session: Session = JSON.parse(await downloadText(page, /下載研究 JSON/, browserName === 'webkit'));
+  expect(session.samples).toHaveLength(5);
+  expect(session.samplingHz).toBe(5);
+  expect(session.metadata.model.assetId).toBe(officialLive);
+  expect(session.run?.timingMs?.decode).toBeGreaterThan(0);
+  const rows = csvRows(await downloadText(page, /^下載 CSV$/, browserName === 'webkit'));
+  expect(rows.every(row => row.sampling_hz === '5' && row.model_asset_sha256 === session.metadata.model.assetSha256)).toBe(true);
+});
 
 const seatedPose = syntheticPose();
 seatedPose[23] = { ...seatedPose[23]!, y: .63 };
@@ -525,8 +563,12 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
     const landmarker = Object.values(sdk).find(value => typeof value === 'function' && 'POSE_CONNECTIONS' in value && 'createFromOptions' in value);
     if (!landmarker) throw new Error('PoseLandmarker export missing');
     Object.defineProperty(landmarker,'createFromOptions',{value:async () => ({
-      detectForVideo(canvas:HTMLCanvasElement,timeMs:number) {
-        const pixel = canvas.getContext('2d')!.getImageData(0,0,1,1).data;
+      detectForVideo(frameSource:HTMLCanvasElement | HTMLVideoElement,timeMs:number) {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext('2d')!;
+        context.drawImage(frameSource, 0, 0, 1, 1, 0, 0, 1, 1);
+        const pixel = context.getImageData(0,0,1,1).data;
         const after = pixel[2]! > pixel[0]!;
         const relative = timeMs - (after ? 500 : 350);
         const t = (relative % (after ? 1450 : 1100)) / (after ? 540 : 400);
