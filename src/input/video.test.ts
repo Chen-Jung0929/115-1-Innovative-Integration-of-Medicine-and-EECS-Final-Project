@@ -43,6 +43,33 @@ it('settled seek can finish without a seeked event, retaining approximate proven
  vi.useFakeTimers();try{const v=decoder();const pending=seekFrame(v,.4,new AbortController().signal);await vi.advanceTimersByTimeAsync(175);expect((await pending).sourceTimeMs).toBe(400);}finally{vi.useRealTimers();}
 });
 
+it('accepts a microsecond-rounded long seek without replacing the presented timestamp', async () => {
+  const v = decoder();
+  const result = seekFrame(v, 128.2, new AbortController().signal);
+  v.currentTime = 128.199998;
+  v.dispatchEvent(new Event('seeked'));
+  v.present(128.166667);
+  const frame = await result;
+  expect(frame.timeBasis).toBe('presentation');
+  expect(frame.sourceTimeMs).toBeCloseTo(128166.667, 6);
+});
+
+it('uses a settled frame immediately when a backgrounded video has no presentation callback', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'hidden' }));
+  const abort = new AbortController();
+  try {
+    const v = decoder();
+    const result = seekFrame(v, 128.2, abort.signal);
+    v.currentTime = 128.199998;
+    v.dispatchEvent(new Event('seeked'));
+    const frame = await result;
+    expect(frame).toMatchObject({ timeBasis: 'seek-position-estimate', method: 'ready-frame' });
+    expect(frame.sourceTimeMs).toBeCloseTo(128199.998, 6);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { abort.abort(); vi.useRealTimers(); vi.unstubAllGlobals(); }
+});
+
 describe('MediaRecorder files with an unknown duration (ADR-099)', ()=>{
  function recorded(){
   const t=new EventTarget();let duration=Infinity,time=0;

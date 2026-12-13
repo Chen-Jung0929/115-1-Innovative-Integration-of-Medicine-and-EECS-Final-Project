@@ -29,7 +29,7 @@ type ModelAsset = { bytes: Uint8Array; hash: string; id: string };
 const cachedModels = new Map<ModelVariant, { file: File | null; asset: ModelAsset }>();
 let fileset: ReturnType<typeof FilesetResolver.forVisionTasks> | undefined;
 
-export interface PoseEngine { detect(frame: HTMLCanvasElement, timeMs: number): Landmark[][]; close(): void }
+export interface PoseEngine { detect(frame: HTMLCanvasElement | HTMLVideoElement, timeMs: number): Landmark[][]; close(): void }
 export async function createPoseEngine(bytes: Uint8Array, numPoses = 1): Promise<PoseEngine> {
   // Each independent VIDEO stream needs its own tracking history and timestamp clock.
   fileset ??= FilesetResolver.forVisionTasks(`${import.meta.env.BASE_URL}mediapipe/wasm`).catch(() => {

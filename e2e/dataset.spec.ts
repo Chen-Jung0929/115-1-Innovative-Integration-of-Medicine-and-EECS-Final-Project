@@ -25,11 +25,16 @@ async function mockPose(page:Page) {
     export async function createPoseEngine(bytes,numPoses=1){
       if(numPoses===3&&new URLSearchParams(location.search).get('case')==='compare-failure')throw new Error('synthetic 3-pose unsupported');
       if(numPoses===2&&new URLSearchParams(location.search).get('case')==='adaptive-search-error')throw new Error('synthetic search unavailable');
-      let count=0,previous=-1;return {close(){},detect(canvas,time){
+      let count=0,previous=-1;return {close(){},detect(source,time){
       if(time<=previous)throw new Error('non-monotonic timestamp'); previous=time;
       const i=count++,scenario=new URLSearchParams(location.search).get('case');
       if(scenario==='full-dimensions'||scenario==='multi-cross'||scenario?.startsWith('single-')||scenario==='initial-missing'){
         if(numPoses!==1&&scenario!=='full-dimensions'&&scenario!=='multi-cross')throw new Error('primary flow changed candidate count');
+        const canvas=source instanceof HTMLVideoElement?document.createElement('canvas'):source;
+        if(source instanceof HTMLVideoElement){
+          canvas.width=source.videoWidth;canvas.height=source.videoHeight;
+          canvas.getContext('2d').drawImage(source,0,0);
+        }
         if(canvas.width!==320||canvas.height!==180)throw new Error('full-frame input was cropped');
         const ctx=canvas.getContext('2d'),left=ctx.getImageData(10,10,1,1).data,right=ctx.getImageData(310,10,1,1).data;
         if(left[0]<200||right[2]<200)throw new Error('outside-reference pixels missing');

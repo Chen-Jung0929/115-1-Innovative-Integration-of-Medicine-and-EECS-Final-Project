@@ -10,7 +10,7 @@ import {ComparisonPanel} from '../validation/ComparisonPanel';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { SAMPLING_HZ, samplingHzFrom, type Session } from '../domain/analysis';
 import { MODEL_URL, LIVE_MODEL_URL, MODEL_VERSION, MODEL_LOAD_ERROR } from '../pose/mediapipe';
-import { checkFile, loadVideo, seekFrame, observePresentedFrame, VIDEO_ACCEPT, DECODE_HELP } from '../input/video';
+import { checkFile, loadVideo, seekFrame, observePresentedFrame, VIDEO_ACCEPT, DECODE_HELP, SEEK_POSITION_TOLERANCE_SECONDS } from '../input/video';
 import { analyze } from '../motion/analyze';
 import { coverage, matchingSample, displayedRoi, nearestSample, smoothedSample } from '../motion/series';
 import { flexionProxy } from '../biomechanics/knee';
@@ -68,6 +68,10 @@ export function App() {
   const task = useRef<AbortController | null>(null);
   const [info, setInfo] = useState<{ name: string; duration: number; width: number; height: number } | null>(null);
   const [model, setModel] = useState<File | null>(null);
+  const [fastAnalysis, setFastAnalysis] = useState(false);
+  const standardHz = samplingHzFrom(globalThis.location?.search ?? '');
+  const samplingHz = fastAnalysis ? 5 : standardHz;
+  const modelVariant = fastAnalysis ? 'full' as const : undefined;
   const [storedSession, setSession] = useState<Session | null>(null);
   const [stale,setStale]=useState(false);
   const [history,setHistory]=useState<Session[]>([]);
@@ -158,7 +162,7 @@ export function App() {
       const sourceSha256=sourceFile.current?await sha256File(sourceFile.current):undefined;controller.signal.throwIfAborted();
       const result = await analyze(url.current, info.name, model, true, structuredClone(selection), controller.signal, (done, total, phase) => {
         if (!controller.signal.aborted) setProgress({ done, total, phase });
-      },{pipeline:{id:pipeline,numPoses:pipeline==='full-frame-multi'?multiPoses:1},samplingHz:samplingHzFrom(location.search),...(sourceSha256?{sourceSha256}:{})});
+      },{pipeline:{id:pipeline,numPoses:pipeline==='full-frame-multi'?multiPoses:1},samplingHz,...(modelVariant?{modelVariant}:{}),...(sourceSha256?{sourceSha256}:{})});
       controller.signal.throwIfAborted(); if(storedSession)setHistory(h=>[...h,storedSession]);setSession({...result,analysisRevision:{...result.analysisRevision,parentSessionId:storedSession?.metadata.sessionId??null}});setStale(false);
       if (video.current && result.samples[0]) video.current.currentTime = result.samples[0].requestedTimeMs / 1000;
       setNotice(`分析完成；本次用時 ${durationLabel((performance.now()-started)/1000)}。播放不會再次推論。可用取樣滑桿檢查每個已分析影格。`);
@@ -170,7 +174,7 @@ export function App() {
     task.current?.abort();uiSeek.current?.abort();const controller=new AbortController();task.current=controller;
     video.current?.pause();setBusy(true);setError('');setNotice('');setProgress({done:0,total:0,phase:'準備管線比較'});
     try{
-      const bundle=await comparePipelines(url.current,sourceFile.current,model,true,selection,multiPoses,controller.signal,(done,total,phase)=>{if(!controller.signal.aborted)setProgress({done,total,phase});},undefined,samplingHzFrom(location.search));
+      const bundle=await comparePipelines(url.current,sourceFile.current,model,true,selection,multiPoses,controller.signal,(done,total,phase)=>{if(!controller.signal.aborted)setProgress({done,total,phase});},undefined,samplingHz,modelVariant);
       controller.signal.throwIfAborted();setComparison(bundle);
       const first=bundle.entries.find(e=>e.session)?.session;
       if(first){if(storedSession)setHistory(h=>[...h,storedSession]);setSession(first);setPipeline(first.run!.pipeline.id);setStale(false);setSampleIndex(0);void seekPlayback(0);}
@@ -219,7 +223,7 @@ export function App() {
       setSelecting(false);setError('');
     }catch(e){setError(message(e));}
   }
-  const exact = session && !seeking ? (matchingSample(session.samples, timeMs) ?? (video.current?.paused ? session.samples.find(s=>s.decode.timeBasis==='seek-position-estimate' && Math.abs(s.requestedTimeMs-video.current!.currentTime*1000)<.001):undefined)) : undefined;
+  const exact = session && !seeking ? (matchingSample(session.samples, timeMs) ?? (video.current?.paused ? session.samples.find(s=>s.decode.timeBasis==='seek-position-estimate' && Math.abs(s.requestedTimeMs/1000-video.current!.currentTime)<=SEEK_POSITION_TOLERANCE_SECONDS):undefined)) : undefined;
   // Between samples (playing or paused): show the closest analyzed frame (at most half an interval away) and say so.
   // Windows follow the session's own rate, so old 5 Hz sessions still display as before (ADR-081).
   const hz = session?.samplingHz && session.samplingHz > 0 ? session.samplingHz : SAMPLING_HZ;
@@ -304,6 +308,16 @@ export function App() {
       {loading && <p role="status">讀取影片中…</p>}
       {info && <p className="file-info">{info.name} · {info.duration.toFixed(2)} 秒 · {info.width} × {info.height} 像素</p>}
       {info && <div className="activity-scope">
+        <label className="compact">分析模式
+          <select aria-label="分析模式" aria-describedby="analysis-mode-help" value={fastAnalysis ? 'fast' : 'standard'} disabled={busy}
+            onChange={event => { setFastAnalysis(event.target.value === 'fast'); if (storedSession) setStale(true); }}>
+            <option value="standard">標準（{model ? '本機模型' : 'Heavy'}，每秒 {standardHz} 次）</option>
+            <option value="fast">快速（{model ? '本機模型' : 'Full'}，每秒 5 次）</option>
+          </select>
+        </label>
+        <p id="analysis-mode-help" className="muted small">{fastAnalysis ? '快速模式適合先看整段結果。短暫動作可能落在兩筆取樣之間。' : '長片或 Demo 趕時間時，可選快速模式先看整段結果。'}</p>
+      </div>}
+      {info && <div className="activity-scope">
         <label className="compact">影片動作
           <select aria-label="影片動作" aria-describedby="activity-scope" value={activity} disabled={busy} onChange={event => setActivity(event.target.value as VideoActivity)}>
             {Object.entries(VIDEO_ACTIVITIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -323,7 +337,7 @@ export function App() {
       {info&&(pipeline!==DEFAULT_PIPELINE.id||selection?.correctionSource!=='controlled-single-default')&&<button className="secondary" disabled={busy||loading} onClick={restoreMainMode}>回到單人主要模式</button>}
       <details className="fold"><summary>進階設定：辨識模型</summary>
         <p>影片與鏡頭共用此設定。影像與分析結果只在此瀏覽器處理。</p>
-        <p>上傳影片預設使用 <a href={MODEL_URL} target="_blank" rel="noreferrer">Google Pose Landmarker Heavy（float16，第 1 版）</a>（最準、較慢）；即時鏡頭使用 <a href={LIVE_MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Full</a>（較快，能即時）。選了本機 .task 時兩者都用你選的檔。辨識套件版本 {MODEL_VERSION}。研究 JSON 記錄實際模型來源與 SHA-256，可與舊的 Lite 分析區分。</p>
+        <p>上傳影片的標準模式使用 <a href={MODEL_URL} target="_blank" rel="noreferrer">Google Pose Landmarker Heavy（float16，第 1 版）</a>。快速模式與即時鏡頭使用 <a href={LIVE_MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Full</a>。選了本機 .task 時，影片與鏡頭都用這個檔案。辨識套件版本 {MODEL_VERSION}。</p>
         <label>本機 .task 模型<input type="file" accept=".task" disabled={busy} onChange={e => { setModel(e.target.files?.[0] ?? null); e.target.value = ''; if(storedSession)setStale(true); }} /></label>
         {model && <p>{model.name} <button className="secondary" disabled={busy} onClick={() => { setModel(null); if(storedSession)setStale(true); }}>恢復預設模型</button></p>}
         <p>研究 JSON 會記錄實際模型來源、套件版本與 SHA-256。</p>
