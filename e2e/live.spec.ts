@@ -69,7 +69,8 @@ test('live camera starts hands-free, ends a segment on a second person, restarts
   await page.getByRole('button', { name: '用完整分析畫面看整段', exact: true }).click();
   await expect(page.getByText('影片檔：MP4、MOV（iPhone）、M4V、WebM（最多 500 MB、10 分鐘）')).toBeVisible();
   await expect(page.getByText(/^video-live-.*\.mp4 · /)).toBeVisible({ timeout: 15000 });
-  await expect(page.getByText(/分析完成/)).toBeVisible({ timeout: 60000 });
+  await expect(page.getByRole('status').filter({ hasText: /分析完成/ })).toBeVisible({ timeout: 60000 });
+  await expect(page.getByRole('complementary', { name: '分析完成摘要' })).toBeVisible();
   // Saved live segments survive the trip to the upload view.
   await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
   await expect(page.getByLabel('選擇量測段')).toBeVisible();

@@ -7,11 +7,12 @@ interface VideoReviewProps {
   disabled: boolean;
   onSeek: (seconds: number) => void;
   samples: ((expanded: boolean) => ReactNode) | undefined;
+  status: ReactNode;
   children: (expanded: boolean) => ReactNode;
 }
 
 /** Resize the existing video and canvas together so the decoded frame stays in place. */
-export function VideoReview({ video, duration, time, disabled, onSeek, samples, children }: VideoReviewProps) {
+export function VideoReview({ video, duration, time, disabled, onSeek, samples, status, children }: VideoReviewProps) {
   const [expanded, setExpanded] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [playError, setPlayError] = useState(false);
@@ -93,5 +94,6 @@ export function VideoReview({ video, duration, time, disabled, onSeek, samples, 
     </div>}
     {isLarge && playError && <p role="alert">無法播放所選影片，請再試一次。</p>}
     {samples?.(isLarge)}
+    {status}
   </div>;
 }

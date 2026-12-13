@@ -36,12 +36,14 @@ import { studentFeatures, type PelvisStudentModel } from '../biomechanics/pelvis
 import { calibrationNote, liftSession, poseAt, sessionFlexion } from '../motion/world3d';
 import { MANUAL_PITCH_RANGE, manualPitch, pitchLabel } from '../motion/devicePitch';
 import { Skeleton3D } from '../visualization/Skeleton3D';
-import { clinicalFlexionDetail, kneeToeNote, kneeToeValue, lockedBannerText, plainReason, qcStatus, showAngle, showClinicalFlexion, SIGNED_FLEXION_HELP, SIGNED_KNEE_HELP, trackingNotices, UNSIGNED_FLEXION_HELP } from './plain';
+import { clinicalFlexionDetail, kneeToeNote, kneeToeValue, plainReason, qcStatus, showAngle, showClinicalFlexion, SIGNED_FLEXION_HELP, SIGNED_KNEE_HELP, trackingNotices, UNSIGNED_FLEXION_HELP } from './plain';
 import { frontalTimeline, type BaselineSource, type ViewChoice } from '../motion/frontalTimeline';
 import { FrontalOverlay, FrontalCuePanel, FrontalLegend, linesDrawn } from '../visualization/FrontalOverlay';
 import { CUE_POLICY } from '../motion/frontalCues';
 import { createLiveKeep, LivePanel } from './LivePanel';
 import { VideoReview } from './VideoReview';
+import { VideoResultSummary } from './VideoResultSummary';
+import { videoResultSummary, videoTrackingMessage } from './videoResultStatus';
 import { ShootingTips } from './shootingTips';
 
 const VIDEO_ACTIVITIES = {
@@ -258,6 +260,11 @@ export function App() {
   const pelvisFromStudent = !!pelvisStudent && !!drawn && studentFeatures(pelvisStudent, drawn.landmarks, info?.width ?? 640, info?.height ?? 360) !== null;
   const notices = useMemo(() => session ? trackingNotices(session.samples, 'video', session.metadata.sourceWidthPx, session.metadata.sourceHeightPx) : null, [session]);
   const trackNotice = sample ? notices?.get(sample.sampleIndex) ?? null : null;
+  const videoResult = useMemo(() => session ? videoResultSummary(session.samples) : null, [session]);
+  const playbackStatus = sample && session && videoResult && !selecting ? videoTrackingMessage(
+    sample, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx,
+    videoResult.lockStarts.get(sample.sampleIndex), videoResult.restarts.get(sample.sampleIndex),
+  ) : null;
   // While a seek is in flight there is no sample yet: keep the last prompt instead of flashing "no result".
   // Read the existing gated side-view metric; never show an oblique approximation as a side measure.
   const shank = frontalFrame?.view === 'side' && !frontalFrame.approximate ? frontalFrame.lateral : null;
@@ -310,6 +317,7 @@ export function App() {
       </div>}
       {busy && <AnalysisProgress phase={progress.phase} done={progress.done} total={progress.total}/>}
       {error && <p role="alert" className="error">{error}</p>}{notice && <p role="status" className="notice">{notice}</p>}
+      {videoResult && <VideoResultSummary result={videoResult} />}
       <p className="muted">適用：單人、鏡頭固定、頭到腳完整入鏡，不需框選。目前模式：{pipeline===DEFAULT_PIPELINE.id&&selection?.correctionSource==='controlled-single-default'?'單人完整影格（主要模式）':info?`${PIPELINE_NAMES[pipeline]}（實驗設定）`:'單人完整影格（主要模式）'}。</p>
       {info && <details className="fold"><summary>怎麼拍最準</summary><ShootingTips title="" {...(squatChecks ? {} : { ids: ['clothing', 'frame'] })} /></details>}
       {info&&(pipeline!==DEFAULT_PIPELINE.id||selection?.correctionSource!=='controlled-single-default')&&<button className="secondary" disabled={busy||loading} onClick={restoreMainMode}>回到單人主要模式</button>}
@@ -335,11 +343,12 @@ export function App() {
           <label className="compact">顯示側別<select value={side} onChange={e => setSide(e.target.value as typeof side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
         </div>
       </div>
-      {sample?.tracking.state==='MANUAL_REVIEW_REQUIRED'&&<aside className="banner warn">{lockedBannerText(trackNotice?.cause ?? 'lost-track', 'video', trackNotice?.sinceMs)}</aside>}
       <div className="workspace"><div className="stage-col">
         <VideoReview video={video} duration={info?.duration} time={timeMs / 1000}
           disabled={selecting || busy || loading || mode !== 'video'}
           onSeek={seconds => void seekPlayback(seconds)}
+          status={playbackStatus && <aside role="status" aria-label="目前取樣的追蹤狀態"
+            className={playbackStatus.warning ? 'banner warn' : 'banner'}>{playbackStatus.text}</aside>}
           samples={session && session.samples.length > 0 ? expanded => {
             const last = session.samples.length - 1;
             const index = expanded ? sample?.sampleIndex ?? sampleIndex : sampleIndex;
