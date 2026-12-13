@@ -30,9 +30,9 @@ import { hipFlexionProxy } from '../biomechanics/posture';
 import { Metric } from './Metric';
 import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
 import { clampBody, pelvisAtTime, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
-import { PelvisOverlay } from '../visualization/PelvisOverlay';
-import { loadPelvisStudent } from './studentAsset';
-import { studentFeatures, type PelvisStudentModel } from '../biomechanics/pelvisStudent';
+import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
+import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
+import { usePelvisStudent } from './studentAsset';
 import { calibrationNote, liftSession, poseAt, sessionFlexion } from '../motion/world3d';
 import { MANUAL_PITCH_RANGE, manualPitch, pitchLabel } from '../motion/devicePitch';
 import { Skeleton3D } from '../visualization/Skeleton3D';
@@ -68,10 +68,11 @@ export function App() {
   const task = useRef<AbortController | null>(null);
   const [info, setInfo] = useState<{ name: string; duration: number; width: number; height: number } | null>(null);
   const [model, setModel] = useState<File | null>(null);
-  const [fastAnalysis, setFastAnalysis] = useState(false);
+  const [analysisProfile, setAnalysisProfile] = useState<'standard' | 'fast' | 'heavy'>('standard');
   const standardHz = samplingHzFrom(globalThis.location?.search ?? '');
+  const fastAnalysis = analysisProfile === 'fast';
   const samplingHz = fastAnalysis ? 5 : standardHz;
-  const modelVariant = fastAnalysis ? 'full' as const : undefined;
+  const modelVariant = analysisProfile === 'heavy' ? 'heavy' : 'full';
   const [storedSession, setSession] = useState<Session | null>(null);
   const [stale,setStale]=useState(false);
   const [history,setHistory]=useState<Session[]>([]);
@@ -162,7 +163,7 @@ export function App() {
       const sourceSha256=sourceFile.current?await sha256File(sourceFile.current):undefined;controller.signal.throwIfAborted();
       const result = await analyze(url.current, info.name, model, true, structuredClone(selection), controller.signal, (done, total, phase) => {
         if (!controller.signal.aborted) setProgress({ done, total, phase });
-      },{pipeline:{id:pipeline,numPoses:pipeline==='full-frame-multi'?multiPoses:1},samplingHz,...(modelVariant?{modelVariant}:{}),...(sourceSha256?{sourceSha256}:{})});
+      },{pipeline:{id:pipeline,numPoses:pipeline==='full-frame-multi'?multiPoses:1},samplingHz,modelVariant,...(sourceSha256?{sourceSha256}:{})});
       controller.signal.throwIfAborted(); if(storedSession)setHistory(h=>[...h,storedSession]);setSession({...result,analysisRevision:{...result.analysisRevision,parentSessionId:storedSession?.metadata.sessionId??null}});setStale(false);
       if (video.current && result.samples[0]) video.current.currentTime = result.samples[0].requestedTimeMs / 1000;
       setNotice(`分析完成；本次用時 ${durationLabel((performance.now()-started)/1000)}。播放不會再次推論。可用取樣滑桿檢查每個已分析影格。`);
@@ -249,19 +250,16 @@ export function App() {
     return () => ctl.abort();
   }, [session, sideIndex, pelvicWeights, body]);
   const frameSide = !!sample && sideIndex.has(sample.sampleIndex);
-  /** ADR-103/105: estimated ASIS/PSIS drawn on the video (default off since 12/01 醫學組 review; side view with the pelvic card only). */
-  const [pelvisPoints, setPelvisPoints] = useState(false);
-  const drawPelvis = squatChecks && frameSide && pelvisPoints && !!pelvic && !selecting;
-  /** ADR-107: the point model that places the drawn ASIS/PSIS/C7 (falls back to the enhancer points until loaded or if it fails). */
-  const [pelvisStudent, setPelvisStudent] = useState<PelvisStudentModel | undefined>(undefined);
-  useEffect(() => {
-    if (!squatChecks || !frameSide || !pelvic || pelvisStudent) return; // Preload with the visible pelvic card.
-    let alive = true;
-    loadPelvisStudent().then(m => { if (alive) setPelvisStudent(m); }, () => { /* keep the enhancer points */ });
-    return () => { alive = false; };
-  }, [squatChecks, frameSide, pelvic, pelvisStudent]);
-  /** Whether the drawn points on this frame come from the point model (else the enhancer fallback, no C7): the toggle text says which. */
-  const pelvisFromStudent = !!pelvisStudent && !!drawn && studentFeatures(pelvisStudent, drawn.landmarks, info?.width ?? 640, info?.height ?? 360) !== null;
+  const sourceWidth = info?.width ?? 640;
+  const sourceHeight = info?.height ?? 360;
+  const showReferenceLines = frontalView && !!session && !selecting;
+  const useSquatOverlay = showSquatLines && linesDrawn(frontalFrame);
+  const markerSample = showReferenceLines && (squatChecks || activity === 'sit-to-stand') && canDrawPelvis(drawn, sourceWidth, sourceHeight) ? drawn : undefined;
+  const wholeFrameMarkers = session?.run?.pipeline.id !== 'roi-crop';
+  const pelvisStudent = usePelvisStudent(!!markerSample && wholeFrameMarkers);
+  const pelvisDrawing = markerSample && session ? pelvisPointsForFrame(markerSample,
+    pelvic ? pelvisAtTime(session.samples, pelvic, timeMs, markerSample, smoothMaxGapMs(hz)) : undefined,
+    wholeFrameMarkers ? pelvisStudent : undefined, sourceWidth, sourceHeight) : null;
   const notices = useMemo(() => session ? trackingNotices(session.samples, 'video', session.metadata.sourceWidthPx, session.metadata.sourceHeightPx) : null, [session]);
   const trackNotice = sample ? notices?.get(sample.sampleIndex) ?? null : null;
   const videoResult = useMemo(() => session ? videoResultSummary(session.samples) : null, [session]);
@@ -309,10 +307,11 @@ export function App() {
       {info && <p className="file-info">{info.name} · {info.duration.toFixed(2)} 秒 · {info.width} × {info.height} 像素</p>}
       {info && <div className="activity-scope">
         <label className="compact">分析模式
-          <select aria-label="分析模式" aria-describedby="analysis-mode-help" value={fastAnalysis ? 'fast' : 'standard'} disabled={busy}
-            onChange={event => { setFastAnalysis(event.target.value === 'fast'); if (storedSession) setStale(true); }}>
-            <option value="standard">標準（{model ? '本機模型' : 'Heavy'}，每秒 {standardHz} 次）</option>
+          <select aria-label="分析模式" aria-describedby="analysis-mode-help" value={analysisProfile} disabled={busy}
+            onChange={event => { setAnalysisProfile(event.target.value as typeof analysisProfile); if (storedSession) setStale(true); }}>
+            <option value="standard">標準（{model ? '本機模型' : 'Full'}，每秒 {standardHz} 次）</option>
             <option value="fast">快速（{model ? '本機模型' : 'Full'}，每秒 5 次）</option>
+            <option value="heavy">研究重跑（{model ? '本機模型' : 'Heavy'}，每秒 {standardHz} 次）</option>
           </select>
         </label>
         <p id="analysis-mode-help" className="muted small">{fastAnalysis ? '快速模式適合先看整段結果。短暫動作可能落在兩筆取樣之間。' : '長片或 Demo 趕時間時，可選快速模式先看整段結果。'}</p>
@@ -325,8 +324,9 @@ export function App() {
         </label>
         <p id="activity-scope" className="muted small" role="status">
           {squatChecks ? '深蹲支援姿勢指標。分析後可在「動作檢查」開啟姿勢檢查線，查看參考線與提示。'
-            : activity === 'unspecified' ? '目前提供骨架與基本膝角供觀察。影片是深蹲時，可選「深蹲」開啟姿勢檢查。'
+            : activity === 'unspecified' ? '目前提供骨架與基本膝角供觀察。選深蹲或坐到站可查看側面骨盆估計點。'
             : `「${VIDEO_ACTIVITIES[activity]}」目前提供骨架與基本膝角供觀察，尚無專用姿勢評估。`}
+          {(squatChecks || activity === 'sit-to-stand') && ' 全身側面可顯示團隊模型估計的骨盆前後連線。'}
         </p>
       </div>}
       {busy && <AnalysisProgress phase={progress.phase} done={progress.done} total={progress.total}/>}
@@ -337,7 +337,7 @@ export function App() {
       {info&&(pipeline!==DEFAULT_PIPELINE.id||selection?.correctionSource!=='controlled-single-default')&&<button className="secondary" disabled={busy||loading} onClick={restoreMainMode}>回到單人主要模式</button>}
       <details className="fold"><summary>進階設定：辨識模型</summary>
         <p>影片與鏡頭共用此設定。影像與分析結果只在此瀏覽器處理。</p>
-        <p>上傳影片的標準模式使用 <a href={MODEL_URL} target="_blank" rel="noreferrer">Google Pose Landmarker Heavy（float16，第 1 版）</a>。快速模式與即時鏡頭使用 <a href={LIVE_MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Full</a>。選了本機 .task 時，影片與鏡頭都用這個檔案。辨識套件版本 {MODEL_VERSION}。</p>
+        <p>上傳影片的標準、快速模式與即時鏡頭使用 <a href={LIVE_MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Full</a>。研究重跑可選 <a href={MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Heavy</a>。選了本機 .task 時，影片與鏡頭都用這個檔案。辨識套件版本 {MODEL_VERSION}。</p>
         <label>本機 .task 模型<input type="file" accept=".task" disabled={busy} onChange={e => { setModel(e.target.files?.[0] ?? null); e.target.value = ''; if(storedSession)setStale(true); }} /></label>
         {model && <p>{model.name} <button className="secondary" disabled={busy} onClick={() => { setModel(null); if(storedSession)setStale(true); }}>恢復預設模型</button></p>}
         <p>研究 JSON 會記錄實際模型來源、套件版本與 SHA-256。</p>
@@ -350,7 +350,7 @@ export function App() {
     <section className="card" aria-labelledby="review-title">
       <div className="card-head"><h2 id="review-title">動作檢查</h2>
         <div className="toolbar">
-          {squatChecks && <label className="switch"><input type="checkbox" role="switch" checked={frontalView} onChange={e=>setFrontalView(e.target.checked)} /><span>姿勢檢查線</span></label>}
+          {info && <label className="switch"><input type="checkbox" role="switch" checked={frontalView} onChange={e=>setFrontalView(e.target.checked)} /><span>{squatChecks ? '姿勢檢查線' : '參考線'}</span></label>}
           {showSquatLines && <label className="compact">基準線位置<select aria-label="基準線位置" value={baselineSource} onChange={e=>setBaselineSource(e.target.value as BaselineSource)}><option value="standing-trunk">站直時的軀幹中線（預設）</option><option value="heel-midpoint">兩腳跟中點</option></select></label>}
           {showSquatLines && <label className="compact">檢查方式<select aria-label="檢查方式" value={viewChoice} onChange={e=>setViewChoice(e.target.value as ViewChoice)}><option value="auto">自動判斷拍攝角度（預設）</option><option value="frontal">一律用正面檢查</option><option value="side">一律用側面檢查</option></select></label>}
           {showSquatLines && viewChoice==='auto' && <label className="switch"><input type="checkbox" role="switch" checked={obliqueRef} onChange={e=>setObliqueRef(e.target.checked)} /><span>斜角也判斷（僅供參考）</span></label>}
@@ -388,16 +388,18 @@ export function App() {
                 setTimeMs(known?.sourceTimeMs ?? v.currentTime * 1000); setSeeking(false);
               }}
               onError={() => { if (info) { setError(`影片播放解碼失敗：${DECODE_HELP}`); setSession(null); } }} />
-            <Overlay sample={drawn} width={info?.width ?? 640} height={info?.height ?? 360} side={side} diagnostic={diagnostic} muted={showSquatLines && !!session && !selecting} />
-            {showSquatLines && session && !selecting && <FrontalOverlay sample={drawn} frame={frontalFrame} width={info?.width ?? 640} height={info?.height ?? 360} shoulderLabelForward={drawPelvis && pelvisFromStudent} />}
-            {drawPelvis && session && <PelvisOverlay sample={drawn} pelvis={pelvisAtTime(session.samples, pelvic!, timeMs, drawn, smoothMaxGapMs(hz))} student={pelvisStudent} width={info?.width ?? 640} height={info?.height ?? 360} />}
+            <Overlay sample={drawn} width={sourceWidth} height={sourceHeight} side={side} diagnostic={diagnostic} muted={showReferenceLines} />
+            {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawn} frame={frontalFrame} width={sourceWidth} height={sourceHeight} shoulderLabelForward={!!pelvisDrawing?.c7} />}
+            {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} width={sourceWidth} height={sourceHeight} />}
+            {markerSample && pelvisDrawing && <PelvisOverlay sample={markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} />}
             {selecting && info && !seeking && <RoiSelector width={info.width} height={info.height} roi={draft} onChange={setDraft} drawNew={drawNew} onDrawEnd={()=>setDrawNew(false)} />}
             {experiments && selection && info && !selecting && <svg className="roi-border" viewBox={`0 0 ${info.width} ${info.height}`} aria-label="受測者 ROI 範圍"><rect {...(pipeline==='roi-crop'?(sample?.roi??displayedRoi(session?.samples??[],timeMs)??roiAt(selection,timeMs,info.width,info.height).roi):(sample?.targetReferenceRoi??selection.roi))} fill="none" stroke="#ffda57" strokeWidth={Math.max(2,info.width/250)} /></svg>}
             {!info && !loading && <p className="stage-empty">選擇影片後，畫面會出現在這裡</p>}
           </div>}
         </VideoReview>
         {showSquatLines && session && !selecting && <FrontalCuePanel {...cue} />}
-        {showSquatLines && session && !selecting && linesDrawn(frontalFrame) && <FrontalLegend view={frontalFrame?.view} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={drawPelvis} />}
+        {showSquatLines && session && !selecting && linesDrawn(frontalFrame) && <FrontalLegend view={frontalFrame?.view} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={!!pelvisDrawing} />}
+        {pelvisDrawing && <p className="small muted">紫色虛線是{pelvisDrawing.source === 'student' ? '團隊模型估計的骨盆前後連線與可用標記點' : '備用估計的骨盆前後連線'}。</p>}
         {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">這段影片裡沒有「站直不動 1 秒」的片段，基準線改用整段影片中站得最直的幾格來定。</p>}
         {session && !selecting && <Skeleton3D sample={drawn} points={pose3d} note={calibrationNote(lift3d?.context)} pitchText={pitchLabel(session.cameraPitch)} uprightDeg={lift3d?.uprightDeg ?? null}>
           <label className="compact pitch-input">拍攝時手機俯角（°）<input type="number" inputMode="decimal" min={MANUAL_PITCH_RANGE.min} max={MANUAL_PITCH_RANGE.max} step={1} placeholder="未提供" disabled={session.cameraPitch?.source === 'device-orientation'}
@@ -425,7 +427,6 @@ export function App() {
             <p>髖彎曲（站直 0°、彎曲為正、伸展為負）= 大腿偏離「肩→髖延長線」的角度；側面拍攝時依面向分正負（膝在延長線前方 = 彎曲），其他拍攝角度不分正負（= 180° − 髖角）。數值：{clinicalFlexionDetail(f)}。髖角 = 肩–髖–膝在髖的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定髖屈曲 proxy：{angle?.valid ? `${hipFlexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角）。</p><p>{qcStatus(angle, !!sample)}</p><p>3D 骨架（試驗）：{w === null ? 'N/A' : `${w.toFixed(1)}°`}（同一個肩–髖–膝角度改用 3D 骨架點計算，自訂）。3D 髖角只是近似值：MediaPipe 的髖點不是真正的髖關節中心，與 OpenCap 比對時不同受試者的偏差方向甚至相反（−14° 到 +25°），請勿當作臨床髖屈曲角。</p></Metric>;
         })}
         {frameSide && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} />}
-        {frameSide && pelvic && <label className="compact pelvis-toggle"><input type="checkbox" checked={pelvisPoints} onChange={e => setPelvisPoints(e.target.checked)} /><span>{pelvisFromStudent ? <>在影片上畫估計的點：ASIS（髂前上棘）、PSIS（髂後上棘）與 C7（第七頸椎），<span style={{ color: '#8e6fd8' }}>淡紫色虛線圈與連線</span>。由團隊用動捕資料訓練的小模型估計（4 人驗證，誤差中位數約 2–3 公分，個別點可到 4–5 公分），不是骨頭的真實位置；骨盆前傾的數字不是用這些點算的。</> : <>在影片上畫估計的骨盆前後點：ASIS（髂前上棘）、PSIS（髂後上棘），<span style={{ color: '#8e6fd8' }}>淡紫色虛線圈與連線</span>。目前用的是較粗略的備用估計（約差 5 公分，不畫 C7），只用來看骨盆轉動，不是骨頭的真實位置。</>}</span></label>}
         {session && <Metric name="小腿前傾（側面估計）"
           value={shank?.tibiaLean.valid ? `${shank.tibiaLean.value.toFixed(1)}°` : 'N/A'}
           note={shank?.tibiaLean.valid ? `靠鏡頭側：${sideName(shank.side)}腳；0° = 小腿垂直` : !sample || shank ? '目前取樣沒有可靠的點位或足部方向' : '請使用正側面拍攝的影片'}>

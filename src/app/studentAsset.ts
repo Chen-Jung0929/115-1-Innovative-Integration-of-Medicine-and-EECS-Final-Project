@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { parsePelvisStudent, type PelvisStudentModel } from '../biomechanics/pelvisStudent';
 
 /** Same-origin pelvis/C7 point model (≈160 kB, public/student), loaded once per page on first use (ADR-107). */
@@ -8,4 +9,15 @@ export function loadPelvisStudent(): Promise<PelvisStudentModel> {
     .then(parsePelvisStudent)
     .catch(e => { cached = undefined; throw e; });
   return cached;
+}
+
+export function usePelvisStudent(enabled: boolean): PelvisStudentModel | undefined {
+  const [model, setModel] = useState<PelvisStudentModel>();
+  useEffect(() => {
+    if (!enabled || model) return;
+    let cancelled = false;
+    void loadPelvisStudent().then(value => { if (!cancelled) setModel(value); }, () => {});
+    return () => { cancelled = true; };
+  }, [enabled, model]);
+  return model;
 }

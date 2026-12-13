@@ -94,7 +94,7 @@ npm ci --cache /workspace/.cache/npm
 正式建置使用 `npm run build`，`npm run preview` 可在本機檢查建置結果。
 ## 首次使用姿態辨識
 
-選取影片後按「開始分析」，或切到「即時鏡頭」按「開啟鏡頭」。GitHub Pages 直接提供即時鏡頭與快速影片模式使用的 **Pose Landmarker Full**（約 9 MB）。上傳影片的標準模式使用 **Pose Landmarker Heavy**（約 29 MB）。自架站缺少對應模型時，瀏覽器會向 Google 下載固定版本。首次使用要等模型與 WASM 下載和初始化。影片、鏡頭影像與分析結果都在本機處理。詳見[模型與資源說明](docs/MODEL_SETUP.md)。
+選取影片後按「開始分析」，或切到「即時鏡頭」按「開啟鏡頭」。GitHub Pages 直接提供上傳影片預設與即時鏡頭使用的 **Pose Landmarker Full**（約 9 MB）。上傳影片可在「研究重跑」選 **Pose Landmarker Heavy**（約 29 MB）。自架站缺少對應模型時，瀏覽器會向 Google 下載固定版本。首次使用要等模型與 WASM 下載和初始化。影片、鏡頭影像與分析結果都在本機處理。詳見[模型與資源說明](docs/MODEL_SETUP.md)。
 
 若看到「模型載入失敗，請確認網路後重試」，恢復網路後按重試即可。需使用指定模型的研究者，可在「上傳影片 → 進階設定：辨識模型」選取本機 .task。兩種輸入共用此選擇；研究 JSON 保存實際來源、套件版本與 SHA-256。詳見[模型與資源說明](docs/MODEL_SETUP.md)及[本次驗證紀錄](docs/updates/iteration-19.md)。
 
@@ -107,7 +107,7 @@ npm ci --cache /workspace/.cache/npm
 
    追蹤中斷（例如模型幾格把人畫錯、蹲太快）時會暫停判斷並顯示橫幅；畫面上只剩一個人、連續平順追到約 1 秒（或站直不動約 0.5 秒）後自動重新開始一段，不會整段後面都找不到（[第 28 輪](docs/updates/iteration-28-mov-tracking-recovery.md)、ADR-099）。
 3. 按「開始分析」。影片是深蹲時，可在「影片動作」選「深蹲」，開啟深蹲姿勢提示、參考線與相關指標。未指定、坐到站、伏地挺身與其他動作均可查看骨架、基本膝角與曲線。可在分析後變更動作顯示，換片會回到「未指定」。詳見[第 36 輪紀錄](docs/updates/iteration-36-video-activity-scope.md)。
-   不需 ROI；模型收到完整原圖。預設「標準」為 Heavy、每秒 10 次目標取樣。「快速」為 Full、每秒 5 次，可先看整段結果，短暫動作可能落在取樣之間。選了本機 .task 時兩種模式皆使用該模型。用 `?hz=5` 搭配「標準」可重跑指定的 5 Hz 比較。分析會更新進度，也可取消。研究 JSON 可查實際模型、取樣率及解碼、推論和品管／量測各階段耗時。詳見[第 38 輪紀錄](docs/updates/iteration-38-long-video-throughput.md)。
+   不需 ROI；模型收到完整原圖。「標準」用 Full、每秒 10 次目標取樣。「快速」用 Full、每秒 5 次。「研究重跑」可選原有 Heavy。選了本機 .task 時各模式使用該模型。需要 Heavy 的 5 Hz 對照時，以 `?hz=5` 搭配「研究重跑」。研究 JSON 可查實際模型、取樣率及解碼、推論和品管／量測耗時。[第 40 輪紀錄](docs/updates/iteration-40-desktop-full-student-overlays.md)
 4. 完成後播放、暫停或使用取樣滑桿，檢查骨架、左右膝 2D 內角及下方時間曲線；播放不會重新執行模型。在「動作檢查」按「放大檢查（含疊圖）」即可在頁內滿版查看原片、骨架與已開啟的姿勢檢查線。用「上一筆取樣」、「下一筆取樣」或「逐格檢查」滑桿定位已分析的取樣，再按「退出放大檢查」回到同一位置。詳見[第 35 輪紀錄](docs/updates/iteration-35-video-review.md)。
 5. 查看「分析完成摘要」中的左右膝有效筆數、至少一側有效筆數和人物停判區間。區間使用已記錄的來源時間和取樣編號。回放可看到仍停判、正在確認或實際開始新追蹤段的提示。無效量測顯示 **N/A**，曲線留斷點。詳見[第 37 輪紀錄](docs/updates/iteration-37-video-result-status.md)。
 6. 按「下載 CSV」匯出角度，或「下載研究 JSON」保存原始 landmarks、候選、QC、時戳與版本。關閉網頁前先下載，沒有自動上傳或保存。
