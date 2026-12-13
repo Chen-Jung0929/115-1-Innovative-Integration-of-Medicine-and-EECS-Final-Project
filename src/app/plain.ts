@@ -210,3 +210,6 @@ export function kneeToeNote(v: ScalarValue | undefined, view: string | null | un
   if (v && (v.invalidReasons[0] === 'unsupported-view' || view === 'side' || view === 'oblique')) return '只適用正面拍攝';
   return plainReason(v, hasSample, notice);
 }
+
+/** ADR-110: what the "模型" number on the knee/hip cards is and how far to trust it. */
+export const MODEL_FLEX_HELP = '團隊用動作捕捉資料訓練的小模型，從同一格的 MediaPipe 影像點與 3D 點估計 3D 關節角（膝 = 180° − 髖關節中心–膝–踝夾角；髖 = 180° − 同側肩峰–髖關節中心–膝夾角），再減掉這支影片站直畫格（靠鏡頭膝 ≤ 20°）的中位數，所以是「和站直時比多彎了幾度」。上面的大數字是絕對角度、不是和站直比，兩者不能直接相減比較；動捕定義站直時本來就不是 0°（膝約 5–16°、髖約 17–25°），所以模型不顯示絕對值。只顯示靠鏡頭那隻腳。驗證（實驗室 9 人深蹲、正側面、留一人在外；把 2D 也換算成「和站直比」再比）：膝誤差平均 3.9°（2D 4.5°），蹲到底時 5.7°（2D 7.6°）；髖 4.8°（2D 6.3°），蹲到底時 6.6°（2D 9.7°）。但 9 人中有 1 人模型反而差 4–8°，驗證時的「站直」定義也和這裡略有不同；手機拍攝尚未驗證。不是臨床量測，提示與門檻仍用 2D 大數字（自訂）。';

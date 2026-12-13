@@ -31,12 +31,14 @@ import { Metric } from './Metric';
 import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
 import { clampBody, pelvisAtTime, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { PelvisOverlay } from '../visualization/PelvisOverlay';
-import { loadPelvisStudent } from './studentAsset';
+import { loadAngleStudent, loadPelvisStudent } from './studentAsset';
+import type { AngleStudentModel } from '../biomechanics/angleStudent';
+import { sessionModelFlexion } from '../motion/modelAngles';
 import { studentFeatures, type PelvisStudentModel } from '../biomechanics/pelvisStudent';
 import { calibrationNote, liftSession, poseAt, sessionFlexion } from '../motion/world3d';
 import { MANUAL_PITCH_RANGE, manualPitch, pitchLabel } from '../motion/devicePitch';
 import { Skeleton3D } from '../visualization/Skeleton3D';
-import { clinicalFlexionDetail, kneeToeNote, kneeToeValue, plainReason, qcStatus, showAngle, showClinicalFlexion, SIGNED_FLEXION_HELP, SIGNED_KNEE_HELP, trackingNotices, UNSIGNED_FLEXION_HELP } from './plain';
+import { clinicalFlexionDetail, MODEL_FLEX_HELP, kneeToeNote, kneeToeValue, plainReason, qcStatus, showAngle, showClinicalFlexion, SIGNED_FLEXION_HELP, SIGNED_KNEE_HELP, trackingNotices, UNSIGNED_FLEXION_HELP } from './plain';
 import { frontalTimeline, type BaselineSource, type ViewChoice } from '../motion/frontalTimeline';
 import { FrontalOverlay, FrontalCuePanel, FrontalLegend, linesDrawn } from '../visualization/FrontalOverlay';
 import { CUE_POLICY } from '../motion/frontalCues';
@@ -262,6 +264,18 @@ export function App() {
   }, [squatChecks, frameSide, pelvic, pelvisStudent]);
   /** Whether the drawn points on this frame come from the point model (else the enhancer fallback, no C7): the toggle text says which. */
   const pelvisFromStudent = !!pelvisStudent && !!drawn && studentFeatures(pelvisStudent, drawn.landmarks, info?.width ?? 640, info?.height ?? 360) !== null;
+  /** ADR-110: knee/hip flexion from the team's angle model, shown next to the 2D value on side-view frames only (validated there). */
+  const [angleStudent, setAngleStudent] = useState<AngleStudentModel | undefined>(undefined);
+  useEffect(() => {
+    if (!squatChecks || !sideIndex.size || angleStudent) return;
+    let alive = true;
+    loadAngleStudent().then(m => { if (alive) setAngleStudent(m); }, () => { /* no model numbers; the 2D values stay */ });
+    return () => { alive = false; };
+  }, [squatChecks, sideIndex, angleStudent]);
+  const modelFlexMap = useMemo(() => session && angleStudent && sideIndex.size ? sessionModelFlexion(angleStudent, session.samples, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx, x => sideIndex.has(x.sampleIndex)) : null, [session, angleStudent, sideIndex]);
+  const modelFlex = (joint: 'knee' | 'hip', s: 'left' | 'right') => (squatChecks && frameSide && sample ? modelFlexMap?.get(sample.sampleIndex)?.[`${joint}_${s === 'left' ? 'L' : 'R'}`] : undefined) ?? null;
+  const signed = (v: number) => { const r = Math.round(v); return `${r >= 0 ? '+' : '−'}${Math.abs(r)}°`; };
+  const altText = (m: number | null, w: number | null) => [m === null ? null : `模型（和站直比）${signed(m)}`, w === null ? null : `3D 骨架 ${w.toFixed(0)}°`].filter(Boolean).join(' · ') || undefined;
   const notices = useMemo(() => session ? trackingNotices(session.samples, 'video', session.metadata.sourceWidthPx, session.metadata.sourceHeightPx) : null, [session]);
   const trackNotice = sample ? notices?.get(sample.sampleIndex) ?? null : null;
   const videoResult = useMemo(() => session ? videoResultSummary(session.samples) : null, [session]);
@@ -412,8 +426,9 @@ export function App() {
           const angle = knee(s);
           const f = flexOf('knee', s, angle);
           const w = angle?.valid ? sessionFlexion(poses3d, sample, 'knee', s) : null;
-          return <Metric key={s} name={`${sideName(s)}膝彎曲`} value={showClinicalFlexion(f)} alt={w === null ? undefined : `3D 骨架 ${w.toFixed(0)}°`} note={angle?.valid ? '伸直約 0°，彎曲越多數字通常越大' : plainReason(angle, !!sample, trackNotice)}>
-            <p>膝彎曲（臨床習慣：站直 0°、彎曲為正、過伸為負）= 小腿偏離「大腿延長線」的角度；側面拍攝時依個案面向分正負（踝在延長線後方 = 彎曲），其他拍攝角度不分正負（= 180° − 膝角）。數值：{clinicalFlexionDetail(f)}。膝角 = 髖–膝–踝在膝蓋的夾角（影像平面，0–180°），內角：{showAngle(angle)}（研究資料仍存內角）。</p><p>暫定屈曲 proxy：{angle?.valid ? `${flexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角，不是已確認的臨床屈曲角）</p><p>Tracking Status：{qcStatus(angle, !!sample)}</p><p>有效取樣比例：{pct(s)}</p><p>3D 骨架（試驗）：{w === null ? 'N/A（這次分析沒有 3D 點，請重新分析）' : `${w.toFixed(1)}°`}。用混合式 3D 骨架（左右上下取自影片的 2D 點、前後深度取自 MediaPipe 3D 點；只有確認站直時才做站直校正）算同一個角度，比較不受拍攝角度影響。與 OpenCap 比對（2 位受試者）：整段誤差約 5–19°，站直時常多算 10–25°（為了不蓋掉真的膝蓋彎曲，站直校正最多只扣 10°），僅供比較（自訂）。</p></Metric>;
+          const m = angle?.valid ? modelFlex('knee', s) : null;
+          return <Metric key={s} name={`${sideName(s)}膝彎曲`} value={showClinicalFlexion(f)} alt={altText(m, w)} note={angle?.valid ? '伸直約 0°，彎曲越多數字通常越大' : plainReason(angle, !!sample, trackNotice)}>
+            <p>膝彎曲（臨床習慣：站直 0°、彎曲為正、過伸為負）= 小腿偏離「大腿延長線」的角度；側面拍攝時依個案面向分正負（踝在延長線後方 = 彎曲），其他拍攝角度不分正負（= 180° − 膝角）。數值：{clinicalFlexionDetail(f)}。膝角 = 髖–膝–踝在膝蓋的夾角（影像平面，0–180°），內角：{showAngle(angle)}（研究資料仍存內角）。</p><p>暫定屈曲 proxy：{angle?.valid ? `${flexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角，不是已確認的臨床屈曲角）</p><p>Tracking Status：{qcStatus(angle, !!sample)}</p><p>有效取樣比例：{pct(s)}</p><p>模型估計，和站直時比（試驗）：{m === null ? (squatChecks && frameSide ? 'N/A（只給靠鏡頭那隻腳；或模型還沒載入、這次分析沒有 3D 點、影片裡找不到站直的畫格）' : 'N/A（只在選「深蹲」且正側面拍攝時顯示）') : signed(m)}。{MODEL_FLEX_HELP}</p><p>3D 骨架（試驗）：{w === null ? 'N/A（這次分析沒有 3D 點，請重新分析）' : `${w.toFixed(1)}°`}。用混合式 3D 骨架（左右上下取自影片的 2D 點、前後深度取自 MediaPipe 3D 點；只有確認站直時才做站直校正）算同一個角度，比較不受拍攝角度影響。與 OpenCap 比對（2 位受試者）：整段誤差約 5–19°，站直時常多算 10–25°（為了不蓋掉真的膝蓋彎曲，站直校正最多只扣 10°），僅供比較（自訂）。</p></Metric>;
         })}
         </div></div>
         {squatChecks && <div className="group"><h3 className="group-title">深蹲姿勢（暫定，待物理治療師確認）</h3><div className="posture-measurements">
@@ -421,8 +436,9 @@ export function App() {
           const angle = sample?.posture?.final.hip[s];
           const f = flexOf('hip', s, angle);
           const w = angle?.valid ? sessionFlexion(poses3d, sample, 'hip', s) : null;
-          return <Metric key={s} name={`${sideName(s)}髖彎曲`} value={showClinicalFlexion(f)} alt={w === null ? undefined : `3D 骨架 ${w.toFixed(0)}°`} note={angle?.valid ? '站直約 0°，身體越往前折數字越大' : plainReason(angle, !!sample, trackNotice)}>
-            <p>髖彎曲（站直 0°、彎曲為正、伸展為負）= 大腿偏離「肩→髖延長線」的角度；側面拍攝時依面向分正負（膝在延長線前方 = 彎曲），其他拍攝角度不分正負（= 180° − 髖角）。數值：{clinicalFlexionDetail(f)}。髖角 = 肩–髖–膝在髖的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定髖屈曲 proxy：{angle?.valid ? `${hipFlexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角）。</p><p>{qcStatus(angle, !!sample)}</p><p>3D 骨架（試驗）：{w === null ? 'N/A' : `${w.toFixed(1)}°`}（同一個肩–髖–膝角度改用 3D 骨架點計算，自訂）。3D 髖角只是近似值：MediaPipe 的髖點不是真正的髖關節中心，與 OpenCap 比對時不同受試者的偏差方向甚至相反（−14° 到 +25°），請勿當作臨床髖屈曲角。</p></Metric>;
+          const m = angle?.valid ? modelFlex('hip', s) : null;
+          return <Metric key={s} name={`${sideName(s)}髖彎曲`} value={showClinicalFlexion(f)} alt={altText(m, w)} note={angle?.valid ? '站直約 0°，身體越往前折數字越大' : plainReason(angle, !!sample, trackNotice)}>
+            <p>髖彎曲（站直 0°、彎曲為正、伸展為負）= 大腿偏離「肩→髖延長線」的角度；側面拍攝時依面向分正負（膝在延長線前方 = 彎曲），其他拍攝角度不分正負（= 180° − 髖角）。數值：{clinicalFlexionDetail(f)}。髖角 = 肩–髖–膝在髖的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定髖屈曲 proxy：{angle?.valid ? `${hipFlexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角）。</p><p>{qcStatus(angle, !!sample)}</p><p>模型估計，和站直時比（試驗）：{m === null ? (squatChecks && frameSide ? 'N/A（只給靠鏡頭那隻腳；或模型還沒載入、這次分析沒有 3D 點、影片裡找不到站直的畫格）' : 'N/A（只在選「深蹲」且正側面拍攝時顯示）') : signed(m)}。{MODEL_FLEX_HELP}</p><p>3D 骨架（試驗）：{w === null ? 'N/A' : `${w.toFixed(1)}°`}（同一個肩–髖–膝角度改用 3D 骨架點計算，自訂）。3D 髖角只是近似值：MediaPipe 的髖點不是真正的髖關節中心，與 OpenCap 比對時不同受試者的偏差方向甚至相反（−14° 到 +25°），請勿當作臨床髖屈曲角。</p></Metric>;
         })}
         {frameSide && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} />}
         {frameSide && pelvic && <label className="compact pelvis-toggle"><input type="checkbox" checked={pelvisPoints} onChange={e => setPelvisPoints(e.target.checked)} /><span>{pelvisFromStudent ? <>在影片上畫估計的點：ASIS（髂前上棘）、PSIS（髂後上棘）與 C7（第七頸椎），<span style={{ color: '#8e6fd8' }}>淡紫色虛線圈與連線</span>。由團隊用動捕資料訓練的小模型估計（4 人驗證，誤差中位數約 2–3 公分，個別點可到 4–5 公分），不是骨頭的真實位置；骨盆前傾的數字不是用這些點算的。</> : <>在影片上畫估計的骨盆前後點：ASIS（髂前上棘）、PSIS（髂後上棘），<span style={{ color: '#8e6fd8' }}>淡紫色虛線圈與連線</span>。目前用的是較粗略的備用估計（約差 5 公分，不畫 C7），只用來看骨盆轉動，不是骨頭的真實位置。</>}</span></label>}
