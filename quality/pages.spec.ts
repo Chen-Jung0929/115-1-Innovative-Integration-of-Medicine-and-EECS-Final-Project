@@ -6,6 +6,7 @@ import { verifySite } from './site';
 import type { Session } from '../src/domain/analysis';
 
 const officialLive = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
+const projectFull = /\/models\/pose_landmarker_full\.task\?v=5134a3aa$/;
 const official = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task';
 // Generated with makeSyntheticVideo in e2e/fixtures.ts. Contains only two colour bars.
 const video = resolve('quality/fixtures/color-bars.mp4');
@@ -260,7 +261,8 @@ for (const scenario of ['no-person', 'half-out-and-return', 'two-person'] as con
 }
 
 test('@smoke fast video analysis uses Full and saves its 5 Hz rate', async ({ page, browserName }) => {
-  await page.route(officialLive, route => route.fulfill({ body: 'synthetic-full-model' }));
+  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
+  await page.route(officialLive, route => route.abort());
   await page.route(official, route => route.abort());
   await page.goto('./');
   await mockInference(page);
@@ -273,7 +275,8 @@ test('@smoke fast video analysis uses Full and saves its 5 Hz rate', async ({ pa
   const session: Session = JSON.parse(await downloadText(page, /下載研究 JSON/, browserName === 'webkit'));
   expect(session.samples).toHaveLength(5);
   expect(session.samplingHz).toBe(5);
-  expect(session.metadata.model.assetId).toBe(officialLive);
+  expect(new URL(session.metadata.model.assetId, page.url()).pathname).toMatch(/\/models\/pose_landmarker_full\.task$/);
+  expect(new URL(session.metadata.model.assetId, page.url()).origin).toBe(new URL(page.url()).origin);
   expect(session.run?.timingMs?.decode).toBeGreaterThan(0);
   const rows = csvRows(await downloadText(page, /^下載 CSV$/, browserName === 'webkit'));
   expect(rows.every(row => row.sampling_hz === '5' && row.model_asset_sha256 === session.metadata.model.assetSha256)).toBe(true);
@@ -473,7 +476,7 @@ for (const profile of [
 
 test('@smoke fake Chromium camera starts and releases its track (mock inference)', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'This test uses the Chromium fake camera');
-  await page.route(officialLive, route => route.fulfill({ body: 'synthetic-model' }));
+  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-model' }));
   await page.goto('./');
   await mockInference(page);
   await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
