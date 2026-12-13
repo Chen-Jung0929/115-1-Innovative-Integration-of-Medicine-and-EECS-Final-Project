@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { expectAlignedPicture, syntheticPose } from '../e2e/fixtures';
@@ -104,6 +104,109 @@ test('@smoke shank lean uses reliable side-view landmarks only', async ({ page }
     expect(csv.split('\n')[0]).not.toMatch(/tibia|shank/i);
   }
 });
+
+for (const profile of [
+  { name: 'phone', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
+  { name: 'desktop', viewport: { width: 1440, height: 900 }, isMobile: false, hasTouch: false },
+]) {
+  test.describe(`single-video review on ${profile.name}`, () => {
+    test.use({ viewport: profile.viewport, isMobile: profile.isMobile, hasTouch: profile.hasTouch });
+    test.skip(({ browserName }) => profile.isMobile && browserName === 'firefox', 'Firefox does not emulate mobile contexts');
+
+    test('@smoke enlarged review preserves the frame, overlays and sample controls', async ({ page, browserName }) => {
+      const activate = (control: Locator) => {
+        if (profile.hasTouch) return control.tap();
+        // Cover desktop keyboard activation in WebKit and mouse activation in Chromium.
+        return browserName === 'webkit' ? control.press('Enter') : control.click();
+      };
+      await page.route(official, route => route.fulfill({ body: 'synthetic-model' }));
+      await page.goto('./');
+      await mockInference(page);
+      const open = page.getByRole('button', { name: '放大檢查（含疊圖）' });
+      await expect(open).toHaveCount(0);
+      await page.getByLabel('影片檔：').setInputFiles(video);
+      const start = page.getByRole('button', { name: '開始分析', exact: true });
+      await expect(start).toBeEnabled();
+      await start.press('Enter');
+      await expect(page.getByText('分析完成；', { exact: false })).toBeVisible({ timeout: 25_000 });
+
+      const stage = page.locator('.video-stage:visible');
+      const picture = stage.locator('video');
+      const media = (await picture.elementHandle())!;
+      const currentTime = () => media.evaluate(node => (node as HTMLVideoElement).currentTime);
+      const verifyLayers = async () => {
+        await expectAlignedPicture(stage, 320 / 180);
+        const layerBox = await stage.locator('.frontal-layer').boundingBox();
+        const pictureBox = await picture.boundingBox();
+        expect(layerBox).not.toBeNull();
+        expect(pictureBox).not.toBeNull();
+        for (const key of ['x', 'y', 'width', 'height'] as const) {
+          expect(Math.abs(layerBox![key] - pictureBox![key])).toBeLessThan(1);
+        }
+        for (const layer of ['.overlay', '.frontal-layer']) {
+          await expect.poll(() => stage.locator(layer).evaluate((canvas: HTMLCanvasElement) =>
+            canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data.some((value, i) =>
+              i % 4 === 3 && value > 0))).toBe(true);
+        }
+      };
+
+      const scrub = page.getByRole('slider', { name: '已分析取樣' });
+      await scrub.fill('4');
+      await expect.poll(currentTime).toBeCloseTo(0.4, 2);
+      await verifyLayers();
+      const original = (await picture.boundingBox())!;
+      await activate(open);
+
+      const dialog = page.getByRole('dialog', { name: '放大影片檢查' });
+      await expect(dialog).toBeVisible();
+      expect(await dialog.locator('video').evaluate((node, first) => node === first, media)).toBe(true);
+      expect(await currentTime()).toBeCloseTo(0.4, 2);
+      expect((await picture.boundingBox())!.width).toBeGreaterThan(original.width);
+      await expect(picture).toHaveJSProperty('controls', false);
+      await expect(picture).toHaveJSProperty('playsInline', true);
+      await verifyLayers();
+      expect(await dialog.evaluate(node => node.scrollWidth)).toBe(profile.viewport.width);
+
+      const next = dialog.getByRole('button', { name: '下一筆取樣' });
+      await activate(next);
+      await expect(scrub).toHaveValue('5');
+      await expect.poll(currentTime).toBeCloseTo(0.5, 2);
+      await verifyLayers();
+      await activate(dialog.getByRole('button', { name: '上一筆取樣' }));
+      await expect.poll(currentTime).toBeCloseTo(0.4, 2);
+      await scrub.fill('6');
+      await expect.poll(currentTime).toBeCloseTo(0.6, 2);
+      await verifyLayers();
+
+      await dialog.getByRole('slider', { name: '影片時間（秒）' }).fill('0.1');
+      await expect.poll(currentTime).toBeCloseTo(0.1, 2);
+      await activate(dialog.getByRole('button', { name: '播放影片' }));
+      const pause = dialog.getByRole('button', { name: '暫停影片' });
+      await expect(pause).toBeVisible();
+      await activate(pause);
+      await expect(picture).toHaveJSProperty('paused', true);
+      await scrub.fill('5');
+      await expect.poll(currentTime).toBeCloseTo(0.5, 2);
+
+      if (profile.hasTouch) {
+        await activate(dialog.getByRole('button', { name: '退出放大檢查' }));
+      } else {
+        const close = dialog.getByRole('button', { name: '退出放大檢查' });
+        await close.focus();
+        await close.press('Shift+Tab');
+        await expect(next).toBeFocused();
+        await next.press('Tab');
+        await expect(close).toBeFocused();
+        await close.press('Escape');
+        await expect(open).toBeFocused();
+      }
+      await expect(dialog).toHaveCount(0);
+      await expect(picture).toHaveJSProperty('controls', true);
+      expect(await currentTime()).toBeCloseTo(0.5, 2);
+      await verifyLayers();
+    });
+  });
+}
 
 test('@smoke fake Chromium camera starts and releases its track (mock inference)', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'This test uses the Chromium fake camera');
