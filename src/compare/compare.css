@@ -31,6 +31,8 @@
 .pair-stage video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .pair-stage video[hidden] { display: none; }
 .pair-stage .overlay { object-fit: contain; }
+.pair-frame-reading { display: flex; justify-content: space-between; gap: 8px; margin: 0 0 8px; }
+.pair-frame-reading output { font-weight: 650; font-variant-numeric: tabular-nums; }
 .pair-primary { margin-top: 14px; }
 .pair-primary label { margin: 0; }
 .pair-primary select { margin-inline-start: .5rem; }

@@ -92,6 +92,8 @@ function Results({ report, preview }: { report: Report; preview: boolean }) {
   // Knee and hip are interior angles: about 180° when straight, smaller when bent further.
   const kind = angleKind(report.before.measurement.definition);
   const interior = kind === 'interior';
+  const angleLabel = interior && report.before.measurement.space === 'image-plane-2d' ? '2D 內角（°）'
+    : kind === 'flexion' ? '屈曲角（°）' : '角度（°）';
   const rows = [
     [interior ? '最大角度（最大內角）' : kind === 'flexion' ? '最大角度（最大屈曲）' : '最大角度', degrees(a.maxDeg), degrees(b.maxDeg), degrees(report.change.peakDeg, true)],
     [interior ? '最小角度（屈曲最深時的內角）' : '最小角度', degrees(a.minDeg), degrees(b.minDeg), degrees(report.change.minDeg, true)],
@@ -104,7 +106,7 @@ function Results({ report, preview }: { report: Report; preview: boolean }) {
   ];
   return <>
     <section><div className="card-head"><h2>角度曲線</h2><div className="compare-legend"><span>前測</span><span>後測</span></div></div>
-      <p className="small muted">{preview && '對齊前預覽 · '}{axisNames[alignment.method]} · 角度（°）</p>
+      <p className="small muted">{preview && '對齊前預覽 · '}{axisNames[alignment.method]} · {angleLabel}</p>
       <div role="img" aria-label="前測與後測角度曲線，缺失處斷線">
         <ResponsiveContainer width="100%" height={230}><LineChart margin={{ top: 12, right: 24, bottom: 4, left: 0 }}>
           <CartesianGrid vertical={false}/><XAxis type="number" dataKey="x" domain={[start, end === start ? start + 0.001 : end]} {...(percent ? { ticks: [0,25,50,75,100], unit: '%' } : {})} allowDataOverflow tickFormatter={v => String(Number(Number(v).toFixed(3)))}/>

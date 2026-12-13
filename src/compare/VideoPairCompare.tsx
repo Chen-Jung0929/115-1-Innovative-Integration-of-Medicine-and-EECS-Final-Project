@@ -24,6 +24,7 @@ const label = { before: '前測', after: '後測' };
 type Pair<T> = Record<Role, T>;
 interface Clip { file: File; url: string; aspect?: number; recordingId: string | null }
 interface ViewedFrame { sample?: Sample | undefined; drawn?: Sample | undefined }
+const sideLabel = { left: '左膝', right: '右膝' };
 const empty = {before:null, after:null};
 const message = (e: unknown) => e instanceof Error ? e.message : '影片無法處理，請換片再試。';
 
@@ -37,6 +38,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep }: { visible
   const availableRecordings = recordings.filter(r => r.status === 'done' && r.raw && r.endedAt !== null &&
     r.endedAt - r.startedAt <= MAX_DURATION_SECONDS * 1000);
   const beforeVideo = useRef<HTMLVideoElement>(null), afterVideo = useRef<HTMLVideoElement>(null);
+  const scrubControls = useRef<HTMLDivElement>(null);
+  const focusReview = useRef(false);
   const urls = useRef<Pair<string | null>>({ ...empty });
   const running = useRef<AbortController | null>(null), seeking = useRef<AbortController | null>(null);
   const [clips, setClips] = useState<Pair<Clip | null>>(empty);
@@ -143,18 +146,31 @@ export function VideoPairCompare({ renderResults, visible, liveKeep }: { visible
   }
 
   const result = useMemo(() => {
-    if (!sessions) return { series:null, error:'' };
+    if (!sessions) return { series: null, error: '', otherSide: null };
     const selection = (session: Session) => {
       const data = adaptSession(session);
       return { data, interval:extent(data), origin:'本機影片分析' };
     };
+    const before = selection(sessions.before), after = selection(sessions.after);
+    const revision = document.querySelector<HTMLMetaElement>('meta[name="build-revision"]')?.content;
+    const seriesFor = (selected: AnatomicalSide) => compareSquatSeries(before, after, metricKey('knee', selected), revision);
     try {
-      return { series:compareSquatSeries(selection(sessions.before),selection(sessions.after),metricKey('knee',side),
-        document.querySelector<HTMLMetaElement>('meta[name="build-revision"]')?.content), error:'' };
-    } catch (e) { return { series:null, error:message(e) }; }
+      return { series: seriesFor(side), error: '', otherSide: null };
+    } catch (e) {
+      const otherSide: AnatomicalSide = side === 'left' ? 'right' : 'left';
+      try { seriesFor(otherSide); }
+      catch { return { series: null, error: message(e), otherSide: null }; }
+      return { series: null, error: message(e), otherSide };
+    }
   },[sessions,side]);
 
   const report = useMemo(() => result.series?.reportFor(reps.before,reps.after) ?? null,[result.series,reps]);
+  const { otherSide } = result;
+  useEffect(() => {
+    if (!visible || !report || !focusReview.current) return;
+    focusReview.current = false;
+    scrubControls.current?.focus();
+  }, [report, visible]);
   const set = report?.squatSet;
   const observations = useMemo(() => sessions ? {
     before:new Map(sessions.before.samples.map(s=>[s.sourceTimeMs,s])),
@@ -323,6 +339,10 @@ export function VideoPairCompare({ renderResults, visible, liveKeep }: { visible
   const views = [...new Set(roles.map(postureFor).filter(linesDrawn).map(f=>f!.view))];
   const changeText = (deg: number | null) => deg === null ? '無法估計' :
     Math.abs(deg) < .05 ? '兩次接近' : `後測${deg>0?'多':'少'} ${Math.abs(deg).toFixed(1)}°`;
+  function chooseSide(next: AnatomicalSide) {
+    setViewed(null); setReadyPhase(null); setPhase(0); setPlaying(false);
+    setReps({before:1,after:1}); setSide(next);
+  }
 
   if (!visible) return null;
   return <>
@@ -330,7 +350,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep }: { visible
       <h2 id="pair-title">比較兩次深蹲</h2>
       <p className="muted small">同一人、同一側面角度，前後各錄一組深蹲。</p>
       <PairReviewWindow ready={!!report} visible={visible}>
-      {report && <div className="pair-scrub" role="group" aria-label="共同播放控制">
+      {report && <div className="pair-scrub" role="group" aria-label="共同播放控制" ref={scrubControls} tabIndex={-1}>
         <label className="pair-scrub-range">動作進度 <output>{shownPhase}%</output>
           <input aria-label="共同動作進度" type="range" min={0} max={100} step={1} value={shownPhase} onChange={e=>{setPlaying(false);setPhase(Number(e.currentTarget.value));}}/>
         </label>
@@ -352,6 +372,9 @@ export function VideoPairCompare({ renderResults, visible, liveKeep }: { visible
       </div>}
       <div className="compare-pair">{roles.map(role => {
         const clip = clips[role], session = sessions?.[role], frame = report ? viewed?.[role] : undefined;
+        // Drawn poses may be smoothed for playback. A displayed measurement always comes from the saved sample.
+        const reviewedSample = !playing && readyPhase === phase && !seekError ? frame?.sample : undefined;
+        const knee = reviewedSample?.[side];
         const posture = postureFor(role);
         const width = session?.metadata.sourceWidthPx ?? 640, height = session?.metadata.sourceHeightPx ?? 360;
         const aspect = session ? width/height : clip?.aspect ?? 16/9;
@@ -371,6 +394,11 @@ export function VideoPairCompare({ renderResults, visible, liveKeep }: { visible
             {session && <Overlay sample={frame?.drawn ?? frame?.sample} width={width} height={height} side="both" muted={showLines && linesDrawn(posture)} />}
             {session && showLines && <FrontalOverlay sample={frame?.drawn ?? frame?.sample} frame={posture} width={width} height={height}/>}
           </div>
+          {report && <p className="pair-frame-reading small"><span>{sideLabel[side]} 2D 內角</span>
+            <output aria-label={label[role]+'目前取樣角度'} title={reviewedSample ? `來源取樣 ${(reviewedSample.sourceTimeMs / 1000).toFixed(3)} 秒` : undefined}>
+              {playing ? '暫停查看' : readyPhase !== phase || seekError ? '—' : knee?.valid ? `${knee.rawAngleDeg.toFixed(1)}°` : '停判'}
+            </output>
+          </p>}
           <div className="pair-sources">
             <label>本頁錄影<select aria-label={label[role]+'本頁錄影'} value={clip?.recordingId ?? ''}
               disabled={!!progress || !availableRecordings.length} onChange={e => {
@@ -398,22 +426,26 @@ export function VideoPairCompare({ renderResults, visible, liveKeep }: { visible
               setPlaying(false);setViewed(null);setPhase(0);setReps(prev=>({...prev,[role]:index}));
             }}>{set[role].repetitions.map(rep=><option key={rep.index} value={rep.index}>第 {rep.index} 次</option>)}</select>
           </label>}
-          {!playing && frame && !frame.sample && <p className="small">此影格沒有可對應的骨架</p>}
+          {!playing && readyPhase === phase && frame && !frame.sample && <p className="small">此影格沒有可對應的骨架</p>}
         </fieldset>;
       })}</div>
       <div className="compare-actions pair-primary">
         {progress ? <button className="secondary" onClick={()=>{running.current?.abort(); setCancelled(true);}}>取消分析</button> :
           <button className="primary" disabled={!clips.before || !clips.after} onClick={()=>void start()}>{sessions?'重新分析':'分析並比較'}</button>}
-        <label>比較哪一側膝蓋<select aria-label="比較哪一側膝蓋" value={side} disabled={!!progress} onChange={e=>{
-          setViewed(null);setPhase(0);setPlaying(false);setReps({before:1,after:1});setSide(e.currentTarget.value as AnatomicalSide);
-        }}><option value="left">身體左側</option><option value="right">身體右側</option></select></label>
+        <label>比較哪一側膝蓋<select aria-label="比較哪一側膝蓋" value={side} disabled={!!progress}
+          onChange={e=>chooseSide(e.currentTarget.value as AnatomicalSide)}><option value="left">身體左側</option><option value="right">身體右側</option></select></label>
       </div>
       {progress && <AnalysisProgress phase={progress.detail} done={progress.done} total={progress.total}
         next={progress.detail.startsWith('前測：') ? '前測完成後還要分析後測。' : ''}/>}
       {elapsed !== null && <p className="small muted">本次處理兩支影片共用時 {durationLabel(elapsed)}。</p>}
       {cancelled && !progress && <p role="status">已取消。影片仍在，可重新分析。</p>}
       {workError && <p role="alert" className="error">{workError}</p>}
-      {result.error && <p role="alert" className="error">無法自動比較。{result.error} 可換片或切換比較側別。</p>}
+      {result.error && <div>
+        <p role="alert" className="error">{sideLabel[side]}無法自動比較。{result.error}</p>
+        {otherSide ? <button className="secondary" onClick={()=>{focusReview.current = true; chooseSide(otherSide);}}>
+          切換比較{sideLabel[otherSide]}
+        </button> : <p className="small muted">可更換影片，或到「進階」手動選擇已量測的區間。</p>}
+      </div>}
       {report && <div className="pair-notes">
         {!playing && !viewed && !seekError && <p className="small">正在對照影格…</p>}
         {showLines && views.map(view=><FrontalLegend key={view} view={view}/>)}
@@ -428,13 +460,13 @@ export function VideoPairCompare({ renderResults, visible, liveKeep }: { visible
       {set.before.repetitions.length !== set.after.repetitions.length &&
         <p className="small">前後測次數不同。整組各用自己的中位數，不硬把每次配成一對。</p>}
       {!!(set.before.skippedSegments || set.after.skippedSegments) &&
-        <p className="compare-warning">略過未完成或追蹤不可靠的片段：前測 {set.before.skippedSegments} 段、後測 {set.after.skippedSegments} 段。未計入整組。</p>}
+        <p className="compare-warning">略過無法確認完整週期的片段：前測 {set.before.skippedSegments} 段、後測 {set.after.skippedSegments} 段。</p>}
       <p className="small muted">下方曲線與區間數字只看選中的前測第 {set.selected.before} 次、後測第 {set.selected.after} 次。2D 估計差異不代表治療效果。</p>
     </section>{renderedResults}</>}
     <details className="fold"><summary>使用說明</summary>
       <p>在即時鏡頭開啟錄影，完成一組深蹲後按「停止」。前後各錄一支影片，再用「本頁錄影」選取原片。每次蹲完先回到站姿，可直接接下一次。</p>
       <p>可選擇本頁暫存、最長 {MAX_DURATION_SECONDS / 60} 分鐘的原始錄影。關閉或重新整理分頁前請先下載要保留的影片。</p>
-      <p>兩支影片以動作階段對齊。骨架取已分析的鄰近影格，點位看不清楚時會停畫。正面可看肩線與髖關節連線，側面可看軀幹與腳尖線。</p>
+      <p>兩支影片以動作階段對齊。暫停時顯示分析取樣的 2D 膝內角，彎得越深角度越小。即時鏡頭顯示的是膝彎曲角。骨架會用鄰近影格平滑顯示，角度與匯出使用原取樣。</p>
     </details>
   </>;
 }

@@ -27,6 +27,13 @@ describe('squat repetitions from trusted 2D knee samples', () => {
     expect(result.repetitions).toHaveLength(3);
     expect(result.skippedSegments).toBe(0);
   });
+  it('does not count two pronounced peaks as one squat when the middle return stays outside the standing band', () => {
+    const compound = [5,5,5,5,16,38,63,75,75,58,40,19,18,19,35,53,61,61,43,25,14,5,5,5,5];
+    const result = detectSquats(series(compound),'flexion',10);
+    expect(result.repetitions).toHaveLength(0);
+    expect(result.skippedSegments).toBe(1);
+    expect(result.reason).toContain('未確認站回');
+  });
   it('retains a valid repetition beside a cut-off one, but rejects unknown rate', () => {
     const input = series([...flexion,...flexion.slice(0,10)]);
     const result = detectSquats(input,'flexion',10);

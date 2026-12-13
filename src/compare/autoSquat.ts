@@ -1,6 +1,6 @@
 /** Engineering-only repetition detector on valid 2D knee observations. No angles are changed. */
 export const AUTO_SQUAT_POLICY = {
-  version: 'squat-knee-reps-v2', baselineQuantile: 0.15, minExcursionDeg: 20, topBandDeg: 8,
+  version: 'squat-knee-reps-v3', baselineQuantile: 0.15, minExcursionDeg: 20, topBandDeg: 8,
   minStandMs: 180, minPhaseMs: 300, maxPhaseMs: 6000, peakBandDeg: 1.5,
 } as const;
 
@@ -41,18 +41,27 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
   const top = base + p.topBandDeg, minimum = base + p.minExcursionDeg;
   const detected: SquatEvents[] = [];
   let skipped = 0;
+  let skippedCompound = false;
   for (const points of curves) {
     // Each contiguous interval above the top band is a potential squat excursion.
     for (let i = 0; i < points.length;) {
       if (points[i]!.flex <= top) { i++; continue; }
       const from = i;
       let peak = i;
+      let valley = points[i]!.flex;
+      let compound = false;
       while (i < points.length && points[i]!.flex > top) {
-        if (points[i]!.flex > points[peak]!.flex) peak = i;
+        const flex = points[i]!.flex;
+        const peakFlex = points[peak]!.flex;
+        // A second excursion without an observed return to the standing band is ambiguous.
+        if (peakFlex - valley >= p.minExcursionDeg && flex - valley >= p.minExcursionDeg) compound = true;
+        if (flex > peakFlex) { peak = i; valley = flex; }
+        else valley = Math.min(valley, flex);
         i++;
       }
       if (points[peak]!.flex < minimum) continue;
       const start = from - 1, end = i;
+      if (compound) { skippedCompound = true; skipped++; continue; }
       if (start < 0 || end >= points.length) { skipped++; continue; }
       let before = start, after = end;
       while (before > 0 && points[before-1]!.flex <= top) before--;
@@ -82,6 +91,7 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
     }
   }
   if (detected.length) return { repetitions:detected, skippedSegments:skipped };
+  if (skippedCompound) return no('深蹲之間未確認站回，無法分開計次。', skipped);
   if (skipped) return no('有追蹤缺口、起訖站姿不足或最低點不明確，無法辨識出完整深蹲。',skipped);
   return no('未從膝角找到完整的下降與站回；請確認取景、側別與影片範圍。');
 }
