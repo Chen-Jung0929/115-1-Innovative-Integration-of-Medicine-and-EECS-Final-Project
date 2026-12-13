@@ -638,7 +638,7 @@ test('@smoke pre/post squats align without manual marks and invalid clips cannot
   await expect(page.getByText('前測自動辨識：', {exact:false})).toBeVisible();
   await expect(page.getByLabel('前測起點（秒）')).toHaveCount(0);
   const result = JSON.parse(await downloadText(page, /^匯出比較 JSON$/));
-  expect(result.alignment).toMatchObject({method:'auto-squat',detector:{version:'squat-knee-reps-v2'},
+  expect(result.alignment).toMatchObject({method:'auto-squat',detector:{version:'squat-knee-reps-v3'},
     event:{before:{sourceTimeMs:1300},after:{sourceTimeMs:3800}}});
   expect(result.change.romDeg).toBe(10);
   expect(result.flexionProxyChangeDeg).toBe(10);
@@ -674,7 +674,7 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
         const bend = (inSet ? Math.max(0,Math.min(t,1,2.15-t)) : 0) * (after ? .10 : .075);
         const frame = pose.map(p=>({...p}));
         frame[25]!.x = .4 + bend;
-        frame[26]!.x = .6 + bend;
+        frame[26]!.x = .6 + (portrait ? 0 : bend);
         if (portrait) for (const p of frame) p.x = Math.max(.03,Math.min(.97,.5+(p.x-.5)*(320/180)**2));
         return {landmarks:[frame]};
       }, close() {},
@@ -683,6 +683,8 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
   await page.getByRole('button',{name:'前後測比較',exact:true}).click();
   const before = page.getByLabel('前測影片',{exact:true}), after = page.getByLabel('後測影片',{exact:true});
   const analyse = page.getByRole('button',{name:'分析並比較',exact:true});
+  const side = page.getByLabel('比較哪一側膝蓋');
+  if (portrait) await side.selectOption('right');
   await expect(analyse).toBeDisabled();
   await expect(page.getByLabel('比較時間軸')).toHaveCount(0);
   await before.setInputFiles(fixture('red'));
@@ -700,6 +702,14 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
     await expect(timing.getByRole('progressbar')).not.toHaveAttribute('value');
   } finally { releaseModel(); }
 
+  if (portrait) {
+    await expect(page.getByRole('alert')).toContainText('右膝無法自動比較', { timeout: 30_000 });
+    await expect(page.getByRole('button',{name:'匯出比較 JSON'})).toHaveCount(0);
+    await expect(side).toHaveValue('right');
+    await page.getByRole('button',{name:'切換比較左膝',exact:true}).click();
+    await expect(side).toHaveValue('left');
+    await expect(page.getByRole('group',{name:'共同播放控制'})).toBeFocused();
+  }
   const scrub = page.getByRole('slider',{name:'共同動作進度'});
   await expect(scrub).toBeVisible({timeout:30_000});
   await expect(page.getByText('前測 3 次 · 後測 2 次可比較')).toBeVisible();
@@ -727,9 +737,15 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
     expect(await stage.evaluate(video=>!!(document.querySelector('.pair-scrub')!.compareDocumentPosition(video) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
     expect((await scrub.boundingBox())!.y).toBeGreaterThanOrEqual(0);
   }
+  const atBottom = JSON.parse(await downloadText(page, /^匯出比較 JSON$/));
+  for (const [role, name] of [['before', '前測'], ['after', '後測']] as const) {
+    const sample = atBottom[role].samples.find((s: { alignedTime: number }) => s.alignedTime === 50);
+    await expect(page.getByLabel(`${name}目前取樣角度`)).toHaveText(`${sample.valueDeg.toFixed(1)}°`);
+  }
   await page.getByRole('button',{name:'放大對照',exact:true}).click();
   const enlarged = page.getByRole('dialog',{name:'放大對照'});
   await expect(enlarged).toBeVisible();
+  await expect(enlarged.getByLabel('前測目前取樣角度')).toBeVisible();
   expect(await enlarged.locator('.pair-slot.before video').evaluate((node, original)=>node===original,originalMedia)).toBe(true);
   expect(await originalMedia!.evaluate(node => (node as HTMLVideoElement).currentTime)).toBe(originalTime);
   expect((await stage.boundingBox())!.width).toBeGreaterThan(originalWidth);

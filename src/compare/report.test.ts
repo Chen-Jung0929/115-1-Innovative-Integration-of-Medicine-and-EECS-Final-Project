@@ -116,7 +116,7 @@ describe('automatic pre/post squat report', () => {
   const run = (x = a, y = b) => compare(x,y,'knee.left','synthetic',{method:'auto-squat'});
   it('automatically crops, maps both maximal flexion events to 50% and preserves degree changes', () => {
     const report = run();
-    expect(report.alignment).toMatchObject({method:'auto-squat',detector:{version:'squat-knee-reps-v2'},event:{
+    expect(report.alignment).toMatchObject({method:'auto-squat',detector:{version:'squat-knee-reps-v3'},event:{
       before:{sourceTimeMs:1300,confirmedBy:'algorithm'},after:{sourceTimeMs:3800,confirmedBy:'algorithm'}}});
     expect(report.before.interval).toEqual({startMs:900,endMs:1800});
     expect(report.after.interval).toEqual({startMs:3000,endMs:4800});
@@ -127,7 +127,7 @@ describe('automatic pre/post squat report', () => {
     expect(report.flexionProxyChangeDeg).toBe(10);
     expect(report.change.romDeg).toBe(10);
     expect(run(b,a).change.romDeg).toBe(-10);
-    expect(comparisonCsv(report)).toContain('squat-knee-reps-v2');
+    expect(comparisonCsv(report)).toContain('squat-knee-reps-v3');
   });
   it('compares medians of uneven sets without inventing one-to-one pairing', () => {
     const x = fixture('set-a',0,0,100,[0,10,30]);
