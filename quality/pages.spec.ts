@@ -286,9 +286,9 @@ test('@smoke fast video analysis uses Full and saves its 5 Hz rate', async ({ pa
   expect(rows.every(row => row.sampling_hz === '5' && row.model_asset_sha256 === session.metadata.model.assetSha256)).toBe(true);
 });
 
-async function modelSidePose(): Promise<Landmark[]> {
+async function modelMarkerPose(view: 'Cam0' | 'Cam1' = 'Cam0'): Promise<Landmark[]> {
   const poses = JSON.parse(await readFile(resolve('src/test/fixtures/pelvisStudent.synthetic.json'), 'utf8')) as { what: string; landmarks: Landmark[] }[];
-  return poses.find(pose => pose.what.includes('Cam0 standing'))!.landmarks;
+  return poses.find(pose => pose.what.includes(`${view} standing`))!.landmarks;
 }
 
 async function expectPainted(canvas: Locator) {
@@ -301,7 +301,7 @@ test('@smoke desktop video uses Full and draws team markers independently of pel
   await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
   await page.route('**/enhancer/weights.bin', route => route.abort());
   await page.goto('./');
-  await mockInference(page, await modelSidePose());
+  await mockInference(page, await modelMarkerPose());
   await page.getByLabel('影片檔：').setInputFiles(resolve('quality/fixtures/compare-portrait-red.mp4'));
   await expect(page.getByLabel('分析模式', { exact: true }).locator('option:checked')).toHaveText(/標準（Full，每秒 10 次）/);
   await page.getByRole('button', { name: '開始分析', exact: true }).press('Enter');
@@ -336,6 +336,23 @@ test('@smoke desktop video uses Full and draws team markers independently of pel
   expect(session.samplingHz).toBe(10);
 });
 
+test('@smoke desktop oblique sit-to-stand draws team markers in both review sizes', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
+  await page.route('**/enhancer/weights.bin', route => route.abort());
+  await page.goto('./');
+  await mockInference(page, await modelMarkerPose('Cam1'));
+  await page.getByLabel('影片檔：').setInputFiles(resolve('quality/fixtures/compare-portrait-red.mp4'));
+  await page.getByLabel('影片動作', { exact: true }).selectOption('sit-to-stand');
+  await page.getByRole('button', { name: '開始分析', exact: true }).click();
+  await expect(page.getByRole('complementary', { name: '分析完成摘要' })).toBeVisible();
+  const marker = 'canvas.pelvis-layer[data-model-source="student"]';
+  await expectPainted(page.locator(marker));
+  await expect(page.getByRole('switch', { name: '姿勢檢查線' })).toHaveCount(0);
+  await page.getByRole('button', { name: '放大檢查（含疊圖）' }).click();
+  await expectPainted(page.getByRole('dialog', { name: '放大影片檢查' }).locator(marker));
+});
+
 test('@smoke desktop live Full draws team markers with a mirrorable reference overlay', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'Uses Chromium’s virtual camera');
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -343,7 +360,7 @@ test('@smoke desktop live Full draws team markers with a mirrorable reference ov
   await page.route('**/enhancer/weights.bin', route => route.abort());
   await page.goto('./');
   const ratio = (720 / 1280) / (1280 / 720);
-  const pose = (await modelSidePose()).map(point => ({ ...point, x: .5 + (point.x - .5) * ratio, z: point.z! * ratio }));
+  const pose = (await modelMarkerPose()).map(point => ({ ...point, x: .5 + (point.x - .5) * ratio, z: point.z! * ratio }));
   await mockInference(page, pose);
   await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
   await page.getByRole('button', { name: '開啟鏡頭', exact: true }).click();
@@ -381,10 +398,10 @@ for (const { activity, label, pose } of [
     await input.setInputFiles(fixture);
     await expect(selection).toHaveValue('unspecified');
     const scope = page.locator('#activity-scope');
-    await expect(scope).toContainText('目前提供骨架與基本膝角供觀察');
+    await expect(scope).toHaveText('骨架與基本膝角。');
     if (activity !== 'squat') {
       await selection.selectOption(activity);
-      await expect(scope).toContainText(`「${label}」目前提供骨架與基本膝角供觀察，尚無專用姿勢評估`);
+      await expect(scope).toHaveText(activity === 'sit-to-stand' ? '骨架、膝角與骨盆估計點。' : '骨架與基本膝角。');
     }
     const start = page.getByRole('button', { name: '開始分析', exact: true });
     await expect(start).toBeEnabled();
@@ -413,7 +430,7 @@ for (const { activity, label, pose } of [
     if (activity === 'squat') {
       // Enable the checks on the completed analysis, then ensure the old chart cannot leak into a basic review.
       await selection.selectOption('squat');
-      await expect(scope).toContainText('深蹲支援姿勢指標');
+      await expect(scope).toContainText('深蹲姿勢提示');
       await expect(posture).toBeVisible();
       await expect(lines).toBeChecked();
       await expect(page.locator('.cue-panel')).toBeVisible();
@@ -768,6 +785,7 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
   await page.getByRole('button',{name:'進階：已有量測或研究 JSON'}).click();
   await page.getByRole('button',{name:'返回影片比較'}).click();
   await expect(scrub).toBeVisible();
+  await expect(play).toBeEnabled();
   const result = JSON.parse(await downloadText(page,/^匯出比較 JSON$/));
   expect(result.alignment.method).toBe('auto-squat');
   expect(result.squatSet.selected).toEqual({before:3,after:2});

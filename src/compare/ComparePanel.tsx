@@ -4,6 +4,7 @@ import { memo, useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, ReferenceLine, XAxis, YAxis } from 'recharts';
 import type { AnatomicalSide } from '../domain/measurement';
 import { downloadFile } from '../export/csv';
+import type { LiveKeep } from '../app/LivePanel';
 import { chartPoints, compare, comparisonCsv, extent, type Report, type Selection } from './report';
 import { importResearch, joints, metricKey, type ComparisonInput, type Joint } from './session';
 import { VideoPairCompare } from './VideoPairCompare';
@@ -131,7 +132,7 @@ function Results({ report, preview }: { report: Report; preview: boolean }) {
   </>;
 }
 
-export const ComparePanel = memo(function ComparePanel({ active, recent, notice }: { active: boolean; recent: ComparisonInput[]; notice: string }) {
+export const ComparePanel = memo(function ComparePanel({ active, recent, notice, liveKeep }: { active: boolean; recent: ComparisonInput[]; notice: string; liveKeep: LiveKeep }) {
   const [repetitions,setRepetitions] = useState({before:1,after:1});
   const [advanced, setAdvanced] = useState(false);
   const [slots, setSlots] = useState({ before: empty, after: empty });
@@ -142,7 +143,6 @@ export const ComparePanel = memo(function ComparePanel({ active, recent, notice 
   function clearMarks() {
     setSlots(prev => ({ before: { ...prev.before, eventMark: null }, after: { ...prev.after, eventMark: null } }));
   }
-  if (!active) return null;
   function resolve(slot: Slot) {
     const c = slot.choice;
     return c?.local ? localChoice(recent.find(r => r.source.sessionId === c.data.source.sessionId) ?? c.data) : c;
@@ -150,7 +150,7 @@ export const ComparePanel = memo(function ComparePanel({ active, recent, notice 
   const before = resolve(slots.before), after = resolve(slots.after);
   const key = metricKey(joint, side);
   let report: Report | null = null, error = '', preview = false;
-  if (before && after) {
+  if (active && advanced && before && after) {
     const a = selection(slots.before, before), b = selection(slots.after, after);
     const revision = document.querySelector<HTMLMetaElement>('meta[name="build-revision"]')?.content;
     try {
@@ -160,12 +160,12 @@ export const ComparePanel = memo(function ComparePanel({ active, recent, notice 
       if (e instanceof AlignmentError && !automatic) { report = compare(a, b, key, revision, { method: 'source' }); preview = true; }
     }
   }
-  return <div className="pre-post">
-    <div hidden={advanced}><VideoPairCompare visible={!advanced} renderResults={report => <Results report={report} preview={false} />} /></div>
+  return <div className="pre-post" hidden={!active}>
+    <div hidden={advanced}><VideoPairCompare visible={active && !advanced} liveKeep={liveKeep} renderResults={report => <Results report={report} preview={false} />} /></div>
     <button className="secondary compare-workflow-switch" onClick={()=>setAdvanced(v=>!v)}>
       {advanced ? '返回影片比較' : '進階：已有量測或研究 JSON'}
     </button>
-    {advanced && <><section><div className="card-head"><h2>前後測比較</h2>
+    {active && advanced && <><section><div className="card-head"><h2>前後測比較</h2>
       <button disabled={slots.before.loading || slots.after.loading || (!before && !after)} onClick={() => setSlots({ before: slots.after, after: slots.before })}>交換前後測</button></div>
       <p className="muted">選擇本頁已完成的兩次量測，或分別匯入研究 JSON。可為每次量測指定動作起點與終點。</p>
       {notice && <p className="compare-warning" role="status">{notice}</p>}

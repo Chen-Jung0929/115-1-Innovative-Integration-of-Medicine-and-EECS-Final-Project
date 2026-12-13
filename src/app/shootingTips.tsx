@@ -4,7 +4,8 @@
  * docs/DECISIONS.md and docs/angle-definitions.md, never in the UI text.
  */
 export const SHOOTING_TIPS: readonly { id: string; text: string }[] = [
-  { id: 'side', text: '看膝蓋、髖部彎曲和上身前傾：從正側面拍。鏡頭放在髖部高度，正對身體側面（與身體成直角），不要斜斜地拍，斜拍時膝蓋角度會差很多。' },
+  { id: 'side', text: '觀察畫面上的 2D 膝角、髖角與上身前傾，請從正側面拍。鏡頭放在髖部高度，與身體正面方向成直角。' },
+  { id: 'oblique', text: '想查看斜前方的骨盆估計標線，可從約 45° 拍深蹲或坐到站。斜拍會改變畫面上的 2D 角度。' },
   { id: 'front', text: '看膝蓋往內夾、左右髖高低（髖關節連線）：從正面拍，鏡頭正對身體。' },
   { id: 'toes', text: '量測請依指定站姿。沒有特別要求時，腳尖可自然朝前，不必勉強；若不是要比較腳尖方向，請讓前後兩段的站姿一致。' },
   { id: 'clothing', text: '請穿貼身長褲或短褲，避免寬褲遮住膝蓋。' },

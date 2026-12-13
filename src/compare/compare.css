@@ -23,6 +23,9 @@
 .pair-workflow .pair-slot { padding: 10px; }
 .pair-slot.before { border-top: 3px solid #0071c2; }
 .pair-slot.after { border-top: 3px solid #cf5a13; }
+.pair-sources { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
+.pair-sources label { margin: 0; }
+.pair-sources label:first-child { flex: 1 1 10rem; min-width: 0; }
 .pair-stage { position: relative; --pair-height: 42vh; width: min(100%, calc(var(--pair-height) * var(--pair-aspect))); aspect-ratio: var(--pair-aspect); margin: 0 auto 12px; background: #121820; color: #dfe6ef; border-radius: 10px; overflow: hidden; display: grid; place-items: center; }
 .pair-stage-portrait { --pair-height: 68vh; }
 .pair-stage video { display: block; width: 100%; height: 100%; object-fit: contain; }
@@ -62,7 +65,7 @@
   .pair-review-expanded .pair-stage { --pair-height: 52dvh; }
   .pair-review-expanded .pair-stage-portrait { --pair-height: 76dvh; }
 }
-.pair-review-expanded :is(.file-pick,.compare-source,.pair-primary) { display:none; }
+.pair-review-expanded :is(.pair-sources,.compare-source,.pair-primary) { display:none; }
 body:has(.pair-review-expanded) { overflow:hidden; }
 @media (max-width: 640px) {
   .pair-review-window:not(.pair-review-expanded) .file-pick .file-btn { width:100%; }
