@@ -11,6 +11,15 @@ export function pickRecorderMime(isSupported: (type: string) => boolean): string
 
 export function videoExtension(mime: string): 'mp4' | 'webm' { return mime.startsWith('video/mp4') ? 'mp4' : 'webm'; }
 
+export function recordingFilename(startedAt: number, mime: string, skeleton = false): string {
+  const stamp = new Date(startedAt).toISOString().replace(/[:.]/g, '-');
+  return `video-live-${stamp}${skeleton ? '-skeleton' : ''}.${videoExtension(mime)}`;
+}
+
+export function recordingFile(raw: Blob, startedAt: number): File {
+  return new File([raw], recordingFilename(startedAt, raw.type), { type: `video/${videoExtension(raw.type)}` });
+}
+
 export function canRecord(): boolean {
   return typeof MediaRecorder !== 'undefined' && pickRecorderMime(t => MediaRecorder.isTypeSupported(t)) !== '';
 }

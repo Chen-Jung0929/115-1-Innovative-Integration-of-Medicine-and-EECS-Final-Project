@@ -40,12 +40,12 @@ export function cardAlt(src: FlexionSource, f: Flex, model: number | null, w3d: 
 export function ViewSourceNote({ view, model }: { view: ViewKind | null; model: boolean }) {
   if (view === 'side') return null;
   if (view !== 'frontal' && view !== 'oblique') {
-    return model ? <p className="muted small">看不出是正側面拍攝，膝、髖的大數字用模型估計（和站直時比，站直約 0°），比畫面 2D 準。小字是其他估計。要最準請從正側面拍。</p> : null;
+    return model ? <p className="muted small">看不出是正側面拍攝 · 模型估計，站姿為 0°</p> : null;
   }
   const where = view === 'frontal' ? '正面' : '斜角';
   const text = model
-    ? `${where}拍攝時，畫面上的 2D 角度會少算很多：膝、髖的大數字改用模型估計（和站直時比，站直約 0°）。小字是其他估計。要最準請從正側面拍。`
-    : `${where}拍攝時，畫面上的 2D 角度會少算很多，所以大數字改用 3D 骨架估計（小字是畫面 2D）。3D 估計在站直時常多算約 10–30°；要最準請從正側面拍。`;
+    ? `${where}拍攝 · 模型估計，站姿為 0°`
+    : `${where}拍攝 · 可用時顯示 3D 骨架估計`;
   return <p className="muted small">{text}</p>;
 }
 

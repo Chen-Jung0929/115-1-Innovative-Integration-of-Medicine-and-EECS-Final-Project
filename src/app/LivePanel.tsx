@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import type { Sample, Session } from '../domain/analysis';
-import { canRecord, downloadBlob, startRecorder, videoExtension, type SegmentRecorder } from '../input/recorder';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { MAX_DURATION_SECONDS, type Sample, type Session } from '../domain/analysis';
+import { canRecord, downloadBlob, recordingFile, recordingFilename, startRecorder, type SegmentRecorder } from '../input/recorder';
 import { cameraErrorMessage, cameraUnavailableReason, listCameras, openCamera, stopCamera, streamDeviceId, type Facing } from '../input/camera';
 import { fullFrameSelection } from '../input/singleSubject';
 import { createPoseEngine, modelBytes, MODEL_LOAD_ERROR, MODEL_VERSION, type PoseEngine } from '../pose/mediapipe';
@@ -98,10 +98,23 @@ export type CameraRecording = { id: string; startedAt: number; endedAt: number |
 /** Where a saved segment starts inside its camera recording. */
 export type SegmentLink = { recordingId: string; offsetMs: number };
 /** Saved live results kept by the parent while the camera page is closed (ADR-092). Mutated in place. */
-export type LiveKeep = { results: Session[]; recordings: CameraRecording[]; links: Record<string, SegmentLink>;
-  /** Set by the mounted panel so a recording that finishes later (even after a remount) re-renders it. */
-  notify?: (() => void) | undefined };
-export function createLiveKeep(): LiveKeep { return { results: [], recordings: [], links: {} }; }
+export type LiveKeep = {
+  results: Session[];
+  links: Record<string, SegmentLink>;
+  getRecordings: () => CameraRecording[];
+  setRecordings: (recordings: CameraRecording[]) => void;
+  subscribe: (listener: () => void) => () => void;
+};
+export function createLiveKeep(): LiveKeep {
+  const listeners = new Set<() => void>();
+  let recordings: CameraRecording[] = [];
+  return {
+    results: [], links: {},
+    getRecordings: () => recordings,
+    setRecordings: next => { recordings = next; for (const listener of listeners) listener(); },
+    subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  };
+}
 
 export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis, body = clampBody({}), onBody = () => {}, onSaveSession }: { keep?: LiveKeep; model: File | null; side: Side; onSide: (side: Side) => void; disabled: boolean; onFullAnalysis?: (file: File) => void; body?: BodySize; onBody?: (b: BodySize) => void; onSaveSession?: (session: Session) => void }) {
   const [referenceLines, setReferenceLines] = useState(true);
@@ -132,7 +145,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   // Recordings (ADR-091, ADR-095): kept in memory on this device only, downloaded on request, never uploaded.
   const fallbackKeep = useRef<LiveKeep | null>(null);
   const store = keep ?? (fallbackKeep.current ??= createLiveKeep());
-  const [, bump] = useState(0);
+  const recordings = useSyncExternalStore(store.subscribe, store.getRecordings, store.getRecordings);
   const [record, setRecord] = useState(true);
   const rec = useRef<{ id: string; raw: SegmentRecorder | null; skel: SegmentRecorder | null; mediaStartMs: number | null; timer: ReturnType<typeof setTimeout> } | null>(null);
   const pendingLink = useRef<SegmentLink | null>(null);
@@ -166,7 +179,6 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
 
   // Leaving the camera page mid-segment saves that segment into the parent's keep instead of dropping it.
   useEffect(() => () => { opening.current?.abort(); endSegment(true); halt(); }, []);
-  useEffect(() => { store.notify = () => bump(n => n + 1); return () => { store.notify = undefined; }; }, [store]);
   useEffect(() => {
     const hidden = () => { if (document.visibilityState === 'hidden' && stream.current) stop('切換到其他分頁或 App 時，鏡頭已自動關閉並結束這一段量測。'); };
     document.addEventListener('visibilitychange', hidden);
@@ -199,8 +211,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   }
 
   function updateRecording(id: string, patch: Partial<CameraRecording>) {
-    store.recordings = keepWithinBudget(store.recordings.map(r => r.id === id ? { ...r, ...patch } : r));
-    store.notify?.();
+    store.setRecordings(keepWithinBudget(store.getRecordings().map(r => r.id === id ? { ...r, ...patch } : r)));
   }
 
   /** Records the raw camera stream and a copy with the skeleton and knee angles drawn on (not mirrored). */
@@ -215,8 +226,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     const id = crypto.randomUUID();
     const timer = setTimeout(() => { stopRecording(); setNotice(`整段錄影已達 ${MAX_RECORDING_MS / 60000} 分鐘上限，之後不再錄影（量測照常進行）。`); }, MAX_RECORDING_MS);
     rec.current = { id, raw, skel, mediaStartMs: null, timer };
-    store.recordings = [{ id, startedAt: Date.now(), endedAt: null, status: 'recording' as const, raw: null, skeleton: null }, ...store.recordings].slice(0, MAX_RECORDINGS);
-    store.notify?.();
+    const recording: CameraRecording = { id, startedAt: Date.now(), endedAt: null, status: 'recording', raw: null, skeleton: null };
+    store.setRecordings([recording, ...store.getRecordings()].slice(0, MAX_RECORDINGS));
   }
 
   /** Stops the camera recording; the videos become downloadable when the browser finishes writing them. */
@@ -408,7 +419,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
 
   const live = state === 'live';
   const showReferenceLines = live && measuring && referenceLines;
-  const markerSample = showReferenceLines && canDrawPelvis(sample, size.width, size.height) ? sample : undefined;
+  const markerSample = showReferenceLines && canDrawPelvis(sample, size.width, size.height)
+    && classifyView(sample.landmarks, size.width, size.height) === 'side' ? sample : undefined;
   const pelvisStudent = usePelvisStudent(!!markerSample);
   const pelvisDrawing = useMemo(() => markerSample ? pelvisPointsForFrame(markerSample, undefined, pelvisStudent, size.width, size.height) : null,
     [markerSample, pelvisStudent, size.width, size.height]);
@@ -428,7 +440,6 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     void sessionPelvicTiltAsync(result.samples, pelvicWeights, body, () => true, ctl.signal).then(m => { if (m) setResultPelvic(m); });
     return () => ctl.abort();
   }, [result, live, pelvicWeights, body]);
-  const recordings = store.recordings;
   const resultLink = result ? store.links[result.metadata.sessionId] : undefined;
   const resultRec = resultLink ? recordings.find(r => r.id === resultLink.recordingId) : undefined;
   const hasVideo = recordings.some(r => r.raw || r.skeleton);
@@ -484,12 +495,6 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         <label className="compact">顯示側別<select value={side} onChange={e => onSide(e.target.value as Side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
       </div>
       {error === MODEL_LOAD_ERROR && <p>如需選用本機模型，可到「上傳影片」的進階設定。</p>}{error && <p role="alert" className="error">{error}</p>}{notice && <p role="status" className="notice">{notice}</p>}
-      <ShootingTips ids={LIVE_TIP_IDS} />
-      <details className="fold"><summary>鏡頭與錄影說明</summary>
-        <p>開啟鏡頭後，畫面會即時畫出骨架與膝角度（每秒約 {LIVE_SAMPLING_HZ} 次）。影像只在這台裝置上處理，不會上傳。開啟「錄下整段影片」時，從開鏡頭到關鏡頭會錄成兩支影片（原始畫面、含骨架與角度）暫存在這台裝置，保留最近 {MAX_RECORDINGS} 次開鏡頭的錄影，單次最長 {MAX_RECORDING_MS / 60000} 分鐘，關閉網頁就會消失。含骨架影片中的骨架每秒更新約 {LIVE_SAMPLING_HZ} 次，動作快時會略落後身體。</p>
-        <p>開啟後不用再碰裝置：走到畫面中、站穩約 {(READY_POLICY.holdMs / 1000).toFixed(1)} 秒就會自動開始；有人闖入或你離開畫面時，這一段會自動結束保存，回來站好又會開始新的一段。</p>
-        <p>「畫面像照鏡子」只影響顯示，左右膝仍以個案身體為準。</p>
-      </details>
     </section>
     <section className="card" aria-labelledby="live-view-title"><h2 id="live-view-title">即時畫面與角度</h2>
       {live && <p role="status" className={measuring ? 'live-status' : 'live-status wait'}>{measuring ? liveStatus(sample, liveNotice) : waitStatus(ready)}</p>}
@@ -518,8 +523,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       {results.length > 1 && <label className="compact">選擇量測段<select value={shown} onChange={e => setShown(Number(e.target.value))}>{results.map((r, i) => <option key={r.metadata.sessionId} value={i}>{i === 0 ? '最新一段' : `前 ${i} 段`} · {(r.durationMs / 1000).toFixed(1)} 秒 · {r.samples.length} 個取樣</option>)}</select></label>}</div>
       {recordings.length > 0 && <div className="recordings"><h3 className="group-title">整段錄影（開鏡頭到關鏡頭）</h3>
         {recordings.map(r => <RecordingRow key={r.id} r={r} live={live || state === 'starting'} onFullAnalysis={onFullAnalysis} />)}
-        <p className="muted small">影片只暫存在這個分頁，保留最近 {MAX_RECORDINGS} 次開鏡頭的錄影（合計約 {RECORDING_BUDGET_BYTES / 1024 / 1024} MB 內，超過會先釋放最舊的）；關閉或重新整理網頁就會消失，請先下載。</p></div>}
-      {result ? <><p>這一段共 {result.samples.length} 個取樣、{(result.durationMs / 1000).toFixed(1)} 秒。<span className="muted">時間軸為鏡頭影格時間，每段從 0 秒起算；無效取樣保留為斷點。</span></p>
+        <p className="muted small">原片可在「前後測比較」選取。關閉或重新整理前請先下載。</p></div>}
+      {result ? <><p>這一段共 {result.samples.length} 個取樣、{(result.durationMs / 1000).toFixed(1)} 秒。</p>
         {result.livePerformance && <p className="live-perf">效能：{perfText(result.livePerformance)}（詳細數字在研究 JSON 的 livePerformance）</p>}
         {playUrl && <div className="segment-playback">
           {resultRec?.raw && resultRec.skeleton && <div className="actions" role="group" aria-label="播放哪一支影片">
@@ -529,9 +534,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
             onLoadedMetadata={e => seekRecording(e.currentTarget, offsetS)}
             onTimeUpdate={e => onPlayTime(e.currentTarget)} onSeeked={e => onPlayTime(e.currentTarget)} />
           {outside && <p className="muted small">目前播放的位置不在這一段內（等待或其他段的時間），曲線與 3D 骨架停在最接近的取樣。</p>}
-          <p className="muted small">這是整段錄影，已跳到這一段開始的位置（第 {offsetS.toFixed(1)} 秒）。播放或拖動時，下方曲線的直線和 3D 骨架會跟著影片時間移動（大約對齊，誤差約 0.1–0.2 秒）。</p>
+          <p className="muted small">已跳到這一段開始的位置（第 {offsetS.toFixed(1)} 秒）。</p>
         </div>}
-        {resultMetric === 'knee3d' && <p className="muted small">這一段是從{resultView === 'frontal' ? '正面' : '斜角'}拍的：畫面上的 2D 角度會少算很多，所以下方曲線改用 3D 骨架估計的膝彎曲（站直時常多算約 10–30°；要最準請從正側面拍）。錄影當下的即時數字仍是 2D。</p>}
+        {resultMetric === 'knee3d' && <p className="muted small">{resultView === 'frontal' ? '正面' : '斜角'}錄影 · 曲線顯示 3D 估計膝彎曲</p>}
         <AngleChart samples={result.samples} side={side} metric={resultMetric} poses={resultLift?.poses ?? null} size={{ width: result.metadata.sourceWidthPx, height: result.metadata.sourceHeightPx }} timeMs={playMs === null ? (result.samples.at(-1)?.sourceTimeMs ?? 0) : Math.min(Math.max(playMs, 0), result.samples.at(-1)?.sourceTimeMs ?? 0)} />
         {resultLift && resultLast && <Skeleton3D sample={resultLast} points={resultLift.poses.get(resultLast.sampleIndex)} note={calibrationNote(resultLift.context)} pitchText={pitchLabel(result.cameraPitch)} uprightDeg={resultLift.uprightDeg} supportDeg={resultLift.supportDeg ?? null} farSide={resultFar} farLegLength={resultFarLen} />}
         <div className="actions">
@@ -543,8 +548,14 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {resultRec?.status === 'processing' && <p className="muted small">影片處理中…</p>}
         {record && !canRecord() && <p className="muted small">這個瀏覽器不支援錄影，只能下載角度資料。</p>}
         <p className="muted small">輸出含人體特徵點{hasVideo ? '與影像' : ''}，請保存於受限空間，不要上傳或提交到 Public GitHub。</p></>
-        : <p className="muted">每一段結束後（按停止、有人闖入或離開畫面），這裡會顯示該段曲線與匯出按鈕，最多保留最近 {MAX_KEPT_SEGMENTS} 段。關閉網頁前請先下載。</p>}
+        : <p className="muted">量測結束後可在此查看曲線與下載。</p>}
     </section>
+    <details className="fold"><summary>使用說明</summary>
+      <ShootingTips ids={LIVE_TIP_IDS} />
+      <p>全身入鏡後站穩約 {(READY_POLICY.holdMs / 1000).toFixed(1)} 秒就會開始。離開畫面或追蹤到其他人時，這段會保存，重新站穩可開始下一段。最多保留最近 {MAX_KEPT_SEGMENTS} 段量測。</p>
+      <p>錄影從開鏡頭到關鏡頭，影像只在此裝置處理，不會上傳。原始畫面可直接選入前後測，含骨架影片可下載。分頁暫存最近 {MAX_RECORDINGS} 次錄影，單次最多 {MAX_RECORDING_MS / 60000} 分鐘。超過約 {RECORDING_BUDGET_BYTES / 1024 / 1024} MB 時會先釋放舊錄影。</p>
+      <p>即時畫面使用 2D 膝角，目標每秒更新 {LIVE_SAMPLING_HZ} 次。鏡像設定只影響顯示，左右以個案身體為準。回放中的曲線和 3D 骨架依錄影時間對齊，無效取樣保留為曲線斷點。</p>
+    </details>
   </>;
 }
 
@@ -553,16 +564,15 @@ const minutes = (ms: number) => { const sec = Math.round(ms / 1000); return sec 
 
 /** One camera session's recording: status, downloads and the full analysis view (upload page limit: 10 minutes). */
 function RecordingRow({ r, live, onFullAnalysis }: { r: CameraRecording; live: boolean; onFullAnalysis?: ((file: File) => void) | undefined }) {
-  const name = `video-live-${new Date(r.startedAt).toISOString().replace(/[:.]/g, '-')}`;
-  const tooLong = r.endedAt !== null && r.endedAt - r.startedAt > 10 * 60 * 1000;
+  const tooLong = r.endedAt !== null && r.endedAt - r.startedAt > MAX_DURATION_SECONDS * 1000;
   return <div className="recording-row">
     <span>{clock(r.startedAt)} 開始 · {r.endedAt === null ? '錄影中…' : minutes(r.endedAt - r.startedAt)}</span>
     {r.status === 'processing' && <span className="muted small">影片處理中…</span>}
     {r.status === 'done' && !r.raw && !r.skeleton && <span className="muted small">沒有錄到影片。</span>}
-    {r.raw && <button className="secondary" onClick={() => downloadBlob(`${name}.${videoExtension(r.raw!.type)}`, r.raw!)}>下載整段影片（原始畫面）</button>}
-    {r.skeleton && <button className="secondary" onClick={() => downloadBlob(`${name}-skeleton.${videoExtension(r.skeleton!.type)}`, r.skeleton!)}>下載整段影片（含骨架）</button>}
+    {r.raw && <button className="secondary" onClick={() => downloadBlob(recordingFilename(r.startedAt, r.raw!.type), r.raw!)}>下載整段影片（原始畫面）</button>}
+    {r.skeleton && <button className="secondary" onClick={() => downloadBlob(recordingFilename(r.startedAt, r.skeleton!.type, true), r.skeleton!)}>下載整段影片（含骨架）</button>}
     {r.raw && onFullAnalysis && (tooLong ? <span className="muted small">超過 10 分鐘，請下載後剪短再到「上傳影片」分析。</span>
-      : <><button className="primary" disabled={live} onClick={() => onFullAnalysis(new File([r.raw!], `${name}.${videoExtension(r.raw!.type)}`, { type: `video/${videoExtension(r.raw!.type)}` }))}>用完整分析畫面看整段</button>
+      : <><button className="primary" disabled={live} onClick={() => onFullAnalysis(recordingFile(r.raw!, r.startedAt))}>用完整分析畫面看整段</button>
         {live && <span className="muted small">請先按「停止」關閉鏡頭。</span>}</>)}
   </div>;
 }

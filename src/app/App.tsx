@@ -119,7 +119,7 @@ export function App() {
   // A recorded live segment sent to the upload view (ADR-092) is analyzed as soon as it has loaded.
   const autoRun=useRef(false);
   // Saved live segments and recordings outlive the camera page, so a trip to the upload view does not clear them.
-  const liveKeep=useRef(createLiveKeep());
+  const [liveKeep] = useState(createLiveKeep);
   useEffect(()=>{ if(!autoRun.current||loading||busy)return; autoRun.current=false; if(info&&selection&&!error)void run(); });
 
   useEffect(() => {
@@ -319,11 +319,10 @@ export function App() {
       </div>
     </header>
     <main>
-    {mode==='camera' && <LivePanel onSaveSession={remember} body={body} onBody={setBody} keep={liveKeep.current} model={model} side={side} onSide={setSide} disabled={busy||loading} onFullAnalysis={file=>{setMode('video');autoRun.current=true;void choose(file);}} />}
-    <ComparePanel active={mode === 'compare'} recent={recent} notice={comparisonNotice}/>
+    {mode==='camera' && <LivePanel onSaveSession={remember} body={body} onBody={setBody} keep={liveKeep} model={model} side={side} onSide={setSide} disabled={busy||loading} onFullAnalysis={file=>{setMode('video');autoRun.current=true;void choose(file);}} />}
+    <ComparePanel active={mode === 'compare'} recent={recent} notice={comparisonNotice} liveKeep={liveKeep}/>
     <div hidden={mode!=='video'}>
     <section className="card setup" aria-labelledby="input-title"><h2 id="input-title">選擇影片</h2>
-      {!info && <ShootingTips />}
       <div className="setup-row">
         <label className="file-pick"><span className="file-btn">選擇影片</span><span className="hint">影片檔：MP4、MOV（iPhone）、M4V、WebM（最多 500 MB、10 分鐘）</span><input type="file" accept={VIDEO_ACCEPT} disabled={busy || loading} onChange={e => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void choose(f); }} /></label>
         <div className="actions">{busy ? <button className="secondary" onClick={cancel}>取消分析</button> : <button className="primary" disabled={!info || !selection || selecting || loading} onClick={() => void run()}>{error === MODEL_LOAD_ERROR ? '重試分析' : session ? '重新分析' : '開始分析'}</button>}</div>
@@ -339,7 +338,7 @@ export function App() {
             <option value="heavy">研究重跑（{model ? '本機模型' : 'Heavy'}，每秒 {standardHz} 次）</option>
           </select>
         </label>
-        <p id="analysis-mode-help" className="muted small">{fastAnalysis ? '快速模式適合先看整段結果。短暫動作可能落在兩筆取樣之間。' : '長片或 Demo 趕時間時，可選快速模式先看整段結果。'}</p>
+        <p id="analysis-mode-help" className="muted small" hidden={!fastAnalysis}>快速模式可能略過短暫動作。</p>
       </div>}
       {info && <div className="activity-scope">
         <label className="compact">影片動作
@@ -348,17 +347,15 @@ export function App() {
           </select>
         </label>
         <p id="activity-scope" className="muted small" role="status">
-          {squatChecks ? '深蹲支援姿勢指標。分析後可在「動作檢查」開啟姿勢檢查線，查看參考線與提示。'
-            : activity === 'unspecified' ? '目前提供骨架與基本膝角供觀察。選深蹲或坐到站可查看側面骨盆估計點。'
-            : `「${VIDEO_ACTIVITIES[activity]}」目前提供骨架與基本膝角供觀察，尚無專用姿勢評估。`}
-          {(squatChecks || activity === 'sit-to-stand') && ' 全身側面可顯示團隊模型估計的骨盆前後連線。'}
+          {squatChecks ? '骨架、角度、骨盆估計點與深蹲姿勢提示。'
+            : activity === 'sit-to-stand' ? '骨架、膝角與骨盆估計點。'
+            : '骨架與基本膝角。'}
         </p>
       </div>}
       {busy && <AnalysisProgress phase={progress.phase} done={progress.done} total={progress.total}/>}
       {error && <p role="alert" className="error">{error}</p>}{notice && <p role="status" className="notice">{notice}</p>}
       {videoResult && <VideoResultSummary result={videoResult} />}
-      <p className="muted">適用：單人、鏡頭固定、頭到腳完整入鏡，不需框選。目前模式：{pipeline===DEFAULT_PIPELINE.id&&selection?.correctionSource==='controlled-single-default'?'單人完整影格（主要模式）':info?`${PIPELINE_NAMES[pipeline]}（實驗設定）`:'單人完整影格（主要模式）'}。</p>
-      {info && <details className="fold"><summary>怎麼拍最準</summary><ShootingTips title="" {...(squatChecks ? {} : { ids: ['clothing', 'frame'] })} /></details>}
+      <p className="muted small">單人、固定鏡頭、全身入鏡。</p>
       {info&&(pipeline!==DEFAULT_PIPELINE.id||selection?.correctionSource!=='controlled-single-default')&&<button className="secondary" disabled={busy||loading} onClick={restoreMainMode}>回到單人主要模式</button>}
       <details className="fold"><summary>進階設定：辨識模型</summary>
         <p>影片與鏡頭共用此設定。影像與分析結果只在此瀏覽器處理。</p>
@@ -470,11 +467,6 @@ export function App() {
         })}
         </div></div>}
       </div></div>
-      <details className="fold"><summary>畫面上的線和數字代表什麼？</summary>
-        <p>膝彎曲（大數字與曲線）採屈曲角顯示：伸直約 0°，彎曲越多數字通常越大；側面拍攝時伸直超過 0°（過伸）為負值，其他拍攝角度不分正負（= 180° − 內角）。膝角定義：髖–膝–踝於膝點的影像平面內角（0–180°）。暫定屈曲 proxy = 180° − 內角；不是已確認的臨床屈曲角。左右為人體解剖側，影片不鏡像。</p>
-        {showSquatLines && <p className="frontal-note">正面檢查說明：紅色直線是基準線。個案先站直、不動約 1 秒，系統以這段時間的軀幹中線（兩肩中點與兩髖中點）定出位置並固定；之後身體怎麼動線都不動，腳跟明顯移動才重新定位。也可切換成「兩腳跟中點」。斜角拍攝時也會判斷：比較接近正面就用正面檢查、比較接近側面就用側面檢查，但 2D 投影誤差大、僅供參考；可關掉「斜角也判斷（僅供參考）」。側面拍攝時，紅線改為過腳踝點的垂直線（腳踝點約在外踝前方（正側面約 2 公分），不是外踝本身），同樣在個案站直不動約 1 秒時鎖定，用來看蹲下時肩膀往前超過多少（暫定 {CUE_POLICY.sideShoulderForwardShank} 個小腿長）。「膝超過腳尖」量的是膝關節點（膝蓋中間），不是髕骨最前緣；髕骨前緣更靠前，所以實際超過得比顯示的多。黃線為目前的兩肩線、髖關節連線（兩個髖關節點，不是骨盆前上棘），白色虛線是「站直時」的肩線／髖關節連線，兩條線張開代表變歪了；藍色虛線為軀幹，綠色虛線為過腳尖的鉛垂線；偏離時變紅並出現提示。綠色骨架在此模式下會淡化。左右指個案本身的左右。提示門檻為暫定值（頭 {CUE_POLICY.headHipWidths} 個髖寬、肩 {CUE_POLICY.shoulderDeg}°、軀幹 {CUE_POLICY.trunkDeg}°、髖關節連線 {CUE_POLICY.pelvisDeg}°、膝 {CUE_POLICY.kneeToeHipWidths} 個髖寬），待治療師確認；以上正面門檻只用於正面拍攝，皆為 2D 影像平面幾何。</p>}
-        {squatChecks && <p>姿勢指標定義：髖角 = 肩–髖–膝於髖點的影像平面內角（0–180°），暫定髖屈曲 proxy = 180° − 內角。上身（軀幹）前傾 = 兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。膝蓋對腳尖線 = 膝蓋離「過腳尖的鉛垂線」多遠，以髖寬（兩個髖關節點的距離）為單位；+ = 膝在內側（膝蓋內夾），標準是在線上或微外側，且左右對稱；只適用正面拍攝。三者都是 2D 影像平面幾何，不是經驗證的臨床角度；點位不可靠時顯示 N/A，不補值。</p>}
-      </details>
     </section>
     {experiments && sample?.search && <aside className="banner">全畫面搜尋：{sample.search.status}（候選不代表確認身分）。{sample.search.error && <p>全畫面搜尋不可用，請改用 Manual Keyframes 並人工確認；本次搜尋不作身分放行依據。</p>}
       {sample.search.suggestedRoi && <button className="secondary" disabled={busy||seeking} onClick={()=>{beginSelection();setDraft(sample.search!.suggestedRoi!);setDraftMode('adaptive-roi');}}>檢查搜尋建議 ROI（仍需人工 Apply）</button>}</aside>}
@@ -516,6 +508,13 @@ export function App() {
       {sample && <p role="status">影格時間來源：{sample.decode.timeBasis} · 人工判斷：{sample.review?.label??'尚未標註'} · 追蹤狀態：{sample.tracking.state} · 人物一致性：{sample.tracking.identity}（未經人工確認） · 點位信心：{sample.tracking.landmarkConfidence} · 幾何：{sample.tracking.plausibility} · 連續性：{sample.tracking.continuity} · 原因：{sample.tracking.reasons.join(', ')||'未觸發篩檢警示；仍可能選錯或混合人物'}</p>}
     {session && <ReviewPanel session={session} sample={sample} onReview={(index,review)=>{if(!storedSession)return;const next={...storedSession,samples:storedSession.samples.map(s=>s.sampleIndex===index?applyReview(s,review):s)};setSession(next);setComparison(previous=>previous?{...previous,entries:previous.entries.map(e=>e.session?.metadata.sessionId===next.metadata.sessionId?{...e,session:next}:e)}:null);}} />}
     </details>
+      <details className="fold"><summary>使用說明</summary>
+        <ShootingTips {...(squatChecks || !info ? {} : { ids: activity === 'sit-to-stand' ? ['side', 'oblique', 'clothing', 'frame'] : ['clothing', 'frame'] })} />
+        <p>預設使用完整影格，可直接分析單人影片。深蹲影片可在「動作檢查」開啟姿勢檢查線。深蹲與坐到站的紫色骨盆線、C7、ASIS、PSIS 是團隊模型的估計點。長片可先選 5 Hz 快速模式瀏覽。{info && pipeline !== DEFAULT_PIPELINE.id && `目前使用實驗設定「${PIPELINE_NAMES[pipeline]}」。`}</p>
+        <p>膝彎曲（大數字與曲線）採屈曲角顯示：伸直約 0°，彎曲越多數字通常越大；側面拍攝時伸直超過 0°（過伸）為負值，其他拍攝角度不分正負（= 180° − 內角）。膝角定義：髖–膝–踝於膝點的影像平面內角（0–180°）。暫定屈曲 proxy = 180° − 內角；不是已確認的臨床屈曲角。左右為人體解剖側，影片不鏡像。</p>
+        {showSquatLines && <p className="frontal-note">正面檢查說明：紅色直線是基準線。個案先站直、不動約 1 秒，系統以這段時間的軀幹中線（兩肩中點與兩髖中點）定出位置並固定；之後身體怎麼動線都不動，腳跟明顯移動才重新定位。也可切換成「兩腳跟中點」。斜角拍攝時也會判斷：比較接近正面就用正面檢查、比較接近側面就用側面檢查，但 2D 投影誤差大、僅供參考；可關掉「斜角也判斷（僅供參考）」。側面拍攝時，紅線改為過腳踝點的垂直線（腳踝點約在外踝前方（正側面約 2 公分），不是外踝本身），同樣在個案站直不動約 1 秒時鎖定，用來看蹲下時肩膀往前超過多少（暫定 {CUE_POLICY.sideShoulderForwardShank} 個小腿長）。「膝超過腳尖」量的是膝關節點（膝蓋中間），不是髕骨最前緣；髕骨前緣更靠前，所以實際超過得比顯示的多。黃線為目前的兩肩線、髖關節連線（兩個髖關節點，不是骨盆前上棘），白色虛線是「站直時」的肩線／髖關節連線，兩條線張開代表變歪了；藍色虛線為軀幹，綠色虛線為過腳尖的鉛垂線；偏離時變紅並出現提示。綠色骨架在此模式下會淡化。左右指個案本身的左右。提示門檻為暫定值（頭 {CUE_POLICY.headHipWidths} 個髖寬、肩 {CUE_POLICY.shoulderDeg}°、軀幹 {CUE_POLICY.trunkDeg}°、髖關節連線 {CUE_POLICY.pelvisDeg}°、膝 {CUE_POLICY.kneeToeHipWidths} 個髖寬），待治療師確認；以上正面門檻只用於正面拍攝，皆為 2D 影像平面幾何。</p>}
+        {squatChecks && <p>姿勢指標定義：髖角 = 肩–髖–膝於髖點的影像平面內角（0–180°），暫定髖屈曲 proxy = 180° − 內角。上身（軀幹）前傾 = 兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。膝蓋對腳尖線 = 膝蓋離「過腳尖的鉛垂線」多遠，以髖寬（兩個髖關節點的距離）為單位；+ = 膝在內側（膝蓋內夾），標準是在線上或微外側，且左右對稱；只適用正面拍攝。三者都是 2D 影像平面幾何，不是經驗證的臨床角度；點位不可靠時顯示 N/A，不補值。</p>}
+      </details>
     </div>
     </main>
     <footer className="disclaimer">本系統為學術概念驗證，不提供醫療診斷或治療建議。2D 影像平面幾何角不是經驗證的臨床角度；側面視角較適合觀察，遮蔽與透視會影響結果。</footer>

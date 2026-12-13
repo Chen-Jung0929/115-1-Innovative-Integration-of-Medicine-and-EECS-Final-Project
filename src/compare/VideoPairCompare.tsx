@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import type { Sample, Session } from '../domain/analysis';
-import { samplingHzFrom } from '../domain/analysis';
+import { MAX_DURATION_SECONDS, samplingHzFrom } from '../domain/analysis';
 import type { AnatomicalSide } from '../domain/measurement';
 import { fullFrameSelection } from '../input/singleSubject';
+import { recordingFile } from '../input/recorder';
 import { checkFile, loadVideo, seekFrame, VIDEO_ACCEPT } from '../input/video';
 import { analyze } from '../motion/analyze';
 import { sha256File } from '../motion/compare';
 import { modelBytes } from '../pose/mediapipe';
 import { AnalysisProgress } from '../app/AnalysisProgress';
+import type { LiveKeep } from '../app/LivePanel';
 import { durationLabel } from '../app/analysisTiming';
 import { PairReviewWindow } from './PairReviewWindow';
 import { FrontalLegend, FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
@@ -20,7 +22,7 @@ import { adaptSession, metricKey } from './session';
 
 const label = { before: '前測', after: '後測' };
 type Pair<T> = Record<Role, T>;
-interface Clip { file: File; url: string; aspect?: number }
+interface Clip { file: File; url: string; aspect?: number; recordingId: string | null }
 interface ViewedFrame { sample?: Sample | undefined; drawn?: Sample | undefined }
 const empty = {before:null, after:null};
 const message = (e: unknown) => e instanceof Error ? e.message : '影片無法處理，請換片再試。';
@@ -30,7 +32,10 @@ function closestObservation(report: Report[Role], phase: number) {
     Math.abs(s.alignedTime - phase) < Math.abs(best.alignedTime - phase) ? s : best);
 }
 
-export function VideoPairCompare({ renderResults, visible }: { visible: boolean; renderResults: (report: Report) => ReactNode }) {
+export function VideoPairCompare({ renderResults, visible, liveKeep }: { visible: boolean; renderResults: (report: Report) => ReactNode; liveKeep: LiveKeep }) {
+  const recordings = useSyncExternalStore(liveKeep.subscribe, liveKeep.getRecordings, liveKeep.getRecordings);
+  const availableRecordings = recordings.filter(r => r.status === 'done' && r.raw && r.endedAt !== null &&
+    r.endedAt - r.startedAt <= MAX_DURATION_SECONDS * 1000);
   const beforeVideo = useRef<HTMLVideoElement>(null), afterVideo = useRef<HTMLVideoElement>(null);
   const urls = useRef<Pair<string | null>>({ ...empty });
   const running = useRef<AbortController | null>(null), seeking = useRef<AbortController | null>(null);
@@ -61,7 +66,18 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
     for (const r of roles) if (urls.current[r]) URL.revokeObjectURL(urls.current[r]!);
   }, []);
 
-  function choose(role: Role, file?: File) {
+  useEffect(() => {
+    if (visible) return;
+    setPlaying(false);
+    setViewed(null);
+    setReadyPhase(null);
+    if (running.current) {
+      running.current.abort();
+      setCancelled(true);
+    }
+  }, [visible]);
+
+  function choose(role: Role, file?: File, recordingId: string | null = null) {
     if (!file || running.current) return;
     seeking.current?.abort();
     if (urls.current[role]) URL.revokeObjectURL(urls.current[role]!);
@@ -71,7 +87,7 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
       checkFile(file);
       const url = URL.createObjectURL(file);
       urls.current[role] = url;
-      setClips(p => ({ ...p, [role]: { file, url } }));
+      setClips(p => ({ ...p, [role]: { file, url, recordingId } }));
       setErrors(p => ({ ...p, [role]: '' }));
     } catch (e) {
       setClips(p => ({ ...p, [role]: null }));
@@ -308,10 +324,11 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
   const changeText = (deg: number | null) => deg === null ? '無法估計' :
     Math.abs(deg) < .05 ? '兩次接近' : `後測${deg>0?'多':'少'} ${Math.abs(deg).toFixed(1)}°`;
 
+  if (!visible) return null;
   return <>
     <section className="pair-workflow" aria-labelledby="pair-title">
       <h2 id="pair-title">比較兩次深蹲</h2>
-      <p>選同一人的前測與後測影片，再按「分析並比較」。請用同一側面角度，前後各錄一組深蹲。每次蹲完回到站姿；不用在每次之間停住。</p>
+      <p className="muted small">同一人、同一側面角度，前後各錄一組深蹲。</p>
       <PairReviewWindow ready={!!report} visible={visible}>
       {report && <div className="pair-scrub" role="group" aria-label="共同播放控制">
         <label className="pair-scrub-range">動作進度 <output>{shownPhase}%</output>
@@ -354,12 +371,26 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
             {session && <Overlay sample={frame?.drawn ?? frame?.sample} width={width} height={height} side="both" muted={showLines && linesDrawn(posture)} />}
             {session && showLines && <FrontalOverlay sample={frame?.drawn ?? frame?.sample} frame={posture} width={width} height={height}/>}
           </div>
-          <label className="file-pick"><span className="file-btn">{clip?'更換':'選擇'}{label[role]}影片</span>
-            <input type="file" aria-label={label[role]+'影片'} accept={VIDEO_ACCEPT} disabled={!!progress} onChange={e=>{
-              const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; choose(role,f);
-            }} />
-          </label>
-          {clip && <p className="compare-source" title={clip.file.name}>已選擇：{clip.file.name}</p>}
+          <div className="pair-sources">
+            <label>本頁錄影<select aria-label={label[role]+'本頁錄影'} value={clip?.recordingId ?? ''}
+              disabled={!!progress || !availableRecordings.length} onChange={e => {
+                const entry = availableRecordings.find(r => r.id === e.currentTarget.value);
+                if (entry?.raw) choose(role, recordingFile(entry.raw, entry.startedAt), entry.id);
+              }}>
+              <option value="" disabled>{availableRecordings.length ? '選擇鏡頭錄影' : recordings.some(r => r.status !== 'done') ? '影片處理中…' : '無可選錄影'}</option>
+              {clip?.recordingId && !availableRecordings.some(r => r.id === clip.recordingId) &&
+                <option disabled value={clip.recordingId}>已選取的錄影</option>}
+              {availableRecordings.map(r => <option key={r.id} value={r.id} disabled={r.id === clips[role === 'before' ? 'after' : 'before']?.recordingId}>
+                {new Date(r.startedAt).toLocaleTimeString('zh-TW', { hour12: false })} · {durationLabel((r.endedAt! - r.startedAt) / 1000)}
+              </option>)}
+            </select></label>
+            <label className="file-pick"><span className="file-btn">選擇本機檔案</span>
+              <input type="file" aria-label={label[role]+'影片'} accept={VIDEO_ACCEPT} disabled={!!progress} onChange={e=>{
+                const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; choose(role,f);
+              }} />
+            </label>
+          </div>
+          {clip && !clip.recordingId && <p className="compare-source" title={clip.file.name}>{clip.file.name}</p>}
           {errors[role] && <p role="alert" className="error">{errors[role]}</p>}
           {set && <label className="rep-picker">{label[role]}有 {set[role].repetitions.length} 次可比較
             <select aria-label={label[role]+'查看哪一次'} value={reps[role]} onChange={e=>{
@@ -377,8 +408,6 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
           setViewed(null);setPhase(0);setPlaying(false);setReps({before:1,after:1});setSide(e.currentTarget.value as AnatomicalSide);
         }}><option value="left">身體左側</option><option value="right">身體右側</option></select></label>
       </div>
-      {!clips.before || !clips.after ? <p className="small muted">兩支影片都選好後，即可開始。</p> : null}
-      <p className="small muted">影片只在這台裝置上處理，不會上傳。</p>
       {progress && <AnalysisProgress phase={progress.detail} done={progress.done} total={progress.total}
         next={progress.detail.startsWith('前測：') ? '前測完成後還要分析後測。' : ''}/>}
       {elapsed !== null && <p className="small muted">本次處理兩支影片共用時 {durationLabel(elapsed)}。</p>}
@@ -387,9 +416,7 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
       {result.error && <p role="alert" className="error">無法自動比較。{result.error} 可換片或切換比較側別。</p>}
       {report && <div className="pair-notes">
         {!playing && !viewed && !seekError && <p className="small">正在對照影格…</p>}
-        {showLines && <><p className="small muted">正面才顯示肩線與髖關節連線（不等於骨盆傾角）；側面看軀幹與腳尖線。看不清楚時不畫標線。</p>
-          {views.map(view=><FrontalLegend key={view} view={view}/>)}</>}
-        <p className="small muted">進度以動作階段對齊，不代表兩支影片速度相同；骨架依已分析的鄰近影格估計。</p>
+        {showLines && views.map(view=><FrontalLegend key={view} view={view}/>)}
       </div>}
       </PairReviewWindow>
     </section>
@@ -404,5 +431,10 @@ export function VideoPairCompare({ renderResults, visible }: { visible: boolean;
         <p className="compare-warning">略過未完成或追蹤不可靠的片段：前測 {set.before.skippedSegments} 段、後測 {set.after.skippedSegments} 段。未計入整組。</p>}
       <p className="small muted">下方曲線與區間數字只看選中的前測第 {set.selected.before} 次、後測第 {set.selected.after} 次。2D 估計差異不代表治療效果。</p>
     </section>{renderedResults}</>}
+    <details className="fold"><summary>使用說明</summary>
+      <p>在即時鏡頭開啟錄影，完成一組深蹲後按「停止」。前後各錄一支影片，再用「本頁錄影」選取原片。每次蹲完先回到站姿，可直接接下一次。</p>
+      <p>可選擇本頁暫存、最長 {MAX_DURATION_SECONDS / 60} 分鐘的原始錄影。關閉或重新整理分頁前請先下載要保留的影片。</p>
+      <p>兩支影片以動作階段對齊。骨架取已分析的鄰近影格，點位看不清楚時會停畫。正面可看肩線與髖關節連線，側面可看軀幹與腳尖線。</p>
+    </details>
   </>;
 }

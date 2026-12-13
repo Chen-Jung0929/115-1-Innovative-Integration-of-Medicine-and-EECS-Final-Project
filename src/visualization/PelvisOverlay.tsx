@@ -15,7 +15,6 @@ type PelvisDrawing = { asis: Point; psis: Point; c7: Point | null; source: Pelvi
 
 export function canDrawPelvis(sample: Sample | undefined, width: number, height: number): sample is Sample {
   if (!sample?.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return false;
-  if (classifyView(sample.landmarks, width, height) !== 'side') return false;
   const [shoulder, hip] = LATERAL_INDICES[nearSide(sample.landmarks)];
   return typeof sourcePoint(sample.landmarks, shoulder, width, height) !== 'string' && typeof sourcePoint(sample.landmarks, hip, width, height) !== 'string';
 }
@@ -36,7 +35,7 @@ export function pelvisPointsForFrame(sample: Sample, pelvis: PelvisWorld | undef
     const psis = near === 'left' ? p.PSIS_L : p.PSIS_R;
     if (inFrame(asis) && inFrame(psis)) return { asis, psis, c7: inFrame(p.C7) ? p.C7 : null, source: 'student' };
   }
-  if (!pelvis) return null;
+  if (!pelvis || classifyView(sample.landmarks, width, height) !== 'side') return null;
   const A = fitWorldToImage(sample.landmarks, width, height);
   if (!A) return null;
   const asis = project(A, near === 'left' ? pelvis.LASIS : pelvis.RASIS), psis = project(A, near === 'left' ? pelvis.LPSIS : pelvis.RPSIS);

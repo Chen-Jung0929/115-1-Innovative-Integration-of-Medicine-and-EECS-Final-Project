@@ -77,10 +77,32 @@ test('live camera starts hands-free, ends a segment on a second person, restarts
   await expect(page.getByRole('button', { name: '下載整段影片（原始畫面）', exact: true })).toBeVisible();
   // Leaving the camera page in the middle of a segment saves that segment instead of dropping it.
   const before = await page.getByLabel('選擇量測段').locator('option').count();
+  const beforeVideo = page.getByLabel('前測本頁錄影');
+  const afterVideo = page.getByLabel('後測本頁錄影');
+  await page.getByRole('button', { name: '前後測比較' }).click();
+  await expect(beforeVideo.locator('option[value]:not([value=""])')).toHaveCount(1);
+  const firstRecording = (await beforeVideo.locator('option').last().getAttribute('value'))!;
+  await beforeVideo.selectOption(firstRecording);
+  await expect(page.getByRole('button', { name: '分析並比較' })).toBeDisabled();
+  await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
   await page.getByRole('button', { name: '開啟鏡頭', exact: true }).click();
   await expect(page.getByText('量測中', { exact: true })).toBeVisible({ timeout: 15000 });
   await page.waitForTimeout(1500);
-  await page.getByRole('button', { name: '上傳影片', exact: true }).click();
+  await page.getByRole('button', { name: '前後測比較' }).click();
+  // The first selection survives the second trip to the camera. The second video can finish writing after navigation.
+  await expect(beforeVideo).toHaveValue(firstRecording);
+  await expect(afterVideo.locator('option[value]:not([value=""])')).toHaveCount(2, { timeout: 10000 });
+  await expect(afterVideo.locator('option').last()).toBeDisabled();
+  await afterVideo.selectOption({ index: 1 });
+  for (const role of ['前測', '後測']) {
+    const preview = page.getByLabel(`${role}影片預覽`);
+    await expect(preview).toHaveAttribute('src', /^blob:/);
+    await expect.poll(() => preview.evaluate((v: HTMLVideoElement) => v.videoWidth)).toBeGreaterThan(0);
+  }
+  await page.getByRole('button', { name: '分析並比較' }).click();
+  // The fake camera's stub returns a standing pose, so no squat is expected. Both recordings must decode and analyze before this result.
+  await expect(page.getByRole('alert')).toContainText('無法自動比較', { timeout: 60000 });
+  await expect(page.getByText(/本次處理兩支影片共用時/)).toBeVisible();
   await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
   await expect(page.getByLabel('選擇量測段').locator('option')).toHaveCount(before + 1);
   await expect(page.getByRole('button', { name: '下載整段影片（含骨架）', exact: true })).toHaveCount(2, { timeout: 10000 }); // a second recording, finished after the remount
