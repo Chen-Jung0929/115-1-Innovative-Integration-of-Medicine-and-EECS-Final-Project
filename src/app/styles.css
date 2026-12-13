@@ -152,6 +152,8 @@ body:has(.video-review.is-expanded) { overflow: hidden; }
 .review-controls input { flex: 1; }
 .video-review.is-expanded :is(.review-controls, .scrub, .review-steps) { width: min(100%, 60rem); margin: 8px auto 0; }
 .video-review.is-expanded .muted { color: #bbb; }
+.video-review > .banner { margin: 8px 0 0; }
+.video-review.is-expanded > .banner { width: min(100%, 60rem); margin-inline: auto; }
 
 .readout { display: flex; flex-direction: column; gap: 14px; }
 .group-title { font-size: .8rem; font-weight: 600; color: var(--muted); margin: 0 4px 6px; }

@@ -138,12 +138,14 @@ export function noticeText(cause: TrackingCause, locked: boolean, mode: NoticeMo
   return `${t.problem}：${t[mode]}`;
 }
 /** Full sentence for the "paused" banner: since when, why, what to do. */
-export function lockedBannerText(cause: TrackingCause, mode: NoticeMode, sinceMs?: number): string {
+export function lockedBannerText(cause: TrackingCause, mode: NoticeMode, sinceMs?: number, reasons: readonly string[] = []): string {
   const t = TRACKING_TEXT[cause];
   const action = cause === 'confirming' || cause === 'rejected' ? TRACKING_TEXT['lost-track'][mode] : t[mode];
-  const since = sinceMs === undefined ? '' : `從 ${(sinceMs / 1000).toFixed(1)} 秒起`;
+  const since = sinceMs === undefined ? '' : `從 ${(sinceMs / 1000).toFixed(mode === 'video' ? 3 : 1)} 秒起`;
+  const pending = reasons.some(reason => reason === 'restart-pending-steady-single-person' || reason === 'restart-pending-still-standing');
+  const checking = pending ? '正在確認新追蹤段，這筆仍暫停判斷。' : '這筆仍在停判。回到畫面後，仍需等系統確認。';
   return mode === 'video'
-    ? `${since}無法確定是同一人（${t.problem}），暫停判斷。畫面上只剩一個人、連續看清楚約 1 秒（或站直不動）後會自動重新開始一段。重拍時${action}。`
+    ? `${since}暫停人物判斷。${t.problem}。${checking}可用逐格檢查查看後續，或裁出單人完整片段再分析。重拍時${action}。`
     : `${since}無法確定是同一人（${t.problem}），暫停判斷，數字不顯示。${action}。`;
 }
 
