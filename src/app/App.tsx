@@ -41,6 +41,7 @@ import { frontalTimeline, type BaselineSource, type ViewChoice } from '../motion
 import { FrontalOverlay, FrontalCuePanel, FrontalLegend, linesDrawn } from '../visualization/FrontalOverlay';
 import { CUE_POLICY } from '../motion/frontalCues';
 import { createLiveKeep, LivePanel } from './LivePanel';
+import { VideoReview } from './VideoReview';
 import { ShootingTips } from './shootingTips';
 
 export function App() {
@@ -308,20 +309,43 @@ export function App() {
         </div>
       </div>
       {sample?.tracking.state==='MANUAL_REVIEW_REQUIRED'&&<aside className="banner warn">{lockedBannerText(trackNotice?.cause ?? 'lost-track', 'video', trackNotice?.sinceMs)}</aside>}
-      <div className="workspace"><div className="stage-col"><div className="video-stage"
-        style={info ? { '--source-ratio': info.width / info.height } as CSSProperties : undefined}><video ref={video} controls={!selecting} playsInline onPlay={()=>{if(selecting)video.current?.pause();}} onLoadedMetadata={e=>{e.currentTarget.defaultPlaybackRate=speed;e.currentTarget.playbackRate=speed;}} onSeeking={() => setSeeking(true)} onSeeked={() => {
-        const v = video.current;
-        if (!v) return;
-        // Paused/off-screen videos may throttle rVFC. The same completed seek target
-        // maps to the decoded frame recorded by the analysis decoder.
-        const known = session?.samples.find(s => Math.abs(s.requestedTimeMs - v.currentTime * 1000) <= 1);
-        setTimeMs(known?.sourceTimeMs ?? v.currentTime * 1000); setSeeking(false);
-      }} onError={() => { if (info) { setError(`影片播放解碼失敗：${DECODE_HELP}`); setSession(null); } }} /><Overlay sample={drawn} width={info?.width ?? 640} height={info?.height ?? 360} side={side} diagnostic={diagnostic} muted={frontalView && !!session && !selecting} />
-      {frontalView && session && !selecting && <><FrontalOverlay sample={drawn} frame={frontalFrame} width={info?.width ?? 640} height={info?.height ?? 360} shoulderLabelForward={drawPelvis && pelvisFromStudent} /></>}
-      {drawPelvis && session && <PelvisOverlay sample={drawn} pelvis={pelvisAtTime(session.samples, pelvic!, timeMs, drawn, smoothMaxGapMs(hz))} student={pelvisStudent} width={info?.width ?? 640} height={info?.height ?? 360} />}
-      {selecting && info && !seeking && <RoiSelector width={info.width} height={info.height} roi={draft} onChange={setDraft} drawNew={drawNew} onDrawEnd={()=>setDrawNew(false)} />}
-      {experiments && selection && info && !selecting && <svg className="roi-border" viewBox={`0 0 ${info.width} ${info.height}`} aria-label="受測者 ROI 範圍"><rect {...(pipeline==='roi-crop'?(sample?.roi??displayedRoi(session?.samples??[],timeMs)??roiAt(selection,timeMs,info.width,info.height).roi):(sample?.targetReferenceRoi??selection.roi))} fill="none" stroke="#ffda57" strokeWidth={Math.max(2,info.width/250)} /></svg>}
-      {!info && !loading && <p className="stage-empty">選擇影片後，畫面會出現在這裡</p>}</div>
+      <div className="workspace"><div className="stage-col">
+        <VideoReview video={video} duration={info?.duration} time={timeMs / 1000}
+          disabled={selecting || busy || loading || mode !== 'video'}
+          onSeek={seconds => void seekPlayback(seconds)}
+          samples={session && session.samples.length > 0 ? expanded => {
+            const last = session.samples.length - 1;
+            const index = expanded ? sample?.sampleIndex ?? sampleIndex : sampleIndex;
+            return <>
+              <label className="scrub">逐格檢查<input aria-label="已分析取樣" type="range" min={0} max={last} disabled={selecting} value={index} onChange={e => jump(Number(e.target.value))} /><span className="muted">#{index} / {last}</span></label>
+              {expanded && <div className="review-steps">
+                <button className="secondary" type="button" disabled={index <= 0} onClick={() => jump(index - 1)}>上一筆取樣</button>
+                <button className="secondary" type="button" disabled={index >= last} onClick={() => jump(index + 1)}>下一筆取樣</button>
+              </div>}
+            </>;
+          } : undefined}>
+          {expanded => <div className="video-stage" style={info ? { '--source-ratio': info.width / info.height } as CSSProperties : undefined}>
+            <video ref={video} controls={!selecting && !expanded} playsInline
+              onPlay={() => { if (selecting) video.current?.pause(); }}
+              onLoadedMetadata={event => { event.currentTarget.defaultPlaybackRate = speed; event.currentTarget.playbackRate = speed; }}
+              onSeeking={() => setSeeking(true)}
+              onSeeked={() => {
+                const v = video.current;
+                if (!v) return;
+                // Paused/off-screen videos may throttle rVFC. The same completed seek target
+                // maps to the decoded frame recorded by the analysis decoder.
+                const known = session?.samples.find(s => Math.abs(s.requestedTimeMs - v.currentTime * 1000) <= 1);
+                setTimeMs(known?.sourceTimeMs ?? v.currentTime * 1000); setSeeking(false);
+              }}
+              onError={() => { if (info) { setError(`影片播放解碼失敗：${DECODE_HELP}`); setSession(null); } }} />
+            <Overlay sample={drawn} width={info?.width ?? 640} height={info?.height ?? 360} side={side} diagnostic={diagnostic} muted={frontalView && !!session && !selecting} />
+            {frontalView && session && !selecting && <FrontalOverlay sample={drawn} frame={frontalFrame} width={info?.width ?? 640} height={info?.height ?? 360} shoulderLabelForward={drawPelvis && pelvisFromStudent} />}
+            {drawPelvis && session && <PelvisOverlay sample={drawn} pelvis={pelvisAtTime(session.samples, pelvic!, timeMs, drawn, smoothMaxGapMs(hz))} student={pelvisStudent} width={info?.width ?? 640} height={info?.height ?? 360} />}
+            {selecting && info && !seeking && <RoiSelector width={info.width} height={info.height} roi={draft} onChange={setDraft} drawNew={drawNew} onDrawEnd={()=>setDrawNew(false)} />}
+            {experiments && selection && info && !selecting && <svg className="roi-border" viewBox={`0 0 ${info.width} ${info.height}`} aria-label="受測者 ROI 範圍"><rect {...(pipeline==='roi-crop'?(sample?.roi??displayedRoi(session?.samples??[],timeMs)??roiAt(selection,timeMs,info.width,info.height).roi):(sample?.targetReferenceRoi??selection.roi))} fill="none" stroke="#ffda57" strokeWidth={Math.max(2,info.width/250)} /></svg>}
+            {!info && !loading && <p className="stage-empty">選擇影片後，畫面會出現在這裡</p>}
+          </div>}
+        </VideoReview>
         {frontalView && session && !selecting && <FrontalCuePanel {...cue} />}
         {frontalView && session && !selecting && linesDrawn(frontalFrame) && <FrontalLegend view={frontalFrame?.view} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={drawPelvis} />}
         {frontalView && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">這段影片裡沒有「站直不動 1 秒」的片段，基準線改用整段影片中站得最直的幾格來定。</p>}
@@ -331,7 +355,6 @@ export function App() {
           <p className="muted small">影片檔沒有手機感測器資料。可在拍攝前用手機的水平儀 App 量俯角（鏡頭往下為正，0–30°）填在這裡，或改用「即時鏡頭」模式自動讀取；不填就照原本方式估計。</p>
         </Skeleton3D>}
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>
-        {session && <label className="scrub">逐格檢查<input aria-label="已分析取樣" type="range" min={0} max={session.samples.length-1} disabled={selecting} value={sampleIndex} onChange={e => jump(Number(e.target.value))} /><span className="muted">#{sampleIndex} / {session.samples.length-1}</span></label>}
         <p className="muted small">來源影格時間：{(timeMs/1000).toFixed(3)} 秒。{held ? `顯示最近的分析影格（取樣 #${held.sampleIndex}，相差 ${heldGapS.toFixed(2)} 秒；影片每秒分析 ${hz} 次）` : sample ? `對應取樣 #${sample.sampleIndex}` : '這附近沒有分析結果（可能在分析範圍外），骨架與角度不顯示。'}</p>
       </div><div className="readout">
         <div className="group"><h3 className="group-title">膝蓋</h3>{(frontalFrame?.clipView ?? frontalFrame?.view) === 'frontal' && <p className="muted small">正面拍攝會低估膝彎曲；膝角度以側面拍攝較準。</p>}{sample && sides.some(s => knee(s)?.valid) && <p className="muted small">{sides.some(s => flexOf('knee', s, knee(s))?.signed) ? SIGNED_FLEXION_HELP : UNSIGNED_FLEXION_HELP}</p>}<div className="measurements">

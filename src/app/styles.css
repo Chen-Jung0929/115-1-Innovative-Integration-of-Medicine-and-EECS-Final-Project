@@ -129,6 +129,28 @@ aside, .banner { display: block; border-radius: var(--radius-sm); padding: 12px 
 .scrub { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; margin: 12px 0 0; font-size: .9rem; }
 .scrub input { margin: 0; }
 
+/* The enlarged picture stays in the page, with the canvases fitted to the video. */
+.video-review.is-expanded {
+  position: fixed; inset: 0; z-index: 1000; overflow: auto; overscroll-behavior: contain;
+  --stage-max-height: min(68vh, max(100px, calc(100vh - 168px)));
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  background: var(--stage); color: #eee;
+  display: flex; flex-direction: column; justify-content: safe center;
+}
+@supports (height: 100dvh) {
+  .video-review.is-expanded { --stage-max-height: min(68dvh, max(100px, calc(100dvh - 168px))); }
+}
+body:has(.video-review.is-expanded) { overflow: hidden; }
+.video-review.is-expanded .video-stage { width: 100%; flex-shrink: 0; }
+.video-review.is-expanded .video-stage video { width: 100%; }
+.review-controls, .review-steps { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.review-controls label { flex: 1 1 12rem; display: flex; align-items: center; gap: 8px; }
+.review-controls input, .video-review .scrub input { min-width: 0; }
+.review-controls input { flex: 1; }
+.video-review.is-expanded :is(.review-controls, .scrub, .review-steps) { width: min(100%, 60rem); margin: 8px auto 0; }
+.video-review.is-expanded .muted { color: #bbb; }
+
 .readout { display: flex; flex-direction: column; gap: 14px; }
 .group-title { font-size: .8rem; font-weight: 600; color: var(--muted); margin: 0 4px 6px; }
 .measurements, .posture-measurements { background: var(--surface-2); border-radius: var(--radius-sm); overflow: hidden; }
