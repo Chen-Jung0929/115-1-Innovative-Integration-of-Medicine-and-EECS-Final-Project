@@ -12,9 +12,9 @@
 ## Model selection
 
 預設官方模型（ADR-100，取代 Lite 預設）：Google Pose Landmarker，float16，asset version 1。
-- 上傳影片（analyze.ts、compare.ts）：**Heavy**（30,664,242 bytes，SHA-256 `64437af8…fcbc7b`）
+- 上傳影片的「研究重跑」與既有前後測影片流程：**Heavy**（30,664,242 bytes，SHA-256 `64437af8…fcbc7b`）
   https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task
-- 即時鏡頭（LivePanel.tsx）：**Full**（9,398,198 bytes，SHA-256 `5134a3aa…9011b1`）
+- 上傳影片的「標準」「快速」與即時鏡頭：**Full**（9,398,198 bytes，SHA-256 `5134a3aa…9011b1`）
   https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task
 - 第 29 輪以前的預設：Lite（5,777,746 bytes，SHA-256 `59929e1d…690d574a`），只用於重現舊結果（以本機 .task 選取）。
 

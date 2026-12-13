@@ -12,6 +12,8 @@ import { flexionProxy } from '../biomechanics/knee';
 import { clinicalFlexion } from '../biomechanics/clinicalFlexion';
 import { downloadFile, toCsv } from '../export/csv';
 import { Overlay } from '../visualization/Overlay';
+import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
+import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
 import { AngleChart } from '../visualization/AngleChart';
 import pkg from '../../package.json';
 import { Metric } from './Metric';
@@ -23,6 +25,7 @@ import { LIVE_TIP_IDS, ShootingTips } from './shootingTips';
 import { classifyView } from '../biomechanics/lateral';
 import { clampBody, createLiveBaseline, createPelvicTracker, nearKneeFlexion, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
+import { usePelvisStudent } from './studentAsset';
 
 type Side = 'left' | 'right' | 'both';
 type Analyzer = ReturnType<typeof createLiveAnalyzer>;
@@ -99,6 +102,7 @@ export type LiveKeep = { results: Session[]; recordings: CameraRecording[]; link
 export function createLiveKeep(): LiveKeep { return { results: [], recordings: [], links: {} }; }
 
 export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis, body = clampBody({}), onBody = () => {}, onSaveSession }: { keep?: LiveKeep; model: File | null; side: Side; onSide: (side: Side) => void; disabled: boolean; onFullAnalysis?: (file: File) => void; body?: BodySize; onBody?: (b: BodySize) => void; onSaveSession?: (session: Session) => void }) {
+  const [referenceLines, setReferenceLines] = useState(true);
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const engine = useRef<PoseEngine | null>(null);
@@ -401,6 +405,11 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   async function enableSensor() { const r = await requestOrientationPermission(); setSensor(r === 'granted' ? 'on' : r); }
 
   const live = state === 'live';
+  const showReferenceLines = live && measuring && referenceLines;
+  const markerSample = showReferenceLines && canDrawPelvis(sample, size.width, size.height) ? sample : undefined;
+  const pelvisStudent = usePelvisStudent(!!markerSample);
+  const pelvisDrawing = useMemo(() => markerSample ? pelvisPointsForFrame(markerSample, undefined, pelvisStudent, size.width, size.height) : null,
+    [markerSample, pelvisStudent, size.width, size.height]);
   const pct = (s: 'left' | 'right') => { const value = analyzer.current ? coverage(analyzer.current.samples, s) : null; return value === null ? 'N/A' : `${(value * 100).toFixed(0)}%`; };
   const result = results[shown] ?? null;
   // Saved segment: the same whole-clip computation as an uploaded video, for its CSV export (side-view samples only).
@@ -460,6 +469,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {live && cameraCount > 1 && canSwitch && <button className="secondary" onClick={() => void switchCamera()}>切換到{facing === 'user' ? '後' : '前'}鏡頭</button>}
         <label className="switch"><input type="checkbox" role="switch" checked={record} disabled={state !== 'off'} onChange={e => setRecord(e.target.checked)} /><span>錄下整段影片（開鏡頭到關鏡頭）</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={mirrored} disabled={state !== 'off'} onChange={e => setMirrored(e.target.checked)} /><span>畫面像照鏡子</span></label>
+        <label className="switch"><input type="checkbox" role="switch" checked={referenceLines} onChange={e => setReferenceLines(e.target.checked)} /><span>參考線</span></label>
         {sensor === 'off' && <button className="secondary" onClick={() => void enableSensor()}>使用手機／平板傾斜感測器（鏡頭俯角）</button>}
         {sensor === 'on' && <span className="muted small">{livePitch === null ? '等待手機傾斜感測器…（筆電通常沒有）' : `鏡頭俯角 ${livePitch.toFixed(0)}°（手機感測器）`}</span>}
         {sensor === 'denied' && <span className="muted small">未取得傾斜感測器權限（iPhone 需在 https 網址按按鈕允許）。</span>}
@@ -480,8 +490,11 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         <div ref={stage} className={mirrored ? 'video-stage mirrored' : 'video-stage'}
           style={{ '--source-ratio': size.width / size.height } as CSSProperties} hidden={state === 'off'}>
           <video ref={video} playsInline muted aria-label="即時鏡頭畫面" />
-          <Overlay sample={sample} width={size.width} height={size.height} side={side} />
+          <Overlay sample={sample} width={size.width} height={size.height} side={side} muted={showReferenceLines} />
+          {showReferenceLines && <BodyReferenceOverlay sample={sample} width={size.width} height={size.height} />}
+          {markerSample && pelvisDrawing && <PelvisOverlay sample={markerSample} points={pelvisDrawing} width={size.width} height={size.height} mirrored={mirrored} />}
         </div>
+        {pelvisDrawing && <p className="small muted">團隊模型的紫色估計點與骨盆連線供側面深蹲或坐到站觀察。</p>}
         {state === 'off' && <p className="live-placeholder">鏡頭尚未開啟。</p>}
         {live && measuring && livePerf && <p className="live-perf">{perfText(livePerf)}</p>}
       </div><div className="readout"><div className="group"><h3 className="group-title">膝蓋</h3><p className="muted small">{sample && (['left', 'right'] as const).some(s => sample[s].valid) && !(['left', 'right'] as const).some(s => clinicalFlexion(sample.landmarks, size.width, size.height, 'knee', s, sample[s])?.signed) ? UNSIGNED_FLEXION_HELP : SIGNED_KNEE_HELP}</p><div className="measurements">

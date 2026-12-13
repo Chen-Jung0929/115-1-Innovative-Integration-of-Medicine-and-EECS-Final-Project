@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { Sample } from '../domain/analysis';
-import { LATERAL_INDICES, SIDE_PLUMB_INDICES, nearSide } from '../biomechanics/lateral';
+import { classifyView, LATERAL_INDICES, SIDE_PLUMB_INDICES, nearSide } from '../biomechanics/lateral';
 import { sourcePoint, type Point } from '../biomechanics/knee';
 import { fitWorldToImage, project } from '../biomechanics/pelvisProjection';
 import { predictStudentPoints, type PelvisStudentModel } from '../biomechanics/pelvisStudent';
@@ -11,6 +11,14 @@ export const PELVIS_LEGEND = '骨盆前後連線（估計，看變化用）';
 
 /** Which model placed the drawn points (ADR-107): the point model when it can run on this frame, else the enhancer. */
 export type PelvisPointSource = 'student' | 'enhancer';
+type PelvisDrawing = { asis: Point; psis: Point; c7: Point | null; source: PelvisPointSource };
+
+export function canDrawPelvis(sample: Sample | undefined, width: number, height: number): sample is Sample {
+  if (!sample?.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return false;
+  if (classifyView(sample.landmarks, width, height) !== 'side') return false;
+  const [shoulder, hip] = LATERAL_INDICES[nearSide(sample.landmarks)];
+  return typeof sourcePoint(sample.landmarks, shoulder, width, height) !== 'string' && typeof sourcePoint(sample.landmarks, hip, width, height) !== 'string';
+}
 
 /**
  * Near-side ASIS, PSIS (and C7 when the point model ran) in video pixels for one frame. Preferred: the team's point
@@ -18,15 +26,21 @@ export type PelvisPointSource = 'student' | 'enhancer';
  * a per-frame world → image fit (ADR-103), e.g. while the model file loads or for older sessions without z/world.
  */
 export function pelvisPointsForFrame(sample: Sample, pelvis: PelvisWorld | undefined, student: PelvisStudentModel | undefined, width: number, height: number):
-  { asis: Point; psis: Point; c7: Point | null; source: PelvisPointSource } | null {
+  PelvisDrawing | null {
+  if (!canDrawPelvis(sample, width, height)) return null;
   const near = nearSide(sample.landmarks);
+  const inFrame = ({ x, y }: Point) => Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= width && y >= 0 && y <= height;
   const p = student ? predictStudentPoints(student, sample.landmarks, width, height) : null;
-  if (p) return { asis: near === 'left' ? p.ASIS_L : p.ASIS_R, psis: near === 'left' ? p.PSIS_L : p.PSIS_R, c7: p.C7, source: 'student' };
+  if (p) {
+    const asis = near === 'left' ? p.ASIS_L : p.ASIS_R;
+    const psis = near === 'left' ? p.PSIS_L : p.PSIS_R;
+    if (inFrame(asis) && inFrame(psis)) return { asis, psis, c7: inFrame(p.C7) ? p.C7 : null, source: 'student' };
+  }
   if (!pelvis) return null;
   const A = fitWorldToImage(sample.landmarks, width, height);
   if (!A) return null;
   const asis = project(A, near === 'left' ? pelvis.LASIS : pelvis.RASIS), psis = project(A, near === 'left' ? pelvis.LPSIS : pelvis.RPSIS);
-  return [asis.x, asis.y, psis.x, psis.y].every(Number.isFinite) ? { asis, psis, c7: null, source: 'enhancer' } : null;
+  return inFrame(asis) && inFrame(psis) ? { asis, psis, c7: null, source: 'enhancer' } : null;
 }
 
 /**
@@ -34,16 +48,14 @@ export function pelvisPointsForFrame(sample: Sample, pelvis: PelvisWorld | undef
  * and, from the point model, C7. No number is shown or derived from these points (the pelvic tilt number stays the
  * enhancer's, ADR-101).
  */
-export function PelvisOverlay({ sample, pelvis, student, width, height }: { sample: Sample | undefined; pelvis: PelvisWorld | undefined; student?: PelvisStudentModel | undefined; width: number; height: number }) {
+export function PelvisOverlay({ sample, points, width, height, mirrored = false }: { sample: Sample; points: PelvisDrawing; width: number; height: number; mirrored?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d'); if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
-    if (!sample) return;
-    const pts = pelvisPointsForFrame(sample, pelvis, student, width, height);
-    if (!pts) return;
     const near = nearSide(sample.landmarks);
-    const { asis, psis, c7 } = pts;
+    const display = (p: Point): Point => mirrored ? { x: width - p.x, y: p.y } : p;
+    const asis = display(points.asis), psis = display(points.psis), c7 = points.c7 ? display(points.c7) : null;
     const unit = Math.max(2.5, width / 170);
     ctx.lineCap = 'round';
     ctx.setLineDash([unit * 2, unit * 1.6]);
@@ -66,7 +78,7 @@ export function PelvisOverlay({ sample, pelvis, student, width, height }: { samp
     const m = unit; // keep about one unit of space between boxes
     const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) + m - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) + m - Math.max(a.y, b.y));
     const busy: Box[] = [];
-    const [S, H, K, Ank, E, T] = LATERAL_INDICES[near].map(i => { const q = sourcePoint(sample.landmarks, i, width, height); return typeof q === 'string' ? null : q; });
+    const [S, H, K, Ank, E, T] = LATERAL_INDICES[near].map(i => { const q = sourcePoint(sample.landmarks, i, width, height); return typeof q === 'string' ? null : display(q); });
     ctx.font = `700 ${Math.round(unit * 5)}px system-ui, sans-serif`;
     const front = T && E ? (Math.sign(T.x - E.x) || 1) : 1; // same rule as FrontalOverlay's side labels
     const valueBox = (text: string, x: number, yMid: number, align: 'left' | 'right' | 'center' = 'left') => {
@@ -79,7 +91,7 @@ export function PelvisOverlay({ sample, pelvis, student, width, height }: { samp
     // Same spot as FrontalOverlay: run toward the front when C7 is drawn (`shoulderLabelForward`, ADR-107).
     if (S) { if (c7) { const w = ctx.measureText('肩在線前 000%小腿長').width; valueBox('肩在線前 000%小腿長', front > 0 ? Math.min(S.x + unit * 4, width - w - unit) : Math.max(S.x - unit * 4, w + unit), S.y - unit * 7, front > 0 ? 'left' : 'right'); } else valueBox('肩在線前 000%小腿長', S.x, S.y - unit * 7, 'center'); }
     if (T) valueBox('腳尖線', T.x + unit * 3, T.y - unit * 6);
-    const earQ = sourcePoint(sample.landmarks, SIDE_PLUMB_INDICES[near].ear, width, height), ear = typeof earQ === 'string' ? null : earQ;
+    const earQ = sourcePoint(sample.landmarks, SIDE_PLUMB_INDICES[near].ear, width, height), ear = typeof earQ === 'string' ? null : display(earQ);
     for (const d of [S, H, K, Ank, ear]) if (d) busy.push({ x: d.x - unit * 2.5, y: d.y - unit * 2.5, w: unit * 5, h: unit * 5 }); // joint dots
     busy.push({ x: 0, y: 0, w: width, h: unit * 10 }); // 基準線（腳踝）／舊位置 texts near the top edge
     for (const c of c7 ? [asis, psis, c7] : [asis, psis]) busy.push({ x: c.x - unit * 3.4, y: c.y - unit * 3.4, w: unit * 6.8, h: unit * 6.8 });
@@ -135,6 +147,6 @@ export function PelvisOverlay({ sample, pelvis, student, width, height }: { samp
       }
       if (cb) draw('C7（估計）', cb, c7);
     }
-  }, [sample, pelvis, student, width, height]);
-  return <canvas ref={ref} width={width} height={height} className="frontal-layer" aria-label="估計的骨盆前後點與 C7（僅供看變化）" />;
+  }, [sample, points, width, height, mirrored]);
+  return <canvas ref={ref} width={width} height={height} className="reference-layer pelvis-layer" data-model-source={points.source} aria-label="估計的骨盆前後連線及標記點" />;
 }
