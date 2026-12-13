@@ -32,12 +32,17 @@ import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
 import { clampBody, pelvisAtTime, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
 import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
-import { usePelvisStudent } from './studentAsset';
-import { calibrationNote, liftSession, poseAt, sessionFlexion } from '../motion/world3d';
+import { angleModelVariant, loadAngleStudent, usePelvisStudent, type AngleModelVariant } from './studentAsset';
+import type { AngleStudentModel } from '../biomechanics/angleStudent';
+import { sessionModelFlexion } from '../motion/modelAngles';
+import { calibrationNote, liftSession, nearLegLength, poseAt, sessionFlexion } from '../motion/world3d';
 import { MANUAL_PITCH_RANGE, manualPitch, pitchLabel } from '../motion/devicePitch';
 import { Skeleton3D } from '../visualization/Skeleton3D';
-import { clinicalFlexionDetail, kneeToeNote, kneeToeValue, plainReason, qcStatus, showAngle, showClinicalFlexion, SIGNED_FLEXION_HELP, SIGNED_KNEE_HELP, trackingNotices, UNSIGNED_FLEXION_HELP } from './plain';
-import { frontalTimeline, type BaselineSource, type ViewChoice } from '../motion/frontalTimeline';
+import { clinicalFlexionDetail, MODEL_FLEX_HELP, kneeToeNote, kneeToeValue, plainReason, qcStatus, showAngle, SIGNED_FLEXION_HELP, SIGNED_KNEE_HELP, trackingNotices, UNSIGNED_FLEXION_HELP } from './plain';
+import { frontalTimeline, occludedSide, type BaselineSource, type ViewChoice } from '../motion/frontalTimeline';
+import { defaultChartMetric, flexionSource } from '../motion/primaryAngle';
+import { BIG_NUMBER_HELP, cardAlt, cardValue, HIP_NOTE, KNEE_NOTE, signedDeg, SOURCE_SUFFIX, ViewSourceNote } from './flexionDisplay';
+import { flexion3D } from '../biomechanics/lift3d';
 import { FrontalOverlay, FrontalCuePanel, FrontalLegend, linesDrawn } from '../visualization/FrontalOverlay';
 import { CUE_POLICY } from '../motion/frontalCues';
 import { createLiveKeep, LivePanel } from './LivePanel';
@@ -238,7 +243,15 @@ export function App() {
   const heldGapS = held ? Math.abs(timeMs - (held.decode.timeBasis === 'presentation' ? held.sourceTimeMs : held.requestedTimeMs)) / 1000 : 0;
   const frontal = useMemo(() => session && info ? frontalTimeline(session.samples, info.width, info.height, baselineSource, obliqueRef, viewChoice) : [], [session, info, baselineSource, obliqueRef, viewChoice]);
   const frontalFrame = sample ? frontal.find(f => f.sampleIndex === sample.sampleIndex) : undefined;
+  /** ADR-113: whole-clip view decides whether the big knee/hip number is 2D (side) or the 3D skeleton (frontal/oblique). */
+  // Whole clip only (never frame by frame); the manual 「檢查方式」 choice wins over the automatic view.
+  const clipView = viewChoice === 'side' ? 'side' : viewChoice === 'frontal' ? 'frontal' : frontal.find(f => f.clipView)?.clipView ?? null;
+  const clipHas3d = !!session?.samples.some(s => s.landmarks.some(p => p.world));
+  useEffect(() => { if (session) setChartMetric(m => (m === 'knee' || m === 'knee3d') ? defaultChartMetric(clipView, clipHas3d) : m); }, [session, clipView, clipHas3d]);
   // ADR-101: experimental pelvic tilt change from standing, side view only (display/export, not persisted).
+  // Which side the body hides depends on where the camera was, not on the check the user forced, so use the auto whole-clip view.
+  const farSide = useMemo(() => session ? occludedSide(session.samples, frontal.find(f => f.clipView)?.clipView ?? null) : null, [session, frontal]);
+  const farLegLength = useMemo(() => nearLegLength(poses3d, farSide), [poses3d, farSide]);
   const sideIndex = useMemo(() => new Set(frontal.filter(f => (f.clipView ?? f.view) === 'side').map(f => f.sampleIndex)), [frontal]);
   const pelvicWeights = usePelvicWeights(sideIndex.size > 0);
   const [pelvic, setPelvic] = useState<Map<number, PelvicPoint> | null>(null);
@@ -260,6 +273,18 @@ export function App() {
   const pelvisDrawing = markerSample && session ? pelvisPointsForFrame(markerSample,
     pelvic ? pelvisAtTime(session.samples, pelvic, timeMs, markerSample, smoothMaxGapMs(hz)) : undefined,
     wholeFrameMarkers ? pelvisStudent : undefined, sourceWidth, sourceHeight) : null;
+  /** ADR-112/114/115: knee/hip flexion from the team's angle model (version picked by the session's pose model): small text on side clips, the big number on other squat clips. */
+  const angleVariant = session ? angleModelVariant(session.metadata.model) : null;
+  const [angleStudent, setAngleStudent] = useState<{ variant: AngleModelVariant; model: AngleStudentModel } | undefined>(undefined);
+  useEffect(() => {
+    if (!squatChecks || !angleVariant || angleStudent?.variant === angleVariant) return;
+    let alive = true;
+    loadAngleStudent(angleVariant).then(m => { if (alive) setAngleStudent({ variant: angleVariant, model: m }); }, () => { /* no model numbers; 2D/3D stay */ });
+    return () => { alive = false; };
+  }, [squatChecks, angleVariant, angleStudent]);
+  const modelFlexMap = useMemo(() => squatChecks && session && angleStudent && angleStudent.variant === angleVariant ? sessionModelFlexion(angleStudent.model, session.samples, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx) : null, [squatChecks, session, angleStudent, angleVariant]);
+  const modelForClip = !!modelFlexMap && modelFlexMap.size > 0;
+  const modelFlex = (joint: 'knee' | 'hip', s: 'left' | 'right') => (sample ? modelFlexMap?.get(sample.sampleIndex)?.[`${joint}_${s === 'left' ? 'L' : 'R'}`] : undefined) ?? null;
   const notices = useMemo(() => session ? trackingNotices(session.samples, 'video', session.metadata.sourceWidthPx, session.metadata.sourceHeightPx) : null, [session]);
   const trackNotice = sample ? notices?.get(sample.sampleIndex) ?? null : null;
   const videoResult = useMemo(() => session ? videoResultSummary(session.samples) : null, [session]);
@@ -401,7 +426,7 @@ export function App() {
         {showSquatLines && session && !selecting && linesDrawn(frontalFrame) && <FrontalLegend view={frontalFrame?.view} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={!!pelvisDrawing} />}
         {pelvisDrawing && <p className="small muted">紫色虛線是{pelvisDrawing.source === 'student' ? '團隊模型估計的骨盆前後連線與可用標記點' : '備用估計的骨盆前後連線'}。</p>}
         {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">這段影片裡沒有「站直不動 1 秒」的片段，基準線改用整段影片中站得最直的幾格來定。</p>}
-        {session && !selecting && <Skeleton3D sample={drawn} points={pose3d} note={calibrationNote(lift3d?.context)} pitchText={pitchLabel(session.cameraPitch)} uprightDeg={lift3d?.uprightDeg ?? null}>
+        {session && !selecting && <Skeleton3D sample={drawn} points={pose3d} note={calibrationNote(lift3d?.context)} pitchText={pitchLabel(session.cameraPitch)} uprightDeg={lift3d?.uprightDeg ?? null} supportDeg={lift3d?.supportDeg ?? null} farSide={farSide} farLegLength={farLegLength}>
           <label className="compact pitch-input">拍攝時手機俯角（°）<input type="number" inputMode="decimal" min={MANUAL_PITCH_RANGE.min} max={MANUAL_PITCH_RANGE.max} step={1} placeholder="未提供" disabled={session.cameraPitch?.source === 'device-orientation'}
             value={session.cameraPitch ? String(Math.round(session.cameraPitch.deg)) : ''} onChange={e => { if (!storedSession) return; const p = manualPitch(e.target.value); const { cameraPitch: _old, ...rest } = storedSession; setSession(p ? { ...rest, cameraPitch: p } : rest); }} /></label>
           <p className="muted small">影片檔沒有手機感測器資料。可在拍攝前用手機的水平儀 App 量俯角（鏡頭往下為正，0–30°）填在這裡，或改用「即時鏡頭」模式自動讀取；不填就照原本方式估計。</p>
@@ -409,22 +434,26 @@ export function App() {
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>
         <p className="muted small">來源影格時間：{(timeMs/1000).toFixed(3)} 秒。{held ? `顯示最近的分析影格（取樣 #${held.sampleIndex}，相差 ${heldGapS.toFixed(2)} 秒；影片每秒分析 ${hz} 次）` : sample ? `對應取樣 #${sample.sampleIndex}` : '這附近沒有分析結果（可能在分析範圍外），骨架與角度不顯示。'}</p>
       </div><div className="readout">
-        <div className="group"><h3 className="group-title">膝蓋</h3>{(frontalFrame?.clipView ?? frontalFrame?.view) === 'frontal' && <p className="muted small">正面拍攝會低估膝彎曲；膝角度以側面拍攝較準。</p>}{sample && sides.some(s => knee(s)?.valid) && <p className="muted small">{sides.some(s => flexOf('knee', s, knee(s))?.signed) ? (squatChecks ? SIGNED_FLEXION_HELP : SIGNED_KNEE_HELP) : UNSIGNED_FLEXION_HELP}</p>}<div className="measurements">
+        <div className="group"><h3 className="group-title">膝蓋</h3>{sample && <ViewSourceNote view={clipView} model={modelForClip} />}{sample && sides.some(s => knee(s)?.valid) && flexionSource(clipView, modelForClip, null) !== 'model' && <p className="muted small">{sides.some(s => flexOf('knee', s, knee(s))?.signed) ? (squatChecks ? SIGNED_FLEXION_HELP : SIGNED_KNEE_HELP) : UNSIGNED_FLEXION_HELP}</p>}<div className="measurements">
         {sides.map(s => {
           const angle = knee(s);
           const f = flexOf('knee', s, angle);
-          const w = angle?.valid ? sessionFlexion(poses3d, sample, 'knee', s) : null;
-          return <Metric key={s} name={`${sideName(s)}膝彎曲`} value={showClinicalFlexion(f)} alt={w === null ? undefined : `3D 骨架 ${w.toFixed(0)}°`} note={angle?.valid ? '伸直約 0°，彎曲越多數字通常越大' : plainReason(angle, !!sample, trackNotice)}>
-            <p>膝彎曲（臨床習慣：站直 0°、彎曲為正、過伸為負）= 小腿偏離「大腿延長線」的角度；側面拍攝時依個案面向分正負（踝在延長線後方 = 彎曲），其他拍攝角度不分正負（= 180° − 膝角）。數值：{clinicalFlexionDetail(f)}。膝角 = 髖–膝–踝在膝蓋的夾角（影像平面，0–180°），內角：{showAngle(angle)}（研究資料仍存內角）。</p><p>暫定屈曲 proxy：{angle?.valid ? `${flexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角，不是已確認的臨床屈曲角）</p><p>Tracking Status：{qcStatus(angle, !!sample)}</p><p>有效取樣比例：{pct(s)}</p><p>3D 骨架（試驗）：{w === null ? 'N/A（這次分析沒有 3D 點，請重新分析）' : `${w.toFixed(1)}°`}。用混合式 3D 骨架（左右上下取自影片的 2D 點、前後深度取自 MediaPipe 3D 點；只有確認站直時才做站直校正）算同一個角度，比較不受拍攝角度影響。與 OpenCap 比對（2 位受試者）：整段誤差約 5–19°，站直時常多算 10–25°（為了不蓋掉真的膝蓋彎曲，站直校正最多只扣 10°），僅供比較（自訂）。</p></Metric>;
+          const w = angle?.valid ? (pose3d ? flexion3D(pose3d, 'knee', s) : sessionFlexion(poses3d, sample, 'knee', s)) : null;
+          const m = angle?.valid ? modelFlex('knee', s) : null;
+          const src = flexionSource(clipView, modelForClip, w);
+          return <Metric key={s} name={`${sideName(s)}膝彎曲${SOURCE_SUFFIX[src]}`} value={cardValue(src, f, m, w)} alt={cardAlt(src, f, m, w)} note={angle?.valid ? KNEE_NOTE[src] : plainReason(angle, !!sample, trackNotice)}>
+            <p>膝彎曲（臨床習慣：站直 0°、彎曲為正、過伸為負）= 小腿偏離「大腿延長線」的角度；側面拍攝時依個案面向分正負（踝在延長線後方 = 彎曲），其他拍攝角度不分正負（= 180° − 膝角）。數值：{clinicalFlexionDetail(f)}。膝角 = 髖–膝–踝在膝蓋的夾角（影像平面，0–180°），內角：{showAngle(angle)}（研究資料仍存內角）。</p><p>暫定屈曲 proxy：{angle?.valid ? `${flexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角，不是已確認的臨床屈曲角）</p><p>Tracking Status：{qcStatus(angle, !!sample)}</p><p>有效取樣比例：{pct(s)}</p><p>模型估計，和站直時比（試驗）：{m === null ? (squatChecks ? 'N/A（模型還沒載入、這次分析沒有 3D 點，或影片裡找不到站直的畫格）' : 'N/A（只在選「深蹲」時計算）') : signedDeg(m)}。{MODEL_FLEX_HELP}</p><p>3D 骨架（試驗）：{w === null ? 'N/A（這次分析沒有 3D 點，請重新分析）' : `${w.toFixed(1)}°`}。用混合式 3D 骨架（左右上下取自影片的 2D 點、前後深度取自 MediaPipe 3D 點；只有確認站直時才做站直校正）算同一個角度，比較不受拍攝角度影響。整支影片的大腿、小腿長度固定，用來補回正面拍時大腿朝鏡頭伸出的深度（只會加彎、不會拉直）。與 4 人動捕資料比對：正面、斜前方平均差約 7°；站直時常多算 10–30°（為了不蓋掉真的膝蓋彎曲，站直校正最多只扣 10°）（自訂）。</p><p>{BIG_NUMBER_HELP.knee}</p></Metric>;
         })}
         </div></div>
         {squatChecks && <div className="group"><h3 className="group-title">深蹲姿勢（暫定，待物理治療師確認）</h3><div className="posture-measurements">
         {sides.map(s => {
           const angle = sample?.posture?.final.hip[s];
           const f = flexOf('hip', s, angle);
-          const w = angle?.valid ? sessionFlexion(poses3d, sample, 'hip', s) : null;
-          return <Metric key={s} name={`${sideName(s)}髖彎曲`} value={showClinicalFlexion(f)} alt={w === null ? undefined : `3D 骨架 ${w.toFixed(0)}°`} note={angle?.valid ? '站直約 0°，身體越往前折數字越大' : plainReason(angle, !!sample, trackNotice)}>
-            <p>髖彎曲（站直 0°、彎曲為正、伸展為負）= 大腿偏離「肩→髖延長線」的角度；側面拍攝時依面向分正負（膝在延長線前方 = 彎曲），其他拍攝角度不分正負（= 180° − 髖角）。數值：{clinicalFlexionDetail(f)}。髖角 = 肩–髖–膝在髖的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定髖屈曲 proxy：{angle?.valid ? `${hipFlexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角）。</p><p>{qcStatus(angle, !!sample)}</p><p>3D 骨架（試驗）：{w === null ? 'N/A' : `${w.toFixed(1)}°`}（同一個肩–髖–膝角度改用 3D 骨架點計算，自訂）。3D 髖角只是近似值：MediaPipe 的髖點不是真正的髖關節中心，與 OpenCap 比對時不同受試者的偏差方向甚至相反（−14° 到 +25°），請勿當作臨床髖屈曲角。</p></Metric>;
+          const w = angle?.valid ? (pose3d ? flexion3D(pose3d, 'hip', s) : sessionFlexion(poses3d, sample, 'hip', s)) : null;
+          const m = angle?.valid ? modelFlex('hip', s) : null;
+          const src = flexionSource(clipView, modelForClip, w);
+          return <Metric key={s} name={`${sideName(s)}髖彎曲${SOURCE_SUFFIX[src]}`} value={cardValue(src, f, m, w)} alt={cardAlt(src, f, m, w)} note={angle?.valid ? HIP_NOTE[src] : plainReason(angle, !!sample, trackNotice)}>
+            <p>髖彎曲（站直 0°、彎曲為正、伸展為負）= 大腿偏離「肩→髖延長線」的角度；側面拍攝時依面向分正負（膝在延長線前方 = 彎曲），其他拍攝角度不分正負（= 180° − 髖角）。數值：{clinicalFlexionDetail(f)}。髖角 = 肩–髖–膝在髖的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定髖屈曲 proxy：{angle?.valid ? `${hipFlexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角）。</p><p>{qcStatus(angle, !!sample)}</p><p>模型估計，和站直時比（試驗）：{m === null ? (squatChecks ? 'N/A（模型還沒載入、這次分析沒有 3D 點，或影片裡找不到站直的畫格）' : 'N/A（只在選「深蹲」時計算）') : signedDeg(m)}。{MODEL_FLEX_HELP}</p><p>3D 骨架（試驗）：{w === null ? 'N/A' : `${w.toFixed(1)}°`}（同一個肩–髖–膝角度改用 3D 骨架點計算，自訂）。3D 髖角只是近似值：MediaPipe 的髖點不是真正的髖關節中心，與 OpenCap 比對時不同受試者的偏差方向甚至相反（−14° 到 +25°），請勿當作臨床髖屈曲角。與 4 人動捕資料比對正面、斜前方 3 個鏡頭的平均差：畫面 2D 約 35°、本 App 的 3D 骨架約 11°、MediaPipe 原始 3D 約 9°（3D 雖然比 2D 好很多，但仍有約 10° 的誤差）。</p><p>{BIG_NUMBER_HELP.hip}</p></Metric>;
         })}
         {frameSide && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} />}
         {session && <Metric name="小腿前傾（側面估計）"

@@ -210,3 +210,6 @@ export function kneeToeNote(v: ScalarValue | undefined, view: string | null | un
   if (v && (v.invalidReasons[0] === 'unsupported-view' || view === 'side' || view === 'oblique')) return '只適用正面拍攝';
   return plainReason(v, hasSample, notice);
 }
+
+/** ADR-112: what the "模型" number on the knee/hip cards is and how far to trust it. */
+export const MODEL_FLEX_HELP = '團隊用動作捕捉資料訓練的小模型，從同一格的 MediaPipe 影像點與 3D 點估計 3D 關節角（膝 = 180° − 髖關節中心–膝–踝夾角；髖 = 180° − 同側肩峰–髖關節中心–膝夾角），再減掉這支影片「站直」畫格的中位數，所以是「和站直時比多彎了幾度」。站直畫格 = 模型膝角最小的 15% 畫格（若這些畫格膝角仍超過 30°，視為影片裡沒有站直，不給值）。不顯示絕對值，因為動捕定義站直時本來就不是 0°（膝約 5–16°、髖約 17–25°）。側面拍攝時大數字是畫面 2D 的絕對角度，和這個「和站直比」的數字不能直接相減比較。有兩個版本，依這次分析用的姿態模型自動選：預設的 Full 用 Full 點位訓練的版本，「研究重跑」的 Heavy 用 Heavy 版本（用錯版本會差到 20° 以上；Lite 或非官方的自選 .task 不給值）。驗證（實驗室 9 人深蹲、每秒 10 格、留一人在外、兩隻腳，Full）：「和站直比」的誤差，側面膝約 4.5°、髖約 5.3°（畫面 2D 6.7°、9.2°）；斜前方 45° 膝約 4.8°、髖約 4.4°；正前方膝約 6.2°、髖約 5.5°。Heavy 版本相近（側面 4.2°、4.6°）。9 人中仍有人模型較差；手機拍攝尚未驗證；不是臨床量測，提示與門檻仍用畫面 2D（自訂）。';

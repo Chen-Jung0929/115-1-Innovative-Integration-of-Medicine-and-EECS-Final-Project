@@ -9,12 +9,14 @@ import type { Landmark } from '../domain/analysis';
 import type { Point } from './knee';
 
 interface Layer { W: number[][]; b: number[]; relu: boolean }
-interface Mlp { mu: number[]; sd: number[]; y_mean: number[]; y_std: number[]; layers: Layer[] }
+export interface Mlp { mu: number[]; sd: number[]; y_mean: number[]; y_std: number[]; layers: Layer[] }
+/** Input spec shared by the team's landmark models (point model ADR-107, angle model ADR-112). */
+export interface StudentInput { landmarks_used: number[]; scale_landmarks: number[]; variant: 'full' }
 export interface PelvisStudentModel {
   id: string;
   version: number;
   outputs: string[];
-  input: { landmarks_used: number[]; scale_landmarks: number[]; variant: 'full' };
+  input: StudentInput;
   mlp: Mlp;
 }
 export const STUDENT_OUTPUTS = ['C7', 'PSIS_L', 'PSIS_R', 'ASIS_L', 'ASIS_R'] as const;
@@ -56,7 +58,7 @@ function rms(pts: readonly (readonly number[])[]): number {
  * divided by the body scale, visibility, z × width / scale, world point relative to the world hip midpoint divided by
  * the world body scale. Returns null when any needed value is missing (older sessions without z/world, lost landmarks).
  */
-export function studentFeatures(model: PelvisStudentModel, landmarks: readonly Landmark[], width: number, height: number): { f: number[]; ox: number; oy: number; s: number } | null {
+export function studentFeatures(model: { input: StudentInput }, landmarks: readonly Landmark[], width: number, height: number): { f: number[]; ox: number; oy: number; s: number } | null {
   const { landmarks_used: B, scale_landmarks: SP } = model.input;
   const need = [...new Set([...B, ...SP, 23, 24])];
   for (const i of need) {
@@ -78,7 +80,7 @@ export function studentFeatures(model: PelvisStudentModel, landmarks: readonly L
   return { f, ox, oy, s };
 }
 
-function forward(m: Mlp, f: readonly number[]): number[] {
+export function forward(m: Mlp, f: readonly number[]): number[] {
   let h = f.map((v, i) => (v - m.mu[i]!) / m.sd[i]!);
   for (const L of m.layers) {
     const o = new Array<number>(L.W.length);

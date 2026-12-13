@@ -29,3 +29,22 @@ median over frames, mean of 3 training seeds: about 2.6–2.8 cm in side and fro
 oblique views and sit-to-stand, but not better in every clip (e.g. one person's ASIS ≈ 4.4 cm). The deployed file is
 seed 0 trained on all 4 people, so it has no held-out score of its own. 4 people, one lab; phone videos at home are not
 yet tested. See docs/updates/iteration-32-pelvis-student-points.md. Not a clinical measurement.
+
+## angles-student-v1.json (knee/hip flexion, ADR-112)
+
+Same network size and input features as above (`body-model-try/distill2/all_angles.py` recipe, export
+`export_angles.py`, seed 0, all 9 people). It maps one frame of MediaPipe Heavy landmarks to 3D joint angles (knee and
+hip flexion L/R, ankle dorsiflexion L/R, trunk lean, shank incline L/R; the app shows only knee and hip). **Targets are
+motion-capture angles only**: OpenCap LabValidation, 9 people (subject2/3/4/5/7/8/9/10/11), squat and sit-to-stand, 5
+cameras. No HSMR/SKEL/OSSO output is used for this file. Leave-one-person-out, side view of a squat, near leg, mean of 3
+seeds, change from standing (what the app shows): knee 3.9° (the app's 2D formula 4.5°), hip 4.8° (2D 6.3°). One lab, 9
+people, phone videos untested; not a clinical measurement. Same non-commercial research/education restriction as above.
+
+## angles-student-v2-full.json (knee/hip flexion on Full landmarks, ADR-115)
+
+Same recipe, network size and training people as angles-student-v1.json, but trained on MediaPipe Pose Landmarker
+**Full** landmarks of the same LabValidation videos (the web app's default for uploads). Targets are motion-capture angles
+only (no HSMR/SKEL/OSSO output). Leave-one-person-out, both legs, change from standing with the app's own standing rule:
+side view knee 4.5°, hip 5.3°; clips the app calls frontal knee 5.3°, hip 4.8°. The app uses this file only for sessions
+analysed with the official Full bundle. One lab, 9 people, phone videos untested; not a clinical measurement. Same
+non-commercial research/education restriction as above.
