@@ -96,6 +96,7 @@ test('@smoke shank lean uses reliable side-view landmarks only', async ({ page }
     await page.goto('./');
     await mockInference(page, pose);
     await page.getByLabel('影片檔：').setInputFiles(video);
+    await page.getByLabel('影片動作').selectOption('squat');
     await page.getByRole('button', { name: '開始分析', exact: true }).click();
     await expect(page.getByText('分析完成；', { exact: false })).toBeVisible({ timeout: 25_000 });
     const metric = page.locator('.metric').filter({ has: page.getByRole('heading', { name: '小腿前傾（側面估計）' }) });
@@ -104,6 +105,94 @@ test('@smoke shank lean uses reliable side-view landmarks only', async ({ page }
     expect(csv.split('\n')[0]).not.toMatch(/tibia|shank/i);
   }
 });
+
+const seatedPose = syntheticPose();
+seatedPose[23] = { ...seatedPose[23]!, y: .63 };
+seatedPose[24] = { ...seatedPose[24]!, y: .63 };
+const pronePose = syntheticPose().map(point => ({
+  ...point, x: .5 + (point.y - .5) * 180 / 320, y: .54 - (point.x - .5) * 320 / 180,
+}));
+
+for (const { activity, label, pose } of [
+  { activity: 'squat', label: '深蹲', pose: syntheticPose() },
+  { activity: 'sit-to-stand', label: '坐到站', pose: seatedPose },
+  { activity: 'push-up', label: '伏地挺身', pose: pronePose },
+]) {
+  test(`@smoke video activity scope: ${activity}`, async ({ page }) => {
+    await page.route(official, route => route.fulfill({ body: 'synthetic-model' }));
+    await page.goto('./');
+    await mockInference(page, pose);
+    const input = page.getByLabel('影片檔：');
+    const selection = page.getByLabel('影片動作', { exact: true });
+    const fixture = { name: `${label}-合成.mp4`, mimeType: 'video/mp4', buffer: await readFile(video) };
+    await input.setInputFiles(fixture);
+    await expect(selection).toHaveValue('unspecified');
+    const scope = page.locator('#activity-scope');
+    await expect(scope).toContainText('目前提供骨架與基本膝角供觀察');
+    if (activity !== 'squat') {
+      await selection.selectOption(activity);
+      await expect(scope).toContainText(`「${label}」目前提供骨架與基本膝角供觀察，尚無專用姿勢評估`);
+    }
+    const start = page.getByRole('button', { name: '開始分析', exact: true });
+    await expect(start).toBeEnabled();
+    await start.press('Enter');
+    await expect(page.getByText('分析完成；', { exact: false })).toBeVisible({ timeout: 25_000 });
+
+    const knee = page.locator('.metric').filter({ has: page.getByRole('heading', { name: '左膝彎曲' }) });
+    await expect(knee.locator('.angle')).toHaveText(/°$/);
+    const stage = page.locator('.video-stage:visible');
+    await expect.poll(() => stage.locator('canvas.overlay').evaluate((canvas: HTMLCanvasElement) =>
+      canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data.some((value, index) =>
+        index % 4 === 3 && value > 0))).toBe(true);
+    const posture = page.getByRole('heading', { name: /深蹲姿勢/ });
+    const lines = page.getByRole('switch', { name: '姿勢檢查線' });
+    const chart = page.getByLabel('曲線指標');
+    const expectBasicReview = async () => {
+      await expect(posture).toHaveCount(0);
+      await expect(lines).toHaveCount(0);
+      await expect(stage.locator('.frontal-layer')).toHaveCount(0);
+      await expect(page.locator('.cue-panel, .cue-ok, .frontal-legend')).toHaveCount(0);
+      await expect(chart.locator('option')).toHaveText(['膝彎曲', '膝彎曲（3D 骨架，試驗）']);
+      await expect(chart).toHaveValue('knee');
+    };
+    await expectBasicReview();
+
+    if (activity === 'squat') {
+      // Enable the checks on the completed analysis, then ensure the old chart cannot leak into a basic review.
+      await selection.selectOption('squat');
+      await expect(scope).toContainText('深蹲支援姿勢指標');
+      await expect(posture).toBeVisible();
+      await expect(lines).toBeChecked();
+      await expect(page.locator('.cue-panel')).toBeVisible();
+      await expect(stage.locator('.frontal-layer')).toBeVisible();
+      await expect.poll(() => stage.locator('.frontal-layer').evaluate((canvas: HTMLCanvasElement) =>
+        canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data.some((value, index) =>
+          index % 4 === 3 && value > 0))).toBe(true);
+      await chart.selectOption('hip');
+      await expect(chart).toHaveValue('hip');
+      await selection.selectOption('sit-to-stand');
+      await expectBasicReview();
+      await expect(page.getByRole('button', { name: '重新分析' })).toBeEnabled();
+      await selection.selectOption('squat');
+      await expect(posture).toBeVisible();
+      await input.setInputFiles({ ...fixture, name: '換片-合成.mp4' });
+      await expect(selection).toHaveValue('unspecified');
+      await expect(posture).toHaveCount(0);
+    } else {
+      await expect(page.getByRole('button', { name: '下載 CSV', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: /下載研究 JSON/ })).toBeVisible();
+      await page.getByRole('slider', { name: '已分析取樣' }).fill('5');
+      await expect.poll(() => stage.locator('video').evaluate(media => (media as HTMLVideoElement).currentTime)).toBeCloseTo(0.5, 2);
+      await expectBasicReview();
+      await page.getByRole('button', { name: '放大檢查（含疊圖）' }).press('Enter');
+      const enlarged = page.getByRole('dialog', { name: '放大影片檢查' });
+      await expect(enlarged).toBeVisible();
+      await expect(enlarged.locator('canvas.overlay')).toBeVisible();
+      await expect(enlarged.locator('.frontal-layer')).toHaveCount(0);
+      await expect(enlarged.getByRole('slider', { name: '已分析取樣' })).toHaveValue('5');
+    }
+  });
+}
 
 for (const profile of [
   { name: 'phone', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
@@ -125,6 +214,7 @@ for (const profile of [
       const open = page.getByRole('button', { name: '放大檢查（含疊圖）' });
       await expect(open).toHaveCount(0);
       await page.getByLabel('影片檔：').setInputFiles(video);
+      await page.getByLabel('影片動作').selectOption('squat');
       const start = page.getByRole('button', { name: '開始分析', exact: true });
       await expect(start).toBeEnabled();
       await start.press('Enter');
