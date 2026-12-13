@@ -3,17 +3,18 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { expectAlignedPicture, syntheticPose } from '../e2e/fixtures';
 import { verifySite } from './site';
-import type { Session } from '../src/domain/analysis';
+import type { Landmark, Session } from '../src/domain/analysis';
 
 const officialLive = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
+const projectFull = /\/models\/pose_landmarker_full\.task\?v=5134a3aa$/;
 const official = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task';
 // Generated with makeSyntheticVideo in e2e/fixtures.ts. Contains only two colour bars.
 const video = resolve('quality/fixtures/color-bars.mp4');
 
 // Patch only the SDK factory in this browser context. All production application code,
 // including asset resolution, HTTP, retry, hashing and exports, runs normally.
-type PoseWindow = { fromMs: number; untilMs: number; candidates: ReturnType<typeof syntheticPose>[] };
-async function mockInference(page: Page, pose = syntheticPose(), windows: PoseWindow[] = []) {
+type PoseWindow = { fromMs: number; untilMs: number; candidates: Landmark[][] };
+async function mockInference(page: Page, pose: Landmark[] = syntheticPose(), windows: PoseWindow[] = []) {
   const runtime = page.locator('link[rel=modulepreload][href*="/pose-runtime-"]');
   const url = await runtime.evaluate(node => (node as HTMLLinkElement).href);
   await page.evaluate(async ({ url, pose, windows }) => {
@@ -25,9 +26,12 @@ async function mockInference(page: Page, pose = syntheticPose(), windows: PoseWi
           !files.wasmBinaryPath.startsWith(new URL('mediapipe/wasm/', location.href).pathname)) {
         throw new Error('Unexpected production model initialization');
       }
-      return { detectForVideo: (_frame: unknown, timeMs: number) => ({
-        landmarks: windows.find(window => timeMs >= window.fromMs && timeMs < window.untilMs)?.candidates ?? [pose],
-      }), close() {} };
+      return { detectForVideo: (_frame: unknown, timeMs: number) => {
+        const landmarks = windows.find(window => timeMs >= window.fromMs && timeMs < window.untilMs)?.candidates ?? [pose];
+        return { landmarks, worldLandmarks: landmarks.map(person => person.map(point => point.world && ({
+          x: point.world[0], y: point.world[1], z: point.world[2],
+        }))) };
+      }, close() {} };
     } });
   }, { url, pose, windows });
 }
@@ -55,6 +59,7 @@ test('@smoke synthetic video retries download, renders and exports (mock inferen
   await page.goto('./');
   await mockInference(page);
   await page.getByLabel('影片檔：').setInputFiles(video);
+  await page.getByLabel('分析模式', { exact: true }).selectOption('heavy');
   expect(requests).toBe(0);
   await page.getByRole('button', { name: '開始分析', exact: true }).click();
   await expect(page.getByRole('alert')).toHaveText('模型載入失敗，請確認網路後重試');
@@ -92,7 +97,7 @@ test('@smoke synthetic video retries download, renders and exports (mock inferen
 
 test('@smoke shank lean uses reliable side-view landmarks only', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.route(official, route => route.fulfill({ body: 'synthetic-model' }));
+  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-model' }));
   const side = syntheticPose();
   side[12] = { ...side[12]!, x: .43 };
   side[29] = { ...side[29]!, x: .37, y: .93 };
@@ -139,7 +144,7 @@ for (const scenario of ['no-person', 'half-out-and-return', 'two-person'] as con
       'two-person': [{ fromMs: firstTwoMs, untilMs: lastTwoMs, candidates: [standing, personCloseBy] }],
     };
     const activate = (control: Locator) => browserName === 'webkit' ? control.press('Enter') : control.click();
-    await page.route(official, route => route.fulfill({ body: 'synthetic-model' }));
+    await page.route(projectFull, route => route.fulfill({ body: 'synthetic-model' }));
     await page.goto('./');
     await mockInference(page, standing, windows[scenario]);
     await page.getByLabel('影片檔：').setInputFiles(scenario === 'no-person' ? video : longFile ?? resolve('quality/fixtures/compare-red.mp4'));
@@ -260,7 +265,8 @@ for (const scenario of ['no-person', 'half-out-and-return', 'two-person'] as con
 }
 
 test('@smoke fast video analysis uses Full and saves its 5 Hz rate', async ({ page, browserName }) => {
-  await page.route(officialLive, route => route.fulfill({ body: 'synthetic-full-model' }));
+  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
+  await page.route(officialLive, route => route.abort());
   await page.route(official, route => route.abort());
   await page.goto('./');
   await mockInference(page);
@@ -273,10 +279,84 @@ test('@smoke fast video analysis uses Full and saves its 5 Hz rate', async ({ pa
   const session: Session = JSON.parse(await downloadText(page, /下載研究 JSON/, browserName === 'webkit'));
   expect(session.samples).toHaveLength(5);
   expect(session.samplingHz).toBe(5);
-  expect(session.metadata.model.assetId).toBe(officialLive);
+  expect(new URL(session.metadata.model.assetId, page.url()).pathname).toMatch(/\/models\/pose_landmarker_full\.task$/);
+  expect(new URL(session.metadata.model.assetId, page.url()).origin).toBe(new URL(page.url()).origin);
   expect(session.run?.timingMs?.decode).toBeGreaterThan(0);
   const rows = csvRows(await downloadText(page, /^下載 CSV$/, browserName === 'webkit'));
   expect(rows.every(row => row.sampling_hz === '5' && row.model_asset_sha256 === session.metadata.model.assetSha256)).toBe(true);
+});
+
+async function modelSidePose(): Promise<Landmark[]> {
+  const poses = JSON.parse(await readFile(resolve('src/test/fixtures/pelvisStudent.synthetic.json'), 'utf8')) as { what: string; landmarks: Landmark[] }[];
+  return poses.find(pose => pose.what.includes('Cam0 standing'))!.landmarks;
+}
+
+async function expectPainted(canvas: Locator) {
+  await expect.poll(() => canvas.evaluate((element: HTMLCanvasElement) =>
+    element.getContext('2d')!.getImageData(0, 0, element.width, element.height).data.some((value, index) => index % 4 === 3 && value > 0))).toBe(true);
+}
+
+test('@smoke desktop video uses Full and draws team markers independently of pelvic angle weights', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
+  await page.route('**/enhancer/weights.bin', route => route.abort());
+  await page.goto('./');
+  await mockInference(page, await modelSidePose());
+  await page.getByLabel('影片檔：').setInputFiles(resolve('quality/fixtures/compare-portrait-red.mp4'));
+  await expect(page.getByLabel('分析模式', { exact: true }).locator('option:checked')).toHaveText(/標準（Full，每秒 10 次）/);
+  await page.getByRole('button', { name: '開始分析', exact: true }).press('Enter');
+  await expect(page.getByRole('complementary', { name: '分析完成摘要' })).toBeVisible();
+  const basic = page.locator('.video-stage:visible canvas.body-reference-layer');
+  await expectPainted(basic);
+
+  const select = page.getByLabel('影片動作', { exact: true });
+  const marker = page.locator('canvas.pelvis-layer[data-model-source="student"]');
+  await select.selectOption('squat');
+  await expect(marker).toBeVisible();
+  await expectPainted(marker);
+  await expectPainted(page.locator('.video-stage:visible canvas.frontal-layer'));
+  await page.getByRole('button', { name: '放大檢查（含疊圖）' }).click();
+  const enlarged = page.getByRole('dialog', { name: '放大影片檢查' });
+  await expectPainted(enlarged.locator('[data-model-source="student"]'));
+  await page.keyboard.press('Escape');
+
+  await select.selectOption('sit-to-stand');
+  await expectPainted(marker);
+  await expectPainted(basic);
+  await expect(page.locator('.cue-panel')).toHaveCount(0);
+  await select.selectOption('push-up');
+  await expect(marker).toHaveCount(0);
+  await expectPainted(basic);
+  await expect(page.locator('.cue-panel')).toHaveCount(0);
+  await page.getByRole('switch', { name: '參考線', exact: true }).uncheck();
+  await expect(basic).toHaveCount(0);
+
+  const session: Session = JSON.parse(await downloadText(page, /下載研究 JSON/));
+  expect(session.metadata.model.assetId).toMatch(projectFull);
+  expect(session.samplingHz).toBe(10);
+});
+
+test('@smoke desktop live Full draws team markers with a mirrorable reference overlay', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Uses Chromium’s virtual camera');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
+  await page.route('**/enhancer/weights.bin', route => route.abort());
+  await page.goto('./');
+  const ratio = (720 / 1280) / (1280 / 720);
+  const pose = (await modelSidePose()).map(point => ({ ...point, x: .5 + (point.x - .5) * ratio, z: point.z! * ratio }));
+  await mockInference(page, pose);
+  await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
+  await page.getByRole('button', { name: '開啟鏡頭', exact: true }).click();
+  await expect(page.getByText('量測中', { exact: true })).toBeVisible({ timeout: 20_000 });
+  const stage = page.locator('.video-stage.mirrored:visible');
+  await expectPainted(stage.locator('canvas.body-reference-layer'));
+  await expectPainted(stage.locator('canvas.pelvis-layer[data-model-source="student"]'));
+  await page.getByRole('switch', { name: '參考線', exact: true }).uncheck();
+  await expect(stage.locator('canvas.reference-layer')).toHaveCount(0);
+  await page.getByRole('button', { name: '停止', exact: true }).click();
+  const session: Session = JSON.parse(await downloadText(page, /下載研究 JSON/));
+  expect(session.metadata.model.assetId).toMatch(projectFull);
+  expect(session.metadata.inputKind).toBe('camera');
 });
 
 const seatedPose = syntheticPose();
@@ -292,7 +372,7 @@ for (const { activity, label, pose } of [
   { activity: 'push-up', label: '伏地挺身', pose: pronePose },
 ]) {
   test(`@smoke video activity scope: ${activity}`, async ({ page }) => {
-    await page.route(official, route => route.fulfill({ body: 'synthetic-model' }));
+    await page.route(projectFull, route => route.fulfill({ body: 'synthetic-model' }));
     await page.goto('./');
     await mockInference(page, pose);
     const input = page.getByLabel('影片檔：');
@@ -381,7 +461,7 @@ for (const profile of [
         // Cover desktop keyboard activation in WebKit and mouse activation in Chromium.
         return browserName === 'webkit' ? control.press('Enter') : control.click();
       };
-      await page.route(official, route => route.fulfill({ body: 'synthetic-model' }));
+      await page.route(projectFull, route => route.fulfill({ body: 'synthetic-model' }));
       await page.goto('./');
       await mockInference(page);
       const open = page.getByRole('button', { name: '放大檢查（含疊圖）' });
@@ -473,7 +553,7 @@ for (const profile of [
 
 test('@smoke fake Chromium camera starts and releases its track (mock inference)', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'This test uses the Chromium fake camera');
-  await page.route(officialLive, route => route.fulfill({ body: 'synthetic-model' }));
+  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-model' }));
   await page.goto('./');
   await mockInference(page);
   await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
@@ -487,7 +567,7 @@ test('@smoke fake Chromium camera starts and releases its track (mock inference)
 });
 
 test('@smoke real SDK loads local WASM and rejects invalid model bytes', async ({ page, baseURL }) => {
-  await page.route(official, route => route.fulfill({ body: 'invalid model' }));
+  await page.route(projectFull, route => route.fulfill({ body: 'invalid model' }));
   await page.goto('./');
   await page.getByLabel('影片檔：').setInputFiles(video);
   const wasm = page.waitForResponse(r =>
@@ -501,6 +581,7 @@ test('@smoke real SDK loads local WASM and rejects invalid model bytes', async (
 test('@official real Google Heavy download and MediaPipe inference on synthetic MP4', async ({ page }) => {
   await page.goto('./');
   await page.getByLabel('影片檔：').setInputFiles(video);
+  await page.getByLabel('分析模式', { exact: true }).selectOption('heavy');
   const downloaded = page.waitForResponse(r => r.url() === official && r.ok());
   await page.getByRole('button', { name: '開始分析', exact: true }).click();
   await downloaded;

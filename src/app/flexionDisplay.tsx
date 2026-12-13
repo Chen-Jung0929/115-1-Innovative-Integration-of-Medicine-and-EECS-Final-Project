@@ -20,7 +20,7 @@ export const HIP_NOTE: Record<FlexionSource, string> = {
   model: '和站直時比：站直約 0°，身體越往前折數字越大',
 };
 
-/** Big number of a knee/hip card (ADR-111/112). */
+/** Big number of a knee/hip card (ADR-113/114/115). */
 export function cardValue(src: FlexionSource, f: Flex, model: number | null, w3d: number | null): string {
   if (src === 'model') return model === null ? 'N/A' : plainDeg(model);
   if (src === '3d' && w3d !== null) return `${Math.round(w3d)}°`;
@@ -38,7 +38,10 @@ export function cardAlt(src: FlexionSource, f: Flex, model: number | null, w3d: 
 
 /** One line above the knee cards saying which number is big for this clip's camera view. */
 export function ViewSourceNote({ view, model }: { view: ViewKind | null; model: boolean }) {
-  if (view !== 'frontal' && view !== 'oblique') return null;
+  if (view === 'side') return null;
+  if (view !== 'frontal' && view !== 'oblique') {
+    return model ? <p className="muted small">看不出是正側面拍攝，膝、髖的大數字用模型估計（和站直時比，站直約 0°），比畫面 2D 準。小字是其他估計。要最準請從正側面拍。</p> : null;
+  }
   const where = view === 'frontal' ? '正面' : '斜角';
   const text = model
     ? `${where}拍攝時，畫面上的 2D 角度會少算很多：膝、髖的大數字改用模型估計（和站直時比，站直約 0°）。小字是其他估計。要最準請從正側面拍。`
@@ -48,6 +51,6 @@ export function ViewSourceNote({ view, model }: { view: ViewKind | null; model: 
 
 /** "大數字用哪一個" paragraph inside 怎麼算？ */
 export const BIG_NUMBER_HELP = {
-  knee: '大數字用哪一個（ADR-111／112，自訂）：側面用畫面 2D；正面／斜角在選「深蹲」時用模型估計（和站直時比），其他動作或找不到站直畫格時用 3D 骨架。依據：同一批 9 人深蹲畫格（每秒 10 格，動捕對照，兩隻腳）：本 App 判為正面的影片中，膝誤差模型約 5.5°、3D 骨架約 6.8°；只看正前方鏡頭時兩者相同（約 7.9°）。匯出的 CSV 仍是 2D。',
-  hip: '大數字用哪一個（ADR-111／112，自訂）：側面用畫面 2D；正面／斜角在選「深蹲」時用模型估計（和站直時比），其他動作或找不到站直畫格時用 3D 骨架。依據：同一批 9 人深蹲畫格（每秒 10 格，動捕對照，兩隻腳）：本 App 判為正面的影片中，髖誤差模型約 4.3°、3D 骨架約 10.4°。匯出的 CSV 仍是 2D。',
+  knee: '大數字用哪一個（ADR-113／114／115，自訂）：側面用畫面 2D；其他拍攝角度在選「深蹲」時用模型估計（和站直時比），其他動作或找不到站直畫格時，正面／斜角用 3D 骨架、看不出角度用畫面 2D。依據：同一批 9 人深蹲畫格（每秒 10 格，動捕對照，兩隻腳，預設的 Full 姿態模型）：本 App 判為正面的影片，膝誤差模型約 5.3°、3D 骨架約 7.0°；看不出角度的影片，模型約 4.7°、畫面 2D 約 10°。匯出的 CSV 仍是 2D。',
+  hip: '大數字用哪一個（ADR-113／114／115，自訂）：側面用畫面 2D；其他拍攝角度在選「深蹲」時用模型估計（和站直時比），其他動作或找不到站直畫格時，正面／斜角用 3D 骨架、看不出角度用畫面 2D。依據：同一批 9 人深蹲畫格（每秒 10 格，動捕對照，兩隻腳，預設的 Full 姿態模型）：本 App 判為正面的影片，髖誤差模型約 4.8°、3D 骨架約 11.4°；看不出角度的影片，模型約 4.9°、畫面 2D 約 14°。匯出的 CSV 仍是 2D。',
 } as const;

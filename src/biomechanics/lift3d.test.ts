@@ -206,7 +206,7 @@ describe('hybrid 3D lift', () => {
   });
 });
 
-describe('bone-length knee depth (ADR-111)', () => {
+describe('bone-length knee depth (ADR-113)', () => {
   // Left leg: hip 23, knee 25, ankle 27, heel 29, toe 31. Camera frame, metres, z = away from the camera.
   const pose = (knee: Vec3, toeZ: number): Vec3[] => {
     const P: Vec3[] = Array.from({ length: 33 }, () => [0, 0, 1] as Vec3);

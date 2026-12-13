@@ -11,7 +11,7 @@ const vectors = JSON.parse(readFileSync(resolve('src/test/fixtures/angleStudent.
 const st = vectors.find(v => v.what.includes('Cam0 standing'))!, dp = vectors.find(v => v.what.includes('Cam0 deep'))!;
 const sample = (i: number, deep: boolean): Sample => makeSample({ sampleIndex: i, landmarks: (deep ? dp : st).landmarks });
 
-describe('model knee/hip as change from standing (ADR-110/112)', () => {
+describe('model knee/hip as change from standing (ADR-112/114)', () => {
   const samples = Array.from({ length: 20 }, (_, i) => sample(i, i >= 6 && i <= 15));
   it('standing frames read 0°, deep frames read the model difference, both legs', () => {
     const m = sessionModelFlexion(model, samples, st.W, st.H);

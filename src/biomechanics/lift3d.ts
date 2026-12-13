@@ -84,7 +84,7 @@ export interface LiftOptions {
   cameraPitchDeg?: number;
   /** Seconds of still, near-full-length leg that count as standing (ADR-079). */
   stillSeconds?: number;
-  /** Bone-length knee depth (ADR-111): thigh and shank keep their clip length; whole clips only. */
+  /** Bone-length knee depth (ADR-113): thigh and shank keep their clip length; whole clips only. */
   boneLength?: boolean;
 }
 export const LIFT_DEFAULTS: Required<LiftOptions> = { imageXY: true, kneeCalibration: true, fadeFrom: 0.75, smoothSeconds: 0.1, gravity: true, upCue: 'world', footLock: true, cameraPitchDeg: 0, stillSeconds: STILL_SECONDS, boneLength: true };
@@ -205,7 +205,7 @@ function applyKnee(P: Vec3[], ctx: LiftContext, fadeFrom: number): void {
     P[k]![2] -= leg.kneeDepthOffset * clamp01((e - fadeFrom) / (1 - fadeFrom));
   }
 }
-// ---------- bone-length knee depth (ADR-111) ----------
+// ---------- bone-length knee depth (ADR-113) ----------
 /**
  * Share of the bone-length knee depth in the final knee depth (the rest stays the calibrated world depth).
  * Against OpenCap LabValidation mocap (4 people, squat + sit-to-stand, 5 cameras, ~10 Hz like the app), near-leg

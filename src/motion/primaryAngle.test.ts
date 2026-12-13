@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultChartMetric, flexionSource, primarySource } from './primaryAngle';
 
-describe('primarySource (ADR-111)', () => {
+describe('primarySource (ADR-113)', () => {
   it('keeps the 2D angle for side clips even when a 3D value exists', () => {
     expect(primarySource('side', 95)).toBe('2d');
   });
@@ -28,17 +28,19 @@ describe('defaultChartMetric', () => {
   });
 });
 
-describe('flexionSource (ADR-112, squat uploads)', () => {
-  it('frontal and oblique clips with model values: model; side: 2D', () => {
+describe('flexionSource (ADR-114, squat uploads)', () => {
+  it('every view but side uses the model when the clip has model values (ADR-115)', () => {
     expect(flexionSource('oblique', true, 50)).toBe('model');
     expect(flexionSource('frontal', true, 50)).toBe('model');
     expect(flexionSource('frontal', true, null)).toBe('model');
     expect(flexionSource('side', true, 50)).toBe('2d');
-    expect(flexionSource(null, true, 50)).toBe('2d');
+    expect(flexionSource(null, true, 50)).toBe('model');
+    expect(flexionSource(undefined, true, null)).toBe('model');
   });
-  it('falls back to ADR-111 when the clip has no model values', () => {
+  it('falls back to ADR-113 when the clip has no model values', () => {
     expect(flexionSource('oblique', false, 50)).toBe('3d');
     expect(flexionSource('frontal', false, 50)).toBe('3d');
     expect(flexionSource('oblique', false, null)).toBe('2d');
+    expect(flexionSource(null, false, 50)).toBe('2d');
   });
 });

@@ -63,7 +63,7 @@ const tilt = (pitchDeg: number, rollDeg: number): number[] => { // Rz(roll) · R
   return [cb, -sb * ca, sb * sa, sb, cb * ca, -cb * sa, 0, sa, ca];
 };
 /**
- * Floor support for lying poses (support-tilt-v2, ADR-111, 自訂). The lift's "up" comes from the world model;
+ * Floor support for lying poses (support-tilt-v2, ADR-113, 自訂). The lift's "up" comes from the world model;
  * in a push-up or plank it is often tilted 5–40°, so the head and hands were drawn up to 40 cm under the floor
  * the feet stand on. Acts only when the body is under that floor by > 3 cm in ≥ 20 % of frames (standing clips
  * never are) and the clip had no standing frames to turn upright (a mixed stand-then-plank clip is left alone).
@@ -145,7 +145,7 @@ const dist = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b
 const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)]! : NaN; };
 
 /**
- * Display only (ADR-111 follow-up): median thigh and shank length of the leg NEAR the camera over the clip, or
+ * Display only (ADR-113 follow-up): median thigh and shank length of the leg NEAR the camera over the clip, or
  * null. In side-view clips the occluded far leg comes out ~10% shorter and its foot floats ~10 cm above the
  * floor (50 public-dataset side squats); legs differ by only 1–2 cm in real people, so the viewer redraws it at
  * the near leg’s length with `matchLegLength`.

@@ -7,7 +7,7 @@ if (published && new URL(published).protocol !== 'https:') throw new Error('Expe
 
 export default defineConfig({
   testDir: './quality',
-  testMatch: published ? 'published.spec.ts' : '*.spec.ts',
+  testMatch: published ? ['published.spec.ts', 'cold-live.spec.ts'] : '*.spec.ts',
   testIgnore: published ? [] : ['**/published.spec.ts'],
   timeout: 60_000,
   workers: 1,

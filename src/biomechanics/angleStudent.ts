@@ -1,5 +1,5 @@
 /**
- * Experimental (ADR-110): knee and hip flexion estimated by a small network (2 hidden layers × 64) from one frame of
+ * Experimental (ADR-112): knee and hip flexion estimated by a small network (2 hidden layers × 64) from one frame of
  * MediaPipe Pose Landmarker (Heavy) image + world landmarks — the same input features as the point model (ADR-107).
  * Trained only on motion-capture joint angles of 9 OpenCap LabValidation people (squat, sit-to-stand; 5 camera views),
  * off-repo (body-model-try/distill2/all_angles.py, export_angles.py). The network also outputs ankle dorsiflexion,

@@ -27,7 +27,18 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npx playwright install --only-shell chromium
+      - name: Stage the pinned Full model
+        run: |
+          model="$RUNNER_TEMP/pose_landmarker_full.task"
+          curl --fail --silent --show-error --location --retry 2 --retry-all-errors --max-time 60 \
+            'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task' \
+            --output "$model"
+          printf '%s  %s\n' '5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1' "$model" | sha256sum --check
+          mkdir -p dist/models
+          mv "$model" dist/models/pose_landmarker_full.task
       - run: npm run test:smoke
+      - name: Check camera startup without a cached model
+        run: npx playwright test -c playwright.quality.config.ts cold-live.spec.ts --project=chromium
       - name: Save failed browser checks
         if: failure()
         uses: actions/upload-artifact@v4

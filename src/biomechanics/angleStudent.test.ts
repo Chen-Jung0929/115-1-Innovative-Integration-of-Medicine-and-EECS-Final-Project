@@ -4,13 +4,17 @@ import { describe, expect, it } from 'vitest';
 import type { Landmark } from '../domain/analysis';
 import { ANGLE_OUTPUTS, parseAngleStudent, predictAngles } from './angleStudent';
 
-const file = resolve(__dirname, '../../public/student/angles-student-v1.json');
-const model = parseAngleStudent(JSON.parse(readFileSync(file, 'utf8')));
 /** Synthetic average poses (mean over many frames of 9 people, no individual's landmarks) with the Python forward pass. */
-const vectors = JSON.parse(readFileSync(resolve(__dirname, '../test/fixtures/angleStudent.synthetic.json'), 'utf8')) as
-  { what: string; W: number; H: number; landmarks: Landmark[]; angles: number[] }[];
+const CASES = [
+  ['Heavy (v1)', 'angles-student-v1.json', 'angleStudent.synthetic.json'],
+  ['Full (v2, ADR-115)', 'angles-student-v2-full.json', 'angleStudentFull.synthetic.json'],
+] as const;
 
-describe('knee/hip angle model port (ADR-110)', () => {
+describe.each(CASES)('knee/hip angle model port, %s (ADR-112)', (_name, modelFile, fixture) => {
+  const file = resolve(__dirname, '../../public/student/' + modelFile);
+  const model = parseAngleStudent(JSON.parse(readFileSync(file, 'utf8')));
+  const vectors = JSON.parse(readFileSync(resolve(__dirname, '../test/fixtures/' + fixture), 'utf8')) as
+    { what: string; W: number; H: number; landmarks: Landmark[]; angles: number[] }[];
   it.each(vectors.map(v => [v.what, v] as const))('matches the Python forward pass: %s', (_, v) => {
     const got = predictAngles(model, v.landmarks, v.W, v.H)!;
     expect(got).not.toBeNull();

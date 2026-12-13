@@ -294,7 +294,7 @@ export function wholeVideoView(samples: readonly Sample[], width: number, height
 /**
  * Side-view clips only: the leg/arm side away from the camera (the opposite of the side that is nearer in most
  * usable samples), or null. MediaPipe often guesses that side’s points (median knee visibility ~0.1 on the public
- * dataset), so the 3D viewer draws it faded and marks its knee number as uncertain (ADR-111 follow-up).
+ * dataset), so the 3D viewer draws it faded and marks its knee number as uncertain (ADR-113 follow-up).
  */
 export function occludedSide(samples: readonly Sample[], view: ViewKind | null): 'left' | 'right' | null {
   if (view !== 'side') return null;

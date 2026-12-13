@@ -12,9 +12,9 @@
 ## Model selection
 
 預設官方模型（ADR-100，取代 Lite 預設）：Google Pose Landmarker，float16，asset version 1。
-- 上傳影片（analyze.ts、compare.ts）：**Heavy**（30,664,242 bytes，SHA-256 `64437af8…fcbc7b`）
+- 上傳影片的「研究重跑」與既有前後測影片流程：**Heavy**（30,664,242 bytes，SHA-256 `64437af8…fcbc7b`）
   https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task
-- 即時鏡頭（LivePanel.tsx）：**Full**（9,398,198 bytes，SHA-256 `5134a3aa…9011b1`）
+- 上傳影片的「標準」「快速」與即時鏡頭：**Full**（9,398,198 bytes，SHA-256 `5134a3aa…9011b1`）
   https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task
 - 第 29 輪以前的預設：Lite（5,777,746 bytes，SHA-256 `59929e1d…690d574a`），只用於重現舊結果（以本機 .task 選取）。
 
@@ -32,7 +32,9 @@
 模型與 WASM 同站點時不需外部連線。未啟用 service worker，不保證關閉伺服器後仍能開啟網站。
 「離線」是本地檔案分析，非 PWA 離線安裝承諾。自動下載只傳模型 GET，
 不傳影片、landmarks 或量測值。頁面的 connect-src 限制外部連線至固定的三個模型網址（Heavy、Full、Lite），阻擋套件內建的紀錄端點。
-如把模型放 public，build 會複製到 dist，發布靜態站點前須先確認模型再分發條款。
+GitHub Pages 的建置流程下載固定版本 Full，核對 SHA-256 後加入 `dist/models`。瀏覽器首次開鏡頭時直接向同一個站點取得 Full 和 WASM。同站 Full 最多等待 60 秒，模型網址帶版本查詢值以避開之前缺檔的快取。第一次開鏡頭仍需要連上 GitHub Pages。
+
+隨站提供未修改的 Full 模型，依據 [MediaPipe 維護者對該版本 Apache-2.0 授權的確認](https://github.com/google-ai-edge/mediapipe/issues/6306)。模型資產只進部署產物。授權與來源資訊隨網站發布在 [models 目錄](../public/models/NOTICE-Full.md)。其他模型如需隨自架站發布，先確認該檔案的再分發條款。
 
 ## 0.3.0 follow-up（2026-11-17）
 

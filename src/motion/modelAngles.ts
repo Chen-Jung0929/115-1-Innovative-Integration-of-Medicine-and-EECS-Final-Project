@@ -1,5 +1,5 @@
 /**
- * ADR-110/112: knee/hip flexion from the angle model as CHANGE FROM STANDING, per sample index, both legs.
+ * ADR-112/114: knee/hip flexion from the angle model as CHANGE FROM STANDING, per sample index, both legs.
  * The model was trained on motion-capture angles whose standing value is not 0° (marker-based definition: standing knee
  * about 5–16°, hip about 17–25° in the 9 lab subjects), so the app shows model − the model's own standing median.
  * Standing = the samples whose model knee flexion (mean of both legs) is at or below its 15th percentile within the clip,

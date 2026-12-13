@@ -10,7 +10,7 @@ import type { Point } from './knee';
 
 interface Layer { W: number[][]; b: number[]; relu: boolean }
 export interface Mlp { mu: number[]; sd: number[]; y_mean: number[]; y_std: number[]; layers: Layer[] }
-/** Input spec shared by the team's landmark models (point model ADR-107, angle model ADR-110). */
+/** Input spec shared by the team's landmark models (point model ADR-107, angle model ADR-112). */
 export interface StudentInput { landmarks_used: number[]; scale_landmarks: number[]; variant: 'full' }
 export interface PelvisStudentModel {
   id: string;
