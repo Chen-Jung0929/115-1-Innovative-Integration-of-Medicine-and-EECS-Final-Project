@@ -217,6 +217,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .live-perf { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
 .live-perf summary { color: inherit; padding-block: 6px; }
 .camera-setup .actions, .segment-summary .actions { margin: 0; }
+.camera-setup .actions { align-items: center; }
 .segment-summary { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; }
 
 .disclaimer { padding-bottom: 40px; color: var(--muted); font-size: .8rem; }

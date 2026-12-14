@@ -3,6 +3,45 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { mockInference, projectFull } from './browserFixtures';
 
+test('@smoke slow Full download shows progress, cancels without camera access and retries cleanly', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Uses the Chromium fake camera');
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-retry' }));
+  await page.goto('./');
+  await mockInference(page);
+  const counts = await page.evaluateHandle(() => {
+    const attempts = { downloads: 0, cancellations: 0, cameras: 0 };
+    const originalFetch = window.fetch;
+    window.fetch = (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes('/models/pose_landmarker_full.task') && ++attempts.downloads === 1) {
+        return Promise.resolve(new Response(new ReadableStream<Uint8Array>({
+          start(controller) { controller.enqueue(new Uint8Array(250_000)); },
+          cancel() { attempts.cancellations++; },
+        })));
+      }
+      return originalFetch(input, init);
+    };
+    const devices = navigator.mediaDevices;
+    const open = devices.getUserMedia.bind(devices);
+    devices.getUserMedia = constraints => { attempts.cameras++; return open(constraints); };
+    return attempts;
+  });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('即時鏡頭').click();
+  await button('開啟鏡頭').click();
+  await expect(page.getByRole('status').filter({ hasText: '下載 Full 模型' })).toContainText('0.2 MB');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await button('取消準備').click();
+  await expect(button('開啟鏡頭')).toBeEnabled();
+  expect(await counts.jsonValue()).toEqual({ downloads: 1, cancellations: 1, cameras: 0 });
+  await button('開啟鏡頭').click();
+  await expect(page.getByText('量測中', { exact: true })).toBeVisible({ timeout: 20_000 });
+  expect(await counts.jsonValue()).toEqual({ downloads: 2, cancellations: 1, cameras: 1 });
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await button('停止').click();
+});
+
 test('@smoke camera hands off two original recordings, with no duplicate or automatic camera start', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'Uses the Chromium fake camera');
   const button = (name: string) => page.getByRole('button', { name, exact: true });

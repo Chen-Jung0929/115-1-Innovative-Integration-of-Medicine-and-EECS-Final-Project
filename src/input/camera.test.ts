@@ -1,6 +1,48 @@
-import { describe, expect, it } from 'vitest';
-import { cameraConstraints, cameraErrorMessage, cameraUnavailableReason, facingFromLabel, pickCamera } from './camera';
+import { describe, expect, it, vi } from 'vitest';
+import { cameraConstraints, cameraErrorMessage, cameraUnavailableReason, facingFromLabel, openCamera, pickCamera } from './camera';
 describe('camera input adapter', () => {
+  it('releases a late permission grant without interrupting a newer preview or requesting a second camera', async () => {
+    const stop = vi.fn();
+    const stale = { getTracks: () => [{ stop }] } as unknown as MediaStream;
+    let grant!: (stream: MediaStream) => void;
+    const getUserMedia = vi.fn(() => new Promise<MediaStream>(resolve => { grant = resolve; }));
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
+    try {
+      const current = {} as MediaStream;
+      const video = { srcObject: current, pause: vi.fn() } as unknown as HTMLVideoElement;
+      const controller = new AbortController();
+      const old = openCamera(video, 'user', controller.signal);
+      controller.abort();
+      grant(stale);
+      await expect(old).rejects.toMatchObject({ name: 'AbortError' });
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(getUserMedia).toHaveBeenCalledTimes(1);
+      expect(video.srcObject).toBe(current);
+      expect(video.pause).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('releases the track and cancels the first-frame timer if preparation is stopped after permission', async () => {
+    vi.useFakeTimers();
+    const stop = vi.fn();
+    const track = { stop, getSettings: () => ({ facingMode: 'user' }) };
+    const stream = { getTracks: () => [track], getVideoTracks: () => [track] };
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => stream } });
+    try {
+      const video = Object.assign(new EventTarget(), {
+        srcObject: null, play: vi.fn(async () => {}), pause: vi.fn(), videoWidth: 0, videoHeight: 0,
+      }) as unknown as HTMLVideoElement;
+      const controller = new AbortController();
+      const opening = openCamera(video, 'user', controller.signal);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(video.srcObject).toBe(stream);
+      expect(vi.getTimerCount()).toBe(1);
+      controller.abort();
+      await expect(opening).rejects.toMatchObject({ name: 'AbortError' });
+      expect(vi.getTimerCount()).toBe(0);
+      expect(video.srcObject).toBeNull();
+      expect(stop).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllGlobals(); vi.useRealTimers(); }
+  });
   it('requests video only, with ideal (not exact) facing so laptops without a rear camera still work', () => {
     const c = cameraConstraints('environment');
     expect(c.audio).toBe(false);
