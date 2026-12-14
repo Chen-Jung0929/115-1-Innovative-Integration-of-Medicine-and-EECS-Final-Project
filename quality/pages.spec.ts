@@ -316,6 +316,73 @@ test('@smoke oblique Full camera retries team markers and keeps them in the anno
   await expect.poll(lilacPixels).toBe(0);
 });
 
+test('@smoke a camera recording keeps team markers on review until an exercise is chosen', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Uses the Chromium fake camera');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const model = page.getByLabel('分析模式', { exact: true });
+  const activity = page.getByLabel('影片動作', { exact: true });
+  const summary = page.getByRole('complementary', { name: '分析完成摘要' });
+  const markers = page.locator('.video-review:visible canvas.pelvis-layer[data-model-source="student"]');
+  const cues = page.getByRole('heading', { name: /深蹲姿勢/ });
+  let heavy = 0;
+  await page.route(projectHeavy, route => { heavy++; return route.abort(); });
+  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
+  await page.goto('./');
+  await mockInference(page, await cameraMarkerPose('Cam1'));
+  await button('即時鏡頭').click();
+  await button('開啟鏡頭').click();
+  await expect(page.getByText('量測中', { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expectPainted(page.locator('.video-stage:visible canvas.pelvis-layer[data-model-source="student"]'));
+  await button('停止').click();
+  const review = button('單片分析');
+  await expect(review).toBeEnabled({ timeout: 10_000 });
+  await review.click();
+  await expect(summary).toBeVisible({ timeout: 25_000 });
+  await expect(activity).toHaveValue('markers');
+  await expect(activity).toBeVisible();
+  await expect(cues).toHaveCount(0);
+  await expectPainted(markers);
+  await expect(markers).toHaveAttribute('aria-label', /兩側 ASIS/);
+  const stage = page.locator('.video-review:visible .video-stage');
+  const aspect = await stage.locator('video').evaluate((v: HTMLVideoElement) => v.videoWidth / v.videoHeight);
+  await expectAlignedPicture(stage, aspect, ['.pelvis-layer']);
+  await button('放大檢查（含疊圖）').click();
+  await expectPainted(page.getByRole('dialog').locator('canvas.pelvis-layer[data-model-source="student"]'));
+  await expectAlignedPicture(stage, aspect, ['.pelvis-layer']);
+  await page.keyboard.press('Escape');
+  await activity.selectOption('auto');
+  await expect(page.locator('#activity-scope')).toHaveText(/看起來是|沒有認出特定動作|段不同動作/);
+  await activity.selectOption('squat');
+  await expect(cues).toBeVisible();
+  await activity.selectOption('sit-to-stand');
+  await expect(cues).toHaveCount(0);
+  await expectPainted(markers);
+  await activity.selectOption('push-up');
+  await expect(markers).toHaveCount(0);
+  await expect(cues).toHaveCount(0);
+  await activity.selectOption('markers');
+  await expectPainted(markers);
+  await expect(cues).toHaveCount(0);
+
+  // The next handoff must not carry over a hidden overlay or a different upload's research profile.
+  await page.getByRole('switch', { name: '參考線', exact: true }).uncheck();
+  await expect(markers).toHaveCount(0);
+  await model.selectOption('heavy');
+  await button('即時鏡頭').click();
+  await review.click();
+  await expect(summary).toBeVisible({ timeout: 25_000 });
+  await expect(model).toHaveValue('standard');
+  await expect(activity).toHaveValue('markers');
+  await expectPainted(markers);
+  expect(heavy).toBe(0);
+  // The same filename picked manually is an upload. Its default is still automatic.
+  await page.getByLabel('影片檔：').setInputFiles({ name: 'video-live-demo.mp4', mimeType: 'video/mp4', buffer: await readFile(video) });
+  await expect(page.getByText(/^video-live-demo\.mp4 · /)).toBeVisible();
+  await expect(activity).toHaveValue('auto');
+  await expect(activity.locator('option[value="markers"]')).toHaveCount(0);
+  await expect(page.getByText('判斷不對？', { exact: true })).toBeVisible();
+});
+
 const seatedPose = syntheticPose();
 seatedPose[23] = { ...seatedPose[23]!, y: .63 };
 seatedPose[24] = { ...seatedPose[24]!, y: .63 };
@@ -436,14 +503,7 @@ for (const profile of [
       const media = (await picture.elementHandle())!;
       const currentTime = () => media.evaluate(node => (node as HTMLVideoElement).currentTime);
       const verifyLayers = async () => {
-        await expectAlignedPicture(stage, 320 / 180);
-        const layerBox = await stage.locator('.frontal-layer').boundingBox();
-        const pictureBox = await picture.boundingBox();
-        expect(layerBox).not.toBeNull();
-        expect(pictureBox).not.toBeNull();
-        for (const key of ['x', 'y', 'width', 'height'] as const) {
-          expect(Math.abs(layerBox![key] - pictureBox![key])).toBeLessThan(1);
-        }
+        await expectAlignedPicture(stage, 320 / 180, ['.frontal-layer']);
         for (const layer of ['.overlay', '.frontal-layer']) {
           await expect.poll(() => stage.locator(layer).evaluate((canvas: HTMLCanvasElement) =>
             canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data.some((value, i) =>

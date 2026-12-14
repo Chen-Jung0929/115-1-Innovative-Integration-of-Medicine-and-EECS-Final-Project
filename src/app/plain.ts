@@ -3,10 +3,10 @@ import type { AngleValue, InvalidReason, ScalarValue } from '../domain/measureme
 import type { Landmark, Sample } from '../domain/analysis';
 import { feetCutOff, headCutOff } from '../biomechanics/frontal';
 
-/** Playback can report a presented frame even if analysis only had a seek position. */
-export function reviewTimeText(timeMs: number, sample: Sample | undefined, nearby: boolean): string {
+/** Playback and analysis can independently have an observed frame time or only a seek position. */
+export function reviewTimeText(timeMs: number, sample: Sample | undefined, nearby: boolean, playbackEstimated = false): string {
   const seconds = (timeMs / 1000).toFixed(3);
-  const current = `來源影格時間：${seconds} 秒。`;
+  const current = playbackEstimated ? `回放定位約 ${seconds} 秒。` : `來源影格時間：${seconds} 秒。`;
   if (!sample) return current + '無對應取樣。';
   const estimated = sample.decode.timeBasis === 'seek-position-estimate';
   const sampleMs = estimated ? sample.requestedTimeMs : sample.sourceTimeMs;
@@ -14,8 +14,11 @@ export function reviewTimeText(timeMs: number, sample: Sample | undefined, nearb
   if (nearby) {
     const gap = Math.abs(timeMs - sampleMs) / 1000;
     const at = estimated ? ` 約在 ${stamp} 秒` : '';
-    return current + `顯示最近的分析影格（取樣 #${sample.sampleIndex}${at}，相差 ${gap.toFixed(2)} 秒）`;
+    const delta = gap > 0 && gap < .001 ? '不到 1 毫秒'
+      : gap > 0 && gap < .005 ? `${Math.round(gap * 1000)} 毫秒` : `${gap.toFixed(2)} 秒`;
+    return current + `顯示最近的分析影格（取樣 #${sample.sampleIndex}${at}，相差 ${delta}）`;
   }
+  if (playbackEstimated && !estimated) return `來源影格時間：${stamp} 秒。對應取樣 #${sample.sampleIndex}（回放定位約 ${seconds} 秒）`;
   const match = current + `對應取樣 #${sample.sampleIndex}`;
   if (!estimated) return match;
   return match + (seconds === stamp ? '（取樣時間為估計值）' : `（取樣約 ${stamp} 秒）`);

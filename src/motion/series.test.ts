@@ -1,6 +1,6 @@
 import { makeSample } from '../test/fixtures';
 import { expect, it } from 'vitest';
-import { sampleTimes, matchingSample, coverage, nearestSample, replayTimeMs, smoothedSample } from './series';
+import { sampleTimes, matchingSample, coverage, nearestSample, replayTimeMs, reviewSample, smoothedSample } from './series';
 import type { Sample } from '../domain/analysis';
 const samples: Sample[] = [
   makeSample({sampleIndex:0,requestedTimeMs:0,sourceTimeMs:0,landmarks:[],left:{valid:true,rawAngleDeg:0,invalidReasons:[]},right:{valid:false,rawAngleDeg:null,invalidReasons:['missing-landmark']}}),
@@ -20,6 +20,29 @@ it('replays sequential samples at the selected frame, leaving legacy seek target
 });
 it('does not reuse the nearest pose at an unanalysed playback time', () => {
   expect(matchingSample(samples,100)).toBeUndefined(); expect(matchingSample(samples,200)?.sampleIndex).toBe(1);
+});
+it('matches the precise paused target when playback only returns its position, without moving a landmark', () => {
+  const frame = makeSample({ sampleIndex: 114, sourceTimeMs: 11398.967, requestedTimeMs: 11400,
+    decode: { method: 'callback', timeBasis: 'presentation', sourceTimeMs: 11398.967, warnings: [] } });
+  expect(matchingSample([frame], 11400)).toBeUndefined();
+  expect(reviewSample([frame], 11400, true, 11400, .05)).toBe(frame);
+  expect(reviewSample([frame], 11400, false, 11400, .05)).toBeUndefined();
+  expect(reviewSample([frame], 11400, true, 11400.3, .05)).toBeUndefined();
+  expect(reviewSample([frame], 11400, true, undefined, .05)).toBeUndefined();
+  expect(reviewSample([frame], 11398.967, false, undefined, .05)).toBe(frame);
+  const sequential: Sample = { ...frame, decode: { ...frame.decode, method: 'webcodecs' } };
+  expect(reviewSample([sequential], 11399.067, true, 11399.067, .05)).toBe(sequential);
+  expect(reviewSample([sequential], 11400, true, 11400, .05)).toBeUndefined();
+});
+it('prefers an actual presentation time over a different paused target and never changes validity', () => {
+  const estimate = makeSample({ sampleIndex: 1, sourceTimeMs: 200, requestedTimeMs: 200,
+    decode: { method: 'ready-frame', timeBasis: 'seek-position-estimate', sourceTimeMs: 200, warnings: [] } });
+  const observed = samples[0]!;
+  expect(reviewSample([observed, estimate], 0, false, 200, .05)).toBe(observed);
+  expect(reviewSample([estimate], 175, false, 200, .05)).toBe(estimate);
+  expect(reviewSample([estimate], 175, false, undefined, .05)).toBeUndefined();
+  expect(reviewSample(samples, 200, true, 200, .05)).toBe(samples[1]);
+  expect(samples[1]!.left.valid).toBe(false);
 });
 it('reports per-side coverage with missingness and no-data separately', () => {
   expect(coverage(samples,'left')).toBe(.5); expect(coverage(samples,'right')).toBe(0); expect(coverage([],'left')).toBeNull();

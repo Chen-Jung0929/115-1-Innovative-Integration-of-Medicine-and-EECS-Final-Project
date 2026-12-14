@@ -17,6 +17,20 @@ export function coverage(samples: readonly Sample[], side: AnatomicalSide): numb
 export function matchingSample(samples: readonly Sample[], timeMs: number): Sample | undefined {
   return samples.find(s => s.decode.timeBasis === 'presentation' && Math.abs(s.sourceTimeMs - timeMs) <= 1); // 1 ms timestamp tolerance
 }
+/** During a paused seek the browser may only report the requested position. Match that
+ * position to the original seek target, without treating it as a presentation timestamp.
+ * An observed playback frame still takes precedence over the requested position. */
+export function reviewSample(samples: readonly Sample[], timeMs: number, playbackEstimated: boolean,
+  pausedPositionMs: number | undefined, positionToleranceMs: number): Sample | undefined {
+  if (!playbackEstimated) {
+    const presented = matchingSample(samples, timeMs);
+    if (presented) return presented;
+  }
+  if (pausedPositionMs === undefined) return undefined;
+  if (playbackEstimated && Math.abs(timeMs - pausedPositionMs) > positionToleranceMs) return undefined;
+  return samples.find(s => (playbackEstimated || s.decode.timeBasis === 'seek-position-estimate') &&
+    Math.abs(replayTimeMs(s) - pausedPositionMs) <= positionToleranceMs);
+}
 /** Display only, between analysed samples (playing or paused): the closest analyzed frame within maxMs (either side). */
 export function nearestSample(samples: readonly Sample[], timeMs: number, maxMs: number): Sample | undefined {
   let best: Sample | undefined, bestD = Infinity;

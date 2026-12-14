@@ -16,7 +16,7 @@ import { joinHeavyPreload } from '../pose/heavyPreload';
 import { preparePoseRuntime } from '../pose/workerRuntime';
 import { checkFile, loadVideo, seekFrame, observePresentedFrame, VIDEO_ACCEPT, DECODE_HELP, SEEK_POSITION_TOLERANCE_SECONDS } from '../input/video';
 import { analyze } from '../motion/analyze';
-import { coverage, matchingSample, nearestSample, replayTimeMs, smoothedSample } from '../motion/series';
+import { coverage, nearestSample, replayTimeMs, reviewSample, smoothedSample } from '../motion/series';
 import { flexionProxy } from '../biomechanics/knee';
 import { clinicalFlexion, type FlexionJoint } from '../biomechanics/clinicalFlexion';
 import type { AngleValue } from '../domain/measurement';
@@ -54,8 +54,9 @@ import { clipCameraView, exerciseReadings } from './exerciseAngles';
 
 /** Which readouts are shown. Squat and sit-to-stand have their own; other exercises show skeleton and knee angles. */
 type VideoActivity = 'unspecified' | 'squat' | 'sit-to-stand' | 'push-up' | 'other';
-/** The correction menu: automatic by default, any recognisable exercise, or knee angles only. */
-type ActivityChoice = 'auto' | 'unspecified' | RecognisedActivity;
+/** A camera handoff can keep its reference markers without enabling exercise-specific readings. */
+type ActivityChoice = 'markers' | 'auto' | 'unspecified' | RecognisedActivity;
+type VideoOrigin = 'upload' | 'recording';
 const clock = (ms: number) => { const t = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const ACTIVITY_CHOICES: [ActivityChoice, string][] = [['auto', '自動辨識'], ...Object.entries(ACTIVITY_LABELS) as [RecognisedActivity, string][], ['unspecified', '只看膝角']];
 const SCOPE_TEXT: Record<VideoActivity, string> = {
@@ -79,7 +80,7 @@ export function App() {
   const url = useRef<string | null>(null);
   const uiSeek=useRef<AbortController|null>(null);
   const task = useRef<AbortController | null>(null);
-  const [info, setInfo] = useState<{ name: string; duration: number; width: number; height: number } | null>(null);
+  const [info, setInfo] = useState<{ name: string; duration: number; width: number; height: number; origin: VideoOrigin } | null>(null);
   const [model, setModel] = useState<File | null>(null);
   const [analysisProfile, setAnalysisProfile] = useState<'standard' | 'fast' | 'heavy'>('standard');
   const standardHz = samplingHzFrom(globalThis.location?.search ?? '');
@@ -95,7 +96,7 @@ export function App() {
   const [progress, setProgress] = useState({ done: 0, total: 0, phase: '' });
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [timeMs, setTimeMs] = useState(0);
+  const [{ timeMs, playbackEstimated }, setReviewTime] = useState({ timeMs: 0, playbackEstimated: false });
   const [seeking, setSeeking] = useState(false);
   const [side, setSide] = useState<'left' | 'right' | 'both'>('both');
   const [speed, setSpeed] = useState<number>(DEFAULT_SPEED);
@@ -104,13 +105,15 @@ export function App() {
   const [sampleIndex, setSampleIndex] = useState(0);
   const [chartMetric,setChartMetric]=useState<ChartMetric>('knee');
   const [chosenActivity, setActivity] = useState<ActivityChoice>('auto');
-  // Default: recognise the exercise from the analysed skeleton, segment by segment, so a recording that changes exercise
-  // follows along (display only; angles are unchanged).
+  // Only automatic review follows the classified exercise. A new live recording may include
+  // unmeasured lead-in or interruptions, and a guessed label must not hide its reference points.
+  const fromRecording = info?.origin === 'recording';
+  const markerReview = chosenActivity === 'markers';
   const cameraView = useMemo(() => session ? clipCameraView(session.samples, session.metadata.sourceWidthPx || 1, session.metadata.sourceHeightPx || 1) : 'unknown', [session]);
-  const segments = useMemo(() => session ? recogniseSegments(session.samples, session.metadata.sourceWidthPx || 1, session.metadata.sourceHeightPx || 1, ACTIVITY_MODEL) : [], [session]);
+  const segments = useMemo(() => session && chosenActivity === 'auto' ? recogniseSegments(session.samples, session.metadata.sourceWidthPx || 1, session.metadata.sourceHeightPx || 1, ACTIVITY_MODEL) : [], [session, chosenActivity]);
   const currentSegment = segmentAt(segments, timeMs);
   const recognisedNow = currentSegment?.activity ?? null;
-  const shownExercise = chosenActivity === 'auto' ? recognisedNow : chosenActivity === 'unspecified' ? null : chosenActivity;
+  const shownExercise = chosenActivity === 'auto' ? recognisedNow : markerReview || chosenActivity === 'unspecified' ? null : chosenActivity;
   const activity: VideoActivity = recognisedView(shownExercise);
   const [frontalView,setFrontalView]=useState(true);
   const squatChecks = activity === 'squat';
@@ -153,7 +156,9 @@ export function App() {
     if (v.requestVideoFrameCallback) {
       const frame = (_: number, data: VideoFrameCallbackMetadata) => {
         if (stopped) return;
-        observePresentedFrame(v,data.mediaTime); setTimeMs(data.mediaTime * 1000); setSeeking(v.seeking);
+        observePresentedFrame(v,data.mediaTime);
+        setReviewTime({ timeMs: data.mediaTime * 1000, playbackEstimated: false });
+        setSeeking(v.seeking);
         id = v.requestVideoFrameCallback(frame);
       };
       id = v.requestVideoFrameCallback(frame);
@@ -161,14 +166,20 @@ export function App() {
     return () => { stopped = true; if (id) v.cancelVideoFrameCallback(id); task.current?.abort(); uiSeek.current?.abort(); if (url.current) URL.revokeObjectURL(url.current); };
   }, []);
 
-  async function choose(file: File | undefined) {
+  async function choose(file: File | undefined, origin: VideoOrigin = 'upload') {
     if (!file || !video.current) return;
     task.current?.abort(); uiSeek.current?.abort();
     const controller = new AbortController(); task.current = controller;
     video.current.pause();
     sourceFile.current=file; workspace?.reset();
-    setActivity('auto');setChartMetric('knee');
-    setSelection(null); setSession(null); setStale(false); setInfo(null); setError(''); setNotice(''); setBusy(false); setLoading(true); setTimeMs(0); setSeeking(true);
+    setActivity(origin === 'recording' ? 'markers' : 'auto');setChartMetric('knee');
+    if (origin === 'recording') {
+      setFrontalView(true);
+      // Never automatically start a research rerun because it was selected for the previous file.
+      setAnalysisProfile(profile => profile === 'heavy' ? 'standard' : profile);
+    }
+    setSelection(null); setSession(null); setStale(false); setInfo(null); setError(''); setNotice(''); setBusy(false); setLoading(true);
+    setReviewTime({ timeMs: 0, playbackEstimated: false }); setSeeking(true);
     if (url.current) URL.revokeObjectURL(url.current);
     url.current = null;
     try {
@@ -176,7 +187,7 @@ export function App() {
       await loadVideo(video.current, url.current, controller.signal);
       controller.signal.throwIfAborted();
       const defaultSelection=fullFrameSelection(video.current.videoWidth,video.current.videoHeight);
-      setInfo({ name: file.name, duration: video.current.duration, width: video.current.videoWidth, height: video.current.videoHeight });
+      setInfo({ name: file.name, duration: video.current.duration, width: video.current.videoWidth, height: video.current.videoHeight, origin });
       setSelection(defaultSelection);
     } catch (e) {
       if (!controller.signal.aborted) { setError(message(e)); video.current.removeAttribute('src'); video.current.load(); if (url.current) URL.revokeObjectURL(url.current); url.current = null; }
@@ -230,7 +241,9 @@ export function App() {
     try {
       const frame=await seekFrame(video.current,seconds,controller.signal, expectedMs === undefined ? {} :
         {expectedFrame:{sourceTimeMs:expectedMs,toleranceMs:1}});
-      if(!controller.signal.aborted)setTimeMs(frame.sourceTimeMs);
+      if (!controller.signal.aborted) setReviewTime({
+        timeMs: frame.sourceTimeMs, playbackEstimated: frame.timeBasis === 'seek-position-estimate',
+      });
     }
     catch(e){if(!controller.signal.aborted)setError(message(e));}
     finally{if(!controller.signal.aborted)setSeeking(false);}
@@ -239,7 +252,8 @@ export function App() {
     setSampleIndex(index);const sample=session?.samples[index];
     if(sample)void seekPlayback(replayTimeMs(sample)/1000, sample.decode.method === 'webcodecs' ? sample.sourceTimeMs : undefined);
   }
-  const exact = session && !seeking ? (matchingSample(session.samples, timeMs) ?? (video.current?.paused ? session.samples.find(s=>s.decode.timeBasis==='seek-position-estimate' && Math.abs(s.requestedTimeMs/1000-video.current!.currentTime)<=SEEK_POSITION_TOLERANCE_SECONDS):undefined)) : undefined;
+  const exact = session && !seeking ? reviewSample(session.samples, timeMs, playbackEstimated,
+    video.current?.paused ? video.current.currentTime * 1000 : undefined, SEEK_POSITION_TOLERANCE_SECONDS * 1000) : undefined;
   // Between samples (playing or paused): show the closest analyzed frame (at most half an interval away) and say so.
   // Windows follow the session's own rate, so old 5 Hz sessions still display as before (ADR-081).
   const hz = session?.samplingHz && session.samplingHz > 0 ? session.samplingHz : SAMPLING_HZ;
@@ -282,7 +296,8 @@ export function App() {
   const showReferenceLines = frontalView && !!session && !selecting;
   const useSquatOverlay = showSquatLines && linesDrawn(frontalFrame);
   const exerciseRows = exerciseReadings(shownExercise, sample?.landmarks, sourceWidth, sourceHeight, cameraView);
-  const markerSample = showReferenceLines && (squatChecks || activity === 'sit-to-stand') && canDrawPelvis(drawn, sourceWidth, sourceHeight) ? drawn : undefined;
+  const showTeamMarkers = markerReview || squatChecks || activity === 'sit-to-stand';
+  const markerSample = showReferenceLines && showTeamMarkers && canDrawPelvis(drawn, sourceWidth, sourceHeight) ? drawn : undefined;
   const wholeFrameMarkers = session?.run?.pipeline.id !== 'roi-crop';
   const pelvisStudent = usePelvisStudent(!!markerSample && wholeFrameMarkers, pelvisModelVariant(session?.metadata.model));
   // ADR-140: where the camera stands for the whole clip (auto view, not the manual check choice) decides the pelvis drawing.
@@ -328,6 +343,13 @@ export function App() {
   /** Clinical signed flexion (ADR-100) of the displayed sample; display only, stored data keeps the interior angle. */
   const flexOf = (joint: FlexionJoint, s: 'left' | 'right', angle: AngleValue | undefined) => sample && session ? clinicalFlexion(sample.landmarks, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx, joint, s, angle) : null;
 
+  const activitySelector = <label className="compact">{fromRecording ? '動作' : '改成'}
+    <select aria-label="影片動作" aria-describedby="activity-scope" value={chosenActivity} disabled={busy} onChange={event => setActivity(event.target.value as ActivityChoice)}>
+      {fromRecording && <option value="markers">標線與膝角</option>}
+      {ACTIVITY_CHOICES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    </select>
+  </label>;
+
   return <div className="app">
     <header className="topbar"><div className="brand"><p className="eyebrow">臺大 115-1 醫學電資創意整合專題</p><h1>關節動作分析研究工作台</h1><p>影像只在這台裝置上處理，不會上傳</p></div>
       <div className="segmented" role="group" aria-label="工作模式">
@@ -341,7 +363,7 @@ export function App() {
     <main>
     {mode==='camera' && <LivePanel captureRole={captureRole} clips={sources.clips}
       onCompare={(role, recording) => { sources.assign(role, recording); setMode('compare'); }}
-      onSaveSession={remember} body={body} onBody={setBody} keep={liveKeep} model={model} side={side} onSide={setSide} disabled={busy||loading} onFullAnalysis={file=>{setMode('video');autoRun.current=true;void choose(file);}} />}
+      onSaveSession={remember} body={body} onBody={setBody} keep={liveKeep} model={model} side={side} onSide={setSide} disabled={busy||loading} onFullAnalysis={file=>{setMode('video');autoRun.current=true;void choose(file, 'recording');}} />}
     <ComparePanel active={comparing} recent={recent} notice={comparisonNotice} liveKeep={liveKeep}
       sources={sources} onRecord={showCamera} advanced={mode === 'measurements'}
       onSwitch={switchCompare}/>
@@ -365,7 +387,7 @@ export function App() {
         <p id="analysis-mode-help" className="muted small" hidden={!fastAnalysis}>快速模式可能略過短暫動作。</p>
 
         <p id="activity-scope" className="muted small" role="status">
-          {chosenActivity === 'auto'
+          {markerReview ? '錄影先看標線和膝角。可在「動作檢查」選擇動作。' : chosenActivity === 'auto'
             ? !session ? '分析後會自動辨識動作。'
               : segments.length > 1 ? `這支影片有 ${segments.length} 段不同動作，畫面會跟著目前這段切換。目前這段：${recognisedNow ? ACTIVITY_LABELS[recognisedNow] : '沒有認出特定動作'}。`
               : !recognisedNow ? '沒有認出特定動作，先顯示骨架與膝角。'
@@ -379,14 +401,9 @@ export function App() {
               <span className="segment-time">{clock(seg.startMs)}–{clock(seg.endMs)}</span> {seg.activity ? ACTIVITY_LABELS[seg.activity] : '沒有認出'}
             </button></li>)}
         </ol>}
-        {/* Correction only; the default is automatic. */}
-        <details className="fold activity-fix"><summary>判斷不對？</summary>
-          <label className="compact">改成
-            <select aria-label="影片動作" aria-describedby="activity-scope" value={chosenActivity} disabled={busy} onChange={event => setActivity(event.target.value as ActivityChoice)}>
-              {ACTIVITY_CHOICES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </label>
-        </details>
+        {!fromRecording && <details className="fold activity-fix"><summary>判斷不對？</summary>
+          {activitySelector}
+        </details>}
       </div>}
       {busy && <AnalysisProgress phase={progress.phase} done={progress.done} total={progress.total}/>}
       {error && <p role="alert" className="error">{error}</p>}{notice && <p role="status" className="notice">{notice}</p>}
@@ -407,6 +424,7 @@ export function App() {
     <section className="card" aria-labelledby="review-title" hidden={!info && !loading}>
       <div className="card-head"><h2 id="review-title">動作檢查</h2>
         <div className="toolbar">
+          {fromRecording && activitySelector}
           {info && <label className="switch"><input type="checkbox" role="switch" checked={frontalView} onChange={e=>setFrontalView(e.target.checked)} /><span>{squatChecks ? '姿勢檢查線' : '參考線'}</span></label>}
           <label className="compact">顯示側別<select value={side} onChange={e => setSide(e.target.value as typeof side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
         </div>
@@ -441,10 +459,9 @@ export function App() {
               onSeeked={() => {
                 const v = video.current;
                 if (!v) return;
-                // Paused/off-screen videos may throttle rVFC. The same completed seek target
-                // maps to the decoded frame recorded by the analysis decoder.
-                const known = session?.samples.find(s => Math.abs(replayTimeMs(s) - v.currentTime * 1000) <= 1);
-                setTimeMs(known?.sourceTimeMs ?? v.currentTime * 1000); setSeeking(false);
+                // A completed seek alone supplies a position. Only a frame callback supplies a PTS.
+                setReviewTime({ timeMs: v.currentTime * 1000, playbackEstimated: true });
+                setSeeking(false);
               }}
               onError={() => { if (info) { setError(`影片播放解碼失敗：${DECODE_HELP}`); setSession(null); } }} />
             <Overlay sample={drawn} width={sourceWidth} height={sourceHeight} side={side} diagnostic={workspace?.diagnostic ?? false} muted={showReferenceLines} />
@@ -459,7 +476,7 @@ export function App() {
         {pelvisDrawing && <p className="small muted">紫線 · {pelvisDrawing.source === 'student' ? '團隊模型估計骨盆位置' : '備用骨盆估計'}</p>}
         {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">無穩定站姿，基準線採用最直立的幾格。</p>}
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>
-        {session && <p className="muted small">{reviewTimeText(timeMs, sample, !!held)}</p>}
+        {session && <p className="muted small">{reviewTimeText(timeMs, sample, !!held, playbackEstimated)}</p>}
         {session && !selecting && <Skeleton3D sample={drawn} points={pose3d} note={calibrationNote(lift3d?.context)} pitchText={pitchLabel(session.cameraPitch)} uprightDeg={lift3d?.uprightDeg ?? null} supportDeg={lift3d?.supportDeg ?? null} farSide={farSide} farLegLength={farLegLength}>
           <label className="compact pitch-input">拍攝時手機俯角（°）<input type="number" inputMode="decimal" min={MANUAL_PITCH_RANGE.min} max={MANUAL_PITCH_RANGE.max} step={1} placeholder="未提供" disabled={session.cameraPitch?.source === 'device-orientation'}
             value={session.cameraPitch ? String(Math.round(session.cameraPitch.deg)) : ''} onChange={e => { if (!storedSession) return; const p = manualPitch(e.target.value); const { cameraPitch: _old, ...rest } = storedSession; setSession(p ? { ...rest, cameraPitch: p } : rest); }} /></label>
@@ -525,9 +542,9 @@ export function App() {
     <details className="fold usage-guide"><summary>使用說明</summary>
       <ShootingTips {...(squatChecks || !info ? {} : { ids: activity === 'sit-to-stand' ? ['side', 'oblique', 'clothing', 'frame'] : ['clothing', 'frame'] })} />
       <h3>分析與回放</h3>
-      <p>分析完成後系統會自動辨識動作，認錯時可在「判斷不對？」改。長片可用快速模式預覽。回放不會重新分析，用「逐格檢查」核對來源時間與角度，停判區間請看「分析完成摘要」。N/A 代表該筆無有效量測。</p>
+      <p>{fromRecording ? '即時錄影以原片重新分析。預設顯示標線與膝角，在「動作檢查」選擇動作或自動辨識即可切換讀值。' : '上傳後會自動辨識動作，認錯時可在「判斷不對？」改。'}長片可用快速模式預覽。回放不會重新分析，用「逐格檢查」核對來源時間與角度，停判區間請看「分析完成摘要」。N/A 代表該筆無有效量測。</p>
       <p>左右以個案身體為準。畫面 2D 彎曲在站直時約為 0°，側面可辨認方向時，負值表示朝伸展方向。接近 0° 的偏差可能來自模型。暫定屈曲 proxy 為 180° 減 2D 內角。</p>
-      {(!info || squatChecks || activity === 'sit-to-stand') && <p>紫色骨盆線與 C7、ASIS、PSIS 是模型估計位置，供深蹲與坐到站觀察；正面或斜前方拍時只標兩側 ASIS。骨盆前傾只看相對站姿的變化。</p>}
+      {(!info || showTeamMarkers) && <p>紫色骨盆線與 C7、ASIS、PSIS 是模型估計位置，供深蹲與坐到站觀察；正面或斜前方拍時只標兩側 ASIS。骨盆前傾只看相對站姿的變化。</p>}
       {squatChecks && <>
         <h3>深蹲姿勢與角度</h3>
         <p>請先站穩約 1 秒。正面紅線是站姿中線，側面紅線通過近側腳踝。淡色虛線代表基準已移動，請重新站穩。斜角的姿勢提示僅供參考。</p>
