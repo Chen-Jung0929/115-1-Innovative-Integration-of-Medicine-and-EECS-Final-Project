@@ -29,7 +29,7 @@ import { Metric } from './Metric';
 import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
 import { clampBody, pelvisAtTime, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
-import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
+import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame, pelvisViewForClip } from '../visualization/PelvisOverlay';
 import { angleModelVariant, loadAngleStudent, pelvisModelVariant, usePelvisStudent, type AngleModelVariant } from './studentAsset';
 import type { AngleStudentModel } from '../biomechanics/angleStudent';
 import { sessionModelFlexion } from '../motion/modelAngles';
@@ -258,9 +258,11 @@ export function App() {
   const markerSample = showReferenceLines && (squatChecks || activity === 'sit-to-stand') && canDrawPelvis(drawn, sourceWidth, sourceHeight) ? drawn : undefined;
   const wholeFrameMarkers = session?.run?.pipeline.id !== 'roi-crop';
   const pelvisStudent = usePelvisStudent(!!markerSample && wholeFrameMarkers, pelvisModelVariant(session?.metadata.model));
+  // ADR-140: where the camera stands for the whole clip (auto view, not the manual check choice) decides the pelvis drawing.
+  const pelvisView = useMemo(() => session ? pelvisViewForClip(session.samples, frontal.find(f => f.clipView)?.clipView) : null, [session, frontal]);
   const pelvisDrawing = markerSample && session ? pelvisPointsForFrame(markerSample,
     pelvic ? pelvisAtTime(session.samples, pelvic, timeMs, markerSample, smoothMaxGapMs(hz)) : undefined,
-    wholeFrameMarkers ? pelvisStudent : undefined, sourceWidth, sourceHeight) : null;
+    wholeFrameMarkers ? pelvisStudent : undefined, sourceWidth, sourceHeight, pelvisView) : null;
   /** ADR-112/114/115: knee/hip flexion from the team's angle model (version picked by the session's pose model): small text on side clips, the big number on other squat clips. */
   const angleVariant = session ? angleModelVariant(session.metadata.model) : null;
   const [angleStudent, setAngleStudent] = useState<{ variant: AngleModelVariant; model: AngleStudentModel } | undefined>(undefined);
@@ -411,7 +413,7 @@ export function App() {
           </div>}
         </VideoReview>
         {showSquatLines && session && !selecting && !playbackStatus?.warning && <FrontalCuePanel {...cue} />}
-        {showSquatLines && session && !selecting && linesDrawn(frontalFrame) && <FrontalLegend view={frontalFrame?.view} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={!!pelvisDrawing} />}
+        {showSquatLines && session && !selecting && linesDrawn(frontalFrame) && <FrontalLegend view={frontalFrame?.view} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />}
         {pelvisDrawing && <p className="small muted">紫線 · {pelvisDrawing.source === 'student' ? '團隊模型估計骨盆位置' : '備用骨盆估計'}</p>}
         {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">無穩定站姿，基準線採用最直立的幾格。</p>}
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>

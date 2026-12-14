@@ -8,7 +8,7 @@ import { deepEnough, type BodyPart } from '../motion/frontalCues';
 import { OBLIQUE_MIN_SHOULDER_RATIO, type FrontalFrame } from '../motion/frontalTimeline';
 import type { TrackingNotice } from '../app/plain';
 import { OBLIQUE_TIP } from '../app/shootingTips';
-import { PELVIS_COLOR, PELVIS_LEGEND } from './PelvisOverlay';
+import { PELVIS_COLOR, PELVIS_LEGEND, PELVIS_LEGEND_FRONTAL } from './PelvisOverlay';
 
 const BASE = '#ff5a36', LINE = '#ffd166', ALERT = '#ff2d55', TRUNK = '#5ab0ff', TOE = '#7cf0c0';
 /** Locked baseline the feet have left (ADR-102): kept only as a faded old position until a new standing lock. */
@@ -213,14 +213,14 @@ export function linesDrawn(frame: FrontalFrame | undefined): boolean {
 }
 
 /** Colour key for the frontal overlay. */
-export function FrontalLegend({ view, oldBaseline = false, pelvis = false }: { view: FrontalFrame['view'] | undefined; oldBaseline?: boolean; pelvis?: boolean }) {
+export function FrontalLegend({ view, oldBaseline = false, pelvis }: { view: FrontalFrame['view'] | undefined; oldBaseline?: boolean; pelvis?: 'side' | 'frontal' | undefined }) {
   const items: [string, string, boolean][] = view === 'side' ? [
     ['基準線（過腳踝點，約在外踝前方；站直時鎖定）', BASE, false], ['腳尖鉛垂線（看膝蓋有沒有超過）', TOE, true], ['軀幹（髖→肩）', TRUNK, false], ['垂直參考線／小腿', '#ffffff', true], ['超過門檻（看提示）', ALERT, false],
   ] : [
     ['基準線（站直時的身體中線）', BASE, false], ['肩線／髖關節連線', LINE, false], ['站直時的肩線／髖關節連線', '#ffffff', true],
     ['軀幹', TRUNK, true], ['腳尖鉛垂線', TOE, true], ['偏離（看提示）', ALERT, false],
   ];
-  if (pelvis) items.push([PELVIS_LEGEND, PELVIS_COLOR, true]);
+  if (pelvis) items.push([pelvis === 'frontal' ? PELVIS_LEGEND_FRONTAL : PELVIS_LEGEND, PELVIS_COLOR, true]);
   if (oldBaseline) items.splice(1, 0, ['淡色虛線：腳不在這條基準線上，暫不判斷', OLD_BASE, true]);
   return <ul className="frontal-legend" aria-label="疊圖顏色說明">{items.map(([t, c, dashed]) =>
     <li key={t}><span className="swatch" style={{ borderTopColor: c, borderTopStyle: dashed ? 'dashed' : 'solid' }} />{t}</li>)}</ul>;
