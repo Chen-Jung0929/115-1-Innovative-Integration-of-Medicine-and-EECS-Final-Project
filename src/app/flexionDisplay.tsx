@@ -10,12 +10,12 @@ const plainDeg = (v: number) => { const r = Math.round(v); return `${r < 0 ? '�
 
 export const SOURCE_SUFFIX: Record<FlexionSource, string> = { '2d': '', '3d': '（3D 估計）', model: '（模型估計）' };
 export const KNEE_NOTE: Record<FlexionSource, string> = {
-  '2d': '畫面 2D · 站直約 0°',
+  '2d': '畫面 2D · 站直約\u00a00°',
   '3d': '站直時可能高估',
   model: '相對站直的變化',
 };
 export const HIP_NOTE: Record<FlexionSource, string> = {
-  '2d': '畫面 2D · 站直約 0°',
+  '2d': '畫面 2D · 站直約\u00a00°',
   '3d': '近似值，僅供參考',
   model: '相對站直的變化',
 };

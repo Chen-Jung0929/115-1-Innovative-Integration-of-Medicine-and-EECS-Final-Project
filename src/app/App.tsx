@@ -45,10 +45,11 @@ import { VideoReview } from './VideoReview';
 import { VideoResultSummary } from './VideoResultSummary';
 import { videoResultSummary, videoTrackingMessage } from './videoResultStatus';
 import { ShootingTips } from './shootingTips';
-import { detectSquatActivity } from './activityDetect';
+import { ACTIVITY_LABELS, recogniseActivity, type RecognisedActivity } from './activityModel';
+import { ACTIVITY_MODEL } from './activityWeights';
 
 const VIDEO_ACTIVITIES = {
-  auto: '自動判斷',
+  auto: '自動辨識',
   unspecified: '只看膝角',
   squat: '深蹲',
   'sit-to-stand': '坐到站',
@@ -57,6 +58,10 @@ const VIDEO_ACTIVITIES = {
 } as const;
 type VideoActivity = keyof typeof VIDEO_ACTIVITIES;
 const KNEE_CHART_METRICS = ['knee', 'knee3d'] as const;
+/** Which readouts a recognised exercise gets: squat and sit-to-stand have their own; the rest show skeleton and knee angles. */
+function recognisedView(a: RecognisedActivity | null): VideoActivity {
+  return a === 'squat' || a === 'sit-to-stand' || a === 'push-up' ? a : a ? 'other' : 'unspecified';
+}
 
 // Fixed at build time. The public bundle has no research controls or runtime switch.
 const regression = import.meta.env.DEV && import.meta.env.MODE === 'regression';
@@ -95,8 +100,9 @@ export function App() {
   const [chartMetric,setChartMetric]=useState<ChartMetric>('knee');
   const [chosenActivity, setActivity] = useState<VideoActivity>('auto');
   // Default: decide from the analysed knee curve (a complete bend-and-return counts as a squat).
-  const detected = useMemo(() => session ? detectSquatActivity(session.samples, session.samplingHz > 0 ? session.samplingHz : SAMPLING_HZ, session.metadata.sourceWidthPx || 1, session.metadata.sourceHeightPx || 1) : null, [session]);
-  const activity: VideoActivity = chosenActivity !== 'auto' ? chosenActivity : detected?.squat ? 'squat' : 'unspecified';
+  // Default: recognise the exercise from the analysed skeleton (display only; angles are unchanged).
+  const recognised = useMemo(() => session ? recogniseActivity(session.samples, session.metadata.sourceWidthPx || 1, session.metadata.sourceHeightPx || 1, ACTIVITY_MODEL) : null, [session]);
+  const activity: VideoActivity = chosenActivity !== 'auto' ? chosenActivity : recognisedView(recognised?.activity ?? null);
   const [frontalView,setFrontalView]=useState(true);
   const squatChecks = activity === 'squat';
   const showSquatLines = squatChecks && frontalView;
@@ -332,9 +338,9 @@ export function App() {
 
         <p id="activity-scope" className="muted small" role="status">
           {chosenActivity === 'auto'
-            ? !detected ? '分析後會自動判斷動作。'
-              : detected.squat ? `自動判斷：深蹲類動作（找到 ${detected.repetitions} 次完整蹲下與站起），顯示全部角度與姿勢提示。`
-              : '不像深蹲類動作（沒有找到完整的蹲下與站起），先顯示骨架與膝角。'
+            ? !session ? '分析後會自動辨識動作。'
+              : !recognised?.activity ? '沒有認出特定動作，先顯示骨架與膝角。'
+              : `自動辨識：${ACTIVITY_LABELS[recognised.activity]}（把握度 ${Math.round(recognised.probability * 100)}%）。${recognised.activity === 'squat' ? '顯示全部角度與姿勢提示。' : recognised.activity === 'sit-to-stand' ? '顯示骨架、膝角與骨盆估計點。' : '這個動作目前只提供骨架與膝角。'}`
             : `${VIDEO_ACTIVITIES[chosenActivity]}：${squatChecks ? '骨架、角度、骨盆估計點與深蹲姿勢提示。' : activity === 'sit-to-stand' ? '骨架、膝角與骨盆估計點。' : '骨架與基本膝角。'}`}
         </p>
         {/* Correction only; the default is automatic. */}
