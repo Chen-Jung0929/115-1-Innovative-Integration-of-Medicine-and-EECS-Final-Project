@@ -175,17 +175,17 @@ export function App() {
         if (!controller.signal.aborted) setProgress({ done, total, phase });
       },{pipeline:workspace?.config ?? DEFAULT_PIPELINE,samplingHz,modelVariant,...(sourceSha256?{sourceSha256}:{})});
       controller.signal.throwIfAborted(); if(storedSession)setHistory(h=>[...h,storedSession]);setSession({...result,analysisRevision:{...result.analysisRevision,parentSessionId:storedSession?.metadata.sessionId??null}});setStale(false);
-      // Open on the first sample with a measured knee, so the first view is not an empty "N/A" frame
-      // when the clip starts before the person is in view.
-      const firstValid = Math.max(0, result.samples.findIndex(s => s.left.valid || s.right.valid));
-      setSampleIndex(firstValid);
-      if (video.current && result.samples[firstValid]) video.current.currentTime = result.samples[firstValid].requestedTimeMs / 1000;
+      // Open on the most bent knee (smallest measured 2D interior angle), not on frame 0, which is often
+      // standing or before the person is in view. Display only: no value changes.
+      const opening = deepestKneeSample(result.samples);
+      setSampleIndex(opening);
+      if (video.current && result.samples[opening]) video.current.currentTime = result.samples[opening].requestedTimeMs / 1000;
       // Bring the video and readings into view (on a phone they sit a full screen below the button).
       // Wait for the result layout to settle; scroll only when the review card is not already near the top.
       setTimeout(() => {
         const title = document.getElementById('review-title'), top = title?.getBoundingClientRect().top;
-        if (title && top !== undefined && (top < 0 || top > window.innerHeight * 0.35)) title.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 300);
+        if (title && top !== undefined && (top < 0 || top > window.innerHeight * 0.35)) window.scrollTo({ top: window.scrollY + top - 12, behavior: 'smooth' });
+      }, 600);
       setNotice(`分析完成；本次用時 ${durationLabel((performance.now()-started)/1000)}。`);
     } catch (e) { if (!controller.signal.aborted) setError(message(e)); }
     finally { if (!controller.signal.aborted) setBusy(false); }
@@ -487,6 +487,14 @@ export function App() {
     </main>
     <footer className="disclaimer">學術概念驗證。量測未經臨床驗證，不提供醫療診斷或治療建議。</footer>
   </div>;
+}
+/** Index of the sample with the smallest valid knee interior angle on either side (0 when none). */
+function deepestKneeSample(samples: readonly { left: { valid: boolean; rawAngleDeg: number | null }; right: { valid: boolean; rawAngleDeg: number | null } }[]): number {
+  let best = 0, bestAngle = Infinity;
+  samples.forEach((s, i) => {
+    for (const k of [s.left, s.right]) if (k.valid && k.rawAngleDeg !== null && k.rawAngleDeg < bestAngle) { bestAngle = k.rawAngleDeg; best = i; }
+  });
+  return best;
 }
 /** Half a sampling interval plus decoder jitter: every frame maps to its closest analyzed sample (5 Hz → 120 ms, 10 Hz → 70 ms). */
 const nearestMs = (hz: number) => 500 / hz + 20;

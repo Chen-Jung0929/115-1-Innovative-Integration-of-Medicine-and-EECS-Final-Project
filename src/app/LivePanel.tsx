@@ -53,7 +53,7 @@ export function waitStatus(ready: Ready | null): string {
   if (ready.reason === 'multiple-people') return '畫面中不只一人，請只留下受測者，才會開始量測。';
   if (ready.reason === 'not-full-body') return '還沒拍到全身：請再退後一點，讓頭到腳（至少一側膝蓋和腳踝）都入鏡。';
   if (ready.reason === 'feet-not-visible') return `${FEET_HINT}（腳尖要清楚看得到），才會開始量測。`;
-  return `站好了，請保持不動… ${(ready.heldMs / 1000).toFixed(1)} / ${hold} 秒`;
+  return `站好了，請保持不動… ${(ready.heldMs / 1000).toFixed(1)} / ${hold}\u00a0秒`;
 }
 
 /** Plain-language status for the person in front of the camera; detailed reasons stay in the export. */
@@ -488,10 +488,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   async function enableSensor() { const r = await requestOrientationPermission(); setSensor(r === 'granted' ? 'on' : r); }
 
   const live = state === 'live';
-  // On a phone the picture sits below the settings card: bring it up once the camera is on.
+  // The picture sits below the settings card (a full screen down on a phone): bring it up once the camera is on.
   useEffect(() => {
-    if (live && window.matchMedia?.('(max-width: 760px)').matches)
-      document.getElementById('live-view-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (live) document.getElementById('live-view-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [live]);
   const showReferenceLines = live && measuring && referenceLines;
   const markerSample = showReferenceLines && canDrawPelvis(sample, size.width, size.height)
