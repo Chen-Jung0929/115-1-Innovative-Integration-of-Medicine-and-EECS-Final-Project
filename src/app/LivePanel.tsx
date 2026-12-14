@@ -19,6 +19,7 @@ import { downloadFile, toCsv } from '../export/csv';
 import { Overlay } from '../visualization/Overlay';
 import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
 import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
+import { createRecordingLayer, type RecordingStyle } from '../visualization/recordingLayer';
 import { AngleChart } from '../visualization/AngleChart';
 import pkg from '../../package.json';
 import { Metric } from './Metric';
@@ -33,7 +34,7 @@ import { LIVE_TIP_IDS, ShootingTips } from './shootingTips';
 import { classifyView } from '../biomechanics/lateral';
 import { clampBody, createLiveBaseline, createPelvicTracker, nearKneeFlexion, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
-import { pelvisModelVariant, usePelvisStudent } from './studentAsset';
+import { pelvisModelVariant, usePelvisStudentStatus } from './studentAsset';
 
 type Side = 'left' | 'right' | 'both';
 type Analyzer = ReturnType<typeof createLiveAnalyzer>;
@@ -190,13 +191,22 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   }, [store, facing, mirrored, record, referenceLines]);
   const rec = useRef<{ id: string; raw: SegmentRecorder | null; skel: SegmentRecorder | null; mediaStartMs: number | null; timer: ReturnType<typeof setTimeout>; stalls: ReturnType<typeof createStallMonitor> } | null>(null);
   const pendingLink = useRef<SegmentLink | null>(null);
-  const composite = useRef<HTMLCanvasElement | null>(null);
-  const stage = useRef<HTMLDivElement>(null);
+  const composite = useRef<{
+    canvas: HTMLCanvasElement;
+    annotate: NonNullable<ReturnType<typeof createRecordingLayer>>;
+  } | null>(null);
   const latest = useRef<Sample | undefined>(undefined);
   const [state, setState] = useState<'off' | 'starting' | 'requesting' | 'live'>('off');
   const [preparing, setPreparing] = useState('');
   const [size, setSize] = useState({ width: 640, height: 360 });
   const [sample, setSample] = useState<Sample | undefined>();
+  // Start alongside Full, before the standing gate. Point estimates are not
+  // the side-only pelvic tilt measurement and don't need its view classifier.
+  const markerVariant = state === 'live' ? pelvisModelVariant(runInfo.current?.model) : 'full';
+  const wantMarkers = referenceLines && state !== 'off' && (!model || state === 'live');
+  const markers = usePelvisStudentStatus(wantMarkers, markerVariant);
+  const recordingStyle = useRef<RecordingStyle>({ side, referenceLines, student: markers.model });
+  recordingStyle.current = { side, referenceLines, student: markers.model };
   // ADR-101: experimental pelvic tilt change, side view only. Weights load when the camera first opens.
   const [pelvicWanted, setPelvicWanted] = useState(false);
   const pelvicWeights = usePelvicWeights(pelvicWanted);
@@ -260,15 +270,19 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     store.setRecordings(keepWithinBudget(store.getRecordings().map(r => r.id === id ? { ...r, ...patch } : r)));
   }
 
-  /** Records the raw camera stream and a copy with the skeleton and knee angles drawn on (not mirrored). */
+  /** Only the optional annotated copy includes the skeleton, reference lines and knee angles. */
   function startRecording(width: number, height: number) {
     if (!record || !stream.current || !canRecord()) return;
     const raw = startRecorder(stream.current);
     let skel: SegmentRecorder | null = null;
     if (recordSkeleton) {
       const c = document.createElement('canvas'); c.width = width; c.height = height;
-      composite.current = c; drawComposite();
-      skel = 'captureStream' in c ? startRecorder(c.captureStream(30), 1_000_000) : null;
+      const annotate = createRecordingLayer(width, height);
+      if (annotate && 'captureStream' in c) {
+        composite.current = { canvas: c, annotate };
+        drawComposite();
+        skel = startRecorder(c.captureStream(30), 1_000_000);
+      }
       if (!skel) composite.current = null;
     }
     if (!raw && !skel) return;
@@ -292,14 +306,15 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   }
 
   function drawComposite() {
-    const c = composite.current, v = video.current;
-    const ctx = c?.getContext('2d');
-    if (!c || !v || !ctx) return;
+    const target = composite.current, v = video.current;
+    if (!target || !v) return;
+    const c = target.canvas;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
     ctx.drawImage(v, 0, 0, c.width, c.height);
-    const overlay = stage.current?.querySelector<HTMLCanvasElement>('canvas.overlay');
-    if (overlay?.width) ctx.drawImage(overlay, 0, 0, c.width, c.height);
     const s = latest.current;
     if (!s) return;
+    target.annotate(ctx, s, recordingStyle.current);
     const w = runInfo.current?.width ?? c.width, h = runInfo.current?.height ?? c.height;
     const text = `左膝彎曲 ${showClinicalFlexion(clinicalFlexion(s.landmarks, w, h, 'knee', 'left', s.left))}　右膝彎曲 ${showClinicalFlexion(clinicalFlexion(s.landmarks, w, h, 'knee', 'right', s.right))}　${(s.sourceTimeMs / 1000).toFixed(1)} 秒`;
     const size = Math.max(14, Math.round(c.width / 40));
@@ -339,8 +354,13 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     if (a) perf.current?.frame(t, meta.presentedFrames);
     if (rec.current && rec.current.mediaStartMs === null) rec.current.mediaStartMs = t; // Recording time 0 ≈ this frame.
     rec.current?.stalls.frame(performance.now());
-    drawComposite(); // Every camera frame, so the skeleton video is as smooth as the camera.
-    if (!dueForSample(lastSampleMs.current, t)) return;
+    // Commit a new measurement (or clear a lost one) before painting this frame.
+    if (dueForSample(lastSampleMs.current, t)) measureFrame(v, c, e, a, t, meta);
+    drawComposite();
+  }
+
+  function measureFrame(v: HTMLVideoElement, c: HTMLCanvasElement, e: PoseEngine, a: Analyzer | null,
+    t: number, meta: VideoFrameCallbackMetadata) {
     const ctx = c.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(v, 0, 0, c.width, c.height); // Inference always sees the un-mirrored camera frame.
@@ -495,11 +515,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
 
   const live = state === 'live';
   const showReferenceLines = live && measuring && referenceLines;
-  const markerSample = showReferenceLines && canDrawPelvis(sample, size.width, size.height)
-    && classifyView(sample.landmarks, size.width, size.height) === 'side' ? sample : undefined;
-  const pelvisStudent = usePelvisStudent(!!markerSample, pelvisModelVariant(runInfo.current?.model));
-  const pelvisDrawing = useMemo(() => markerSample ? pelvisPointsForFrame(markerSample, undefined, pelvisStudent, size.width, size.height) : null,
-    [markerSample, pelvisStudent, size.width, size.height]);
+  const markerSample = showReferenceLines && canDrawPelvis(sample, size.width, size.height) ? sample : undefined;
+  const pelvisDrawing = useMemo(() => markerSample ? pelvisPointsForFrame(markerSample, undefined, markers.model, size.width, size.height) : null,
+    [markerSample, markers.model, size.width, size.height]);
   const pct = (s: 'left' | 'right') => { const value = analyzer.current ? coverage(analyzer.current.samples, s) : null; return value === null ? 'N/A' : `${(value * 100).toFixed(0)}%`; };
   const result = results[shown] ?? null;
   // Saved segment: the same whole-clip computation as an uploaded video, for its CSV export (side-view samples only).
@@ -579,7 +597,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         <label className="compact">顯示側別<select value={side} onChange={e => onSide(e.target.value as Side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
       </div>
       {state === 'off' && !error && !notice && <p className="muted small">
-        單人側面，全身入鏡。站穩 {(READY_POLICY.holdMs / 1000).toFixed(1)} 秒後開始量測。
+        一人全身入鏡，腳尖清楚。站穩 {(READY_POLICY.holdMs / 1000).toFixed(1)} 秒後起測。前後測請拍同一側面。
       </p>}
       {record && !canRecord() && <p role="status" className="notice">瀏覽器不支援錄影，僅能保存量測。</p>}
       {!record && <p role="status" className="notice">本次只量測，沒有原片可供比較。</p>}
@@ -592,7 +610,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {rec.current && <span className="recording-indicator">錄影中</span>}
       </p>}
       <div className="workspace"><div className="stage-col">
-        <div ref={stage} className={mirrored ? 'video-stage mirrored' : 'video-stage'}
+        <div className={mirrored ? 'video-stage mirrored' : 'video-stage'}
           style={{ '--source-ratio': size.width / size.height } as CSSProperties} hidden={state === 'off'}>
           <video ref={video} playsInline muted aria-label="即時鏡頭畫面" />
           <Overlay sample={sample} width={size.width} height={size.height} side={side} muted={showReferenceLines} />
@@ -600,7 +618,14 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           {live && measuring && startCue > 0 && <StartCue key={startCue} />}
           {markerSample && pelvisDrawing && <PelvisOverlay sample={markerSample} points={pelvisDrawing} width={size.width} height={size.height} mirrored={mirrored} />}
         </div>
-        {pelvisDrawing && <p className="small muted">紫線 · 骨盆估計位置</p>}
+        {live && referenceLines && markers.failed && <div className="actions">
+          <span role="status" className="small">團隊標線載入失敗</span>
+          <button type="button" className="secondary small" onClick={markers.retry}>重試標線</button>
+        </div>}
+        {live && referenceLines && !markers.model && !markers.failed && <p role="status" className="small muted">載入團隊標線…</p>}
+        {showReferenceLines && markers.model && sample?.tracking.accepted && !pelvisDrawing &&
+          <p className="small muted">這一格無法估計骨盆標線</p>}
+        {pelvisDrawing && <p className="small muted">紫線 · 團隊模型估計{pelvisDrawing.c7 ? ' C7、' : ' '}ASIS、PSIS</p>}
         {live && measuring && livePerf && <PerformanceDetails perf={livePerf} />}
       </div><div className="readout"><div className="group"><h3 className="group-title">
         2D 膝彎曲 · 站直約 0°
@@ -656,7 +681,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       <p>錄影從開啟到關閉鏡頭。按「停止」後，在原片旁按「設為前測」或「設為後測」。同一分頁也可直接選「本頁錄影」。比較限 {MAX_DURATION_SECONDS / 60} 分鐘、500 MB 以內的原片。</p>
       <p>影像只在本機處理，不會上傳。分頁暫存最近 {MAX_KEPT_SEGMENTS} 段量測與 {MAX_RECORDINGS} 次錄影。每次最多錄 {MAX_RECORDING_MS / 60000} 分鐘，超過約 {RECORDING_BUDGET_BYTES / 1024 / 1024} MB 會先釋放舊錄影。請在關閉或重整前下載。</p>
       <p>即時顯示 2D 膝彎曲，目標每秒 {LIVE_SAMPLING_HZ} 次。側面可辨別方向時，過伸顯示負值。左右依個案身體，鏡像只改變畫面。N/A 代表無有效量測，曲線斷開。</p>
-      <p>紫色點與骨盆線為模型估計。3D 骨架可拖曳旋轉，藍色為左側、橘色為右側。骨骼外形取自 OpenSim，僅用於顯示。手機俯角可協助修正顯示方向。研究 JSON 含原始點位和效能紀錄。</p>
+      <p>開啟「參考線」後，量測時會以紫色標出團隊模型估計的 C7、ASIS、PSIS 和骨盆線。追蹤中斷時暫停顯示。骨盆前傾變化只在側面估計。</p>
+      <p>開鏡前勾選「同時錄含骨架影片」，停止後按「看含骨架」或「下載含骨架」即可查看錄影當下的標線。錄影保留鏡頭原方向，前後測使用無標線的原片。</p>
+      <p>3D 骨架可拖曳旋轉，藍色為左側、橘色為右側。骨骼外形取自 OpenSim，僅用於顯示。手機俯角可協助修正顯示方向。研究 JSON 含原始點位和效能紀錄。</p>
     </details>
   </>;
 }

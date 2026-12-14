@@ -5,6 +5,7 @@ import { expectAlignedPicture, syntheticPose } from '../e2e/fixtures';
 import { csvRows, downloadText, mockInference, projectFull, video } from './browserFixtures';
 import { verifyVideoStatus } from './videoStatus';
 import { verifySite } from './site';
+import { classifyView } from '../src/biomechanics/lateral';
 import type { Landmark, Session } from '../src/domain/analysis';
 
 const officialLive = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
@@ -114,8 +115,16 @@ test('@smoke fast video analysis uses Full and saves its 5 Hz rate', async ({ pa
 });
 
 async function modelMarkerPose(view: 'Cam0' | 'Cam1' = 'Cam0'): Promise<Landmark[]> {
-  const poses = JSON.parse(await readFile(resolve('src/test/fixtures/pelvisStudent.synthetic.json'), 'utf8')) as { what: string; landmarks: Landmark[] }[];
+  const poses = JSON.parse(await readFile(resolve('src/test/fixtures/pelvisStudent.v5-full.synthetic.json'), 'utf8')) as { what: string; landmarks: Landmark[] }[];
   return poses.find(pose => pose.what.includes(`${view} standing`))!.landmarks;
+}
+
+async function cameraMarkerPose(view: 'Cam0' | 'Cam1') {
+  // Centre the portrait pose inside the landscape virtual camera, preserving pixel geometry.
+  const ratio = (720 / 1280) / (1280 / 720);
+  const pose = (await modelMarkerPose(view)).map(point => ({ ...point, x: .5 + (point.x - .5) * ratio, z: point.z! * ratio }));
+  expect(classifyView(pose, 1280, 720)).toBe(view === 'Cam0' ? 'side' : 'oblique');
+  return pose;
 }
 
 async function expectPainted(canvas: Locator) {
@@ -186,9 +195,7 @@ test('@smoke desktop live Full draws team markers with a mirrorable reference ov
   await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
   await page.route('**/enhancer/weights.bin', route => route.abort());
   await page.goto('./');
-  const ratio = (720 / 1280) / (1280 / 720);
-  const pose = (await modelMarkerPose()).map(point => ({ ...point, x: .5 + (point.x - .5) * ratio, z: point.z! * ratio }));
-  await mockInference(page, pose);
+  await mockInference(page, await cameraMarkerPose('Cam0'));
   await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
   await page.getByRole('button', { name: '開啟鏡頭', exact: true }).click();
   await expect(page.getByText('量測中', { exact: true })).toBeVisible({ timeout: 20_000 });
@@ -201,6 +208,71 @@ test('@smoke desktop live Full draws team markers with a mirrorable reference ov
   const session: Session = JSON.parse(await downloadText(page, /下載研究 JSON/));
   expect(session.metadata.model.assetId).toMatch(projectFull);
   expect(session.metadata.inputKind).toBe('camera');
+});
+
+test('@smoke oblique Full camera retries team markers and keeps them in the annotated recording only', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Uses Chromium’s virtual camera and video encoder');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
+  const models: string[] = [];
+  await page.route('**/student/pelvis-student-*.json', route => {
+    models.push(new URL(route.request().url()).pathname.split('/').pop()!);
+    return models.length === 1 ? route.fulfill({ status: 503 }) : route.continue();
+  });
+  await page.goto('./');
+  await mockInference(page, await cameraMarkerPose('Cam1'));
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('即時鏡頭').click();
+  await button('開啟鏡頭').click();
+  await expect(page.getByText('量測中', { exact: true })).toBeVisible({ timeout: 20_000 });
+  const stage = page.locator('.video-stage.mirrored:visible');
+  const markers = stage.locator('.pelvis-layer[data-model-source="student"]');
+  const camera = stage.locator('video');
+  const track = await camera.evaluateHandle((v: HTMLVideoElement) => (v.srcObject as MediaStream).getVideoTracks()[0]!);
+  await expectPainted(stage.locator('canvas.body-reference-layer'));
+  await expect(markers).toHaveCount(0);
+  await button('重試標線').click();
+  await expectPainted(markers);
+  await expect(page.getByText(/團隊模型估計 C7、ASIS、PSIS/)).toBeVisible();
+  const lines = page.getByRole('switch', { name: '參考線', exact: true });
+  await lines.uncheck();
+  await expect(stage.locator('canvas.reference-layer')).toHaveCount(0);
+  await lines.check();
+  await expectPainted(markers);
+  expect(models).toEqual(['pelvis-student-v5-full.json', 'pelvis-student-v5-full.json']);
+  const seconds = () => camera.evaluate((v: HTMLVideoElement) => v.currentTime);
+  const start = await seconds();
+  await expect.poll(seconds).toBeGreaterThan(start + 1.5);
+  expect(await track.evaluate(t => t.readyState)).toBe('live');
+  await button('停止').click();
+  await expect(button('下載含骨架')).toBeVisible();
+  expect(await track.evaluate(t => t.readyState)).toBe('ended');
+
+  // Decode a frame near the end of each actual recording. Chromium's
+  // synthetic green camera has no lilac pixels of its own.
+  const player = page.getByLabel('這一段的錄影', { exact: true });
+  const lilacPixels = () => player.evaluate((v: HTMLVideoElement) => {
+    if (v.seeking || v.readyState < 2 || !Number.isFinite(v.duration) || v.duration < 1) return null;
+    const at = v.duration - .5;
+    if (Math.abs(v.currentTime - at) > .1) { v.currentTime = at; return null; }
+    const canvas = document.createElement('canvas');
+    canvas.width = 640; canvas.height = 360;
+    const context = canvas.getContext('2d')!;
+    context.drawImage(v, 0, 0, 640, 360);
+    const pixels = context.getImageData(0, 36, 640, 324).data;
+    let n = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const r = pixels[i]!, g = pixels[i + 1]!, b = pixels[i + 2]!;
+      if (r > 117 && b > 151 && b - r > 13 && r - g > 5 && b - g > 29) n++;
+    }
+    return n;
+  });
+  await expect(button('看含骨架')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(lilacPixels).toBeGreaterThan(35);
+  const annotatedUrl = await player.getAttribute('src');
+  await button('看原始畫面').click();
+  await expect(player).not.toHaveAttribute('src', annotatedUrl!);
+  await expect.poll(lilacPixels).toBe(0);
 });
 
 const seatedPose = syntheticPose();
