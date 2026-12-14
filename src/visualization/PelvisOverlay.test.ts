@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { Landmark } from '../domain/analysis';
 import { parsePelvisStudent, predictStudentPoints } from '../biomechanics/pelvisStudent';
 import { makeSample } from '../test/fixtures';
+import { wholeVideoView } from '../motion/frontalTimeline';
 import { createPelvisViewHold, pelvisPointsForFrame, pelvisViewForClip } from './PelvisOverlay';
 
 type Vector = { what: string; W: number; H: number; landmarks: Landmark[] };
@@ -46,6 +47,17 @@ describe('pelvis drawing by camera position (ADR-140)', () => {
     expect(pelvisViewForClip(s, 'side')).toBe('side');
     expect(pelvisViewForClip(s, 'frontal')).toBe('frontal');
     expect(pelvisViewForClip(s, null)).toBeNull();
+  });
+  it('uses each frame when a recorded clip has no majority view, including explicit null from review', () => {
+    const standing = ['Cam0', 'Cam1', 'Cam2'].map(cam => vectors.find(v => v.what.includes(cam + ' standing'))!);
+    const samples = standing.map((v, sampleIndex) => makeSample({ sampleIndex, landmarks: v.landmarks }));
+    const { W, H } = standing[0]!;
+    const view = pelvisViewForClip(samples, wholeVideoView(samples, W, H));
+    expect(view).toBeNull();
+    const drawings = samples.map(s => pelvisPointsForFrame(s, undefined, model, W, H, view));
+    expect(drawings.map(p => p?.kind)).toEqual(['side', 'frontal', 'frontal']);
+    expect(drawings.map(p => !!p?.c7)).toEqual([true, false, false]);
+    expect(drawings).toEqual(samples.map(s => pelvisPointsForFrame(s, undefined, model, W, H)));
   });
   it('live frames switch between the two drawings only after the new view holds for 600 ms (ADR-142)', () => {
     const side = vectors.find(v => v.what.includes('Cam0 standing'))!;

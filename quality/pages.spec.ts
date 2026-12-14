@@ -6,6 +6,7 @@ import { csvRows, downloadText, mockInference, projectFull, video } from './brow
 import { verifyVideoStatus } from './videoStatus';
 import { verifySite } from './site';
 import { classifyView } from '../src/biomechanics/lateral';
+import { wholeVideoView } from '../src/motion/frontalTimeline';
 import type { Landmark, Session } from '../src/domain/analysis';
 
 const officialLive = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
@@ -131,6 +132,43 @@ async function expectPainted(canvas: Locator) {
   await expect.poll(() => canvas.evaluate((element: HTMLCanvasElement) =>
     element.getContext('2d')!.getImageData(0, 0, element.width, element.height).data.some((value, index) => index % 4 === 3 && value > 0))).toBe(true);
 }
+
+test('@smoke review without a majority view chooses the pelvis drawing per frame in both sizes', async ({ page }) => {
+  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
+  await page.goto('./');
+  // Only change synthetic depth. Keep image-plane landmarks fixed so tracking and the
+  // standing posture are identical while each half has a different view (ADR-140).
+  const front = await modelMarkerPose('Cam1'), rear = structuredClone(front);
+  front[11]!.world![2] = front[12]!.world![2];
+  rear[0]!.world![2] = Math.max(rear[7]!.world![2], rear[8]!.world![2]) + .03;
+  expect(classifyView(front, 180, 320)).toBe('frontal');
+  expect(classifyView(rear, 180, 320)).toBe('oblique');
+  await mockInference(page, front, [{ fromMs: 2000, untilMs: 4100, candidates: [rear] }]);
+  await page.getByLabel('影片檔：').setInputFiles(resolve('quality/fixtures/compare-portrait-red.mp4'));
+  const start = page.getByRole('button', { name: '開始分析', exact: true });
+  await expect(start).toBeEnabled();
+  await start.press('Enter');
+  await expect(page.getByRole('complementary', { name: '分析完成摘要' })).toBeVisible();
+  const activity = page.getByLabel('影片動作', { exact: true });
+  const closed = page.locator('details:not([open])').filter({ has: activity });
+  if (await closed.count()) await closed.locator('summary').first().click();
+  await activity.selectOption('sit-to-stand');
+  const session: Session = JSON.parse(await downloadText(page, /下載研究 JSON/));
+  expect(wholeVideoView(session.samples, 180, 320)).toBeNull();
+  const slider = page.getByRole('slider', { name: '已分析取樣', exact: true });
+  const markers = page.locator('canvas.pelvis-layer[data-model-source="student"]:visible');
+  const check = async (index: number, kind: RegExp) => {
+    await slider.fill(String(index));
+    await expect(markers).toHaveAttribute('aria-label', kind);
+    await expectPainted(markers);
+  };
+  await check(10, /兩側 ASIS/);
+  await page.getByRole('button', { name: '放大檢查（含疊圖）' }).click();
+  await check(30, /骨盆前後/);
+  await check(10, /兩側 ASIS/);
+  await page.keyboard.press('Escape');
+  await check(30, /骨盆前後/);
+});
 
 test('@smoke desktop video uses Full and draws team markers independently of pelvic angle weights', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
