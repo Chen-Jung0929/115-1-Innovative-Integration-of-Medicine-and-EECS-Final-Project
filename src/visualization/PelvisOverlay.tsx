@@ -86,8 +86,9 @@ export function pelvisPointsForFrame(sample: Sample, pelvis: PelvisWorld | undef
   const near = nearSide(sample.landmarks);
   const inFrame = ({ x, y }: Point) => Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= width && y >= 0 && y <= height;
   const p = student ? predictStudentPoints(student, sample.landmarks, width, height) : null;
-  // ADR-140: `view` is where the camera stands for the whole clip; without it, this frame's own view decides.
-  if ((view !== undefined ? view : frameLooksFrontal(sample, width, height) ? 'frontal' : null) === 'frontal') {
+  // Review passes null when the clip has no consensus. Treat it like an omitted
+  // view, not a side camera. A known clip view still takes priority over one frame.
+  if (view == null ? frameLooksFrontal(sample, width, height) : view === 'frontal') {
     return p && inFrame(p.ASIS_L) && inFrame(p.ASIS_R) ? { kind: 'frontal', asisLeft: p.ASIS_L, asisRight: p.ASIS_R, c7: null, source: 'student' } : null;
   }
   if (p) {

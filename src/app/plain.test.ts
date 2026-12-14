@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { plainReason, qcStatus, showAngle, showFlexion } from './plain';
+import { plainReason, qcStatus, reviewTimeText, showAngle, showFlexion } from './plain';
 describe('plain-language measurement status', () => {
   it('turns QC codes into short words but keeps the codes for the detail line', () => {
     const bad = { valid: false as const, rawAngleDeg: null, invalidReasons: ['low-confidence'] as ['low-confidence'] };
@@ -15,6 +15,23 @@ describe('plain-language measurement status', () => {
 
 import { framingHint, kneeToeNote, kneeToeValue, lockedBannerText, noticeText, trackingCause, trackingNotices, NOTICE_HOLD_MS, TRACKING_TEXT, type TrackingCause } from './plain';
 import { accepted, humanPose, makeSample } from '../test/fixtures';
+
+describe('single-clip review time', () => {
+  const presentation = makeSample({ sampleIndex: 90, sourceTimeMs: 8996, requestedTimeMs: 9000,
+    decode: { method: 'callback', timeBasis: 'presentation', sourceTimeMs: 8996, warnings: [] } });
+  const estimate = makeSample({ sampleIndex: 90, sourceTimeMs: 9000, requestedTimeMs: 9000,
+    decode: { method: 'ready-frame', timeBasis: 'seek-position-estimate', sourceTimeMs: 9000, warnings: [] } });
+  it('separates an estimated analysis timestamp from the playback frame', () => {
+    expect(reviewTimeText(8996, estimate, false)).toBe('來源影格時間：8.996 秒。對應取樣 #90（取樣約 9.000 秒）');
+    expect(reviewTimeText(9000, estimate, false)).toBe('來源影格時間：9.000 秒。對應取樣 #90（取樣時間為估計值）');
+  });
+  it('keeps the existing distinction between matched, nearby and missing samples', () => {
+    expect(reviewTimeText(8996, presentation, false)).toBe('來源影格時間：8.996 秒。對應取樣 #90');
+    expect(reviewTimeText(9030, presentation, true)).toContain('取樣 #90，相差 0.03 秒');
+    expect(reviewTimeText(9030, estimate, true)).toContain('取樣 #90 約在 9.000 秒，相差 0.03 秒');
+    expect(reviewTimeText(9100, undefined, false)).toBe('來源影格時間：9.100 秒。無對應取樣。');
+  });
+});
 import type { Landmark } from '../domain/analysis';
 import type { TrackingQuality } from '../domain/tracking';
 
