@@ -507,7 +507,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {live && cameraCount > 1 && canSwitch && <button className="secondary" onClick={() => void switchCamera()}>切換到{facing === 'user' ? '後' : '前'}鏡頭</button>}
         <label className="switch"><input type="checkbox" role="switch" checked={record} disabled={state !== 'off'} onChange={e => setRecord(e.target.checked)} /><span>錄下整段影片（開鏡頭到關鏡頭）</span></label>
         {record && <label className="switch"><input type="checkbox" role="switch" checked={recordSkeleton} disabled={state !== 'off'} onChange={e => setRecordSkeleton(e.target.checked)} /><span>同時錄含骨架影片（較耗電腦效能）</span></label>}
-        <label className="switch"><input type="checkbox" role="switch" checked={beep} onChange={e => setBeep(e.target.checked)} /><span>開始時提示音</span></label>
+        <label className="switch"><input type="checkbox" role="switch" checked={beep} onChange={e => { setBeep(e.target.checked); if (e.target.checked) primeBeep(); }} /><span>開始時提示音</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={mirrored} disabled={state !== 'off'} onChange={e => setMirrored(e.target.checked)} /><span>畫面像照鏡子</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={referenceLines} onChange={e => setReferenceLines(e.target.checked)} /><span>參考線</span></label>
         {sensor === 'off' && <button className="secondary" onClick={() => void enableSensor()}>使用手機／平板傾斜感測器（鏡頭俯角）</button>}

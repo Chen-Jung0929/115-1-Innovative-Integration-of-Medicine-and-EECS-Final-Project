@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import type { Sample } from '../domain/analysis';
 import { FRONTAL_LANDMARKS as L, frontalFrame, headPoint } from '../biomechanics/frontal';
 import { sourcePoint, type Point } from '../biomechanics/knee';
-import { FEET_HINT, footInView } from '../biomechanics/feet';
+import { FEET_HINT, feetInView, footInView } from '../biomechanics/feet';
 import { LATERAL_INDICES, SIDE_PLUMB_INDICES } from '../biomechanics/lateral';
 import { deepEnough, type BodyPart } from '../motion/frontalCues';
 import { OBLIQUE_MIN_SHOULDER_RATIO, type FrontalFrame } from '../motion/frontalTimeline';
@@ -146,6 +146,8 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
     }
     // Toe plumb lines (handout p.11): vertical through each toe up to above the knee.
     const clear = { left: footInView(sample.landmarks, 'left'), right: footInView(sample.landmarks, 'right') };
+    // Same rule as the live start: an oblique view (drawn here as approximate frontal) needs only the near foot.
+    const feetOk = feetInView(sample.landmarks, width, height).ok;
     for (const [toe, knee, part, foot] of [[L.leftToe, L.leftKnee, 'knee-left', 'left'], [L.rightToe, L.rightKnee, 'knee-right', 'right']] as const) {
       const t = clear[foot] ? pt(toe) : null, k = pt(knee);
       const c = hot.has(part) ? ALERT : TOE;
@@ -154,7 +156,7 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
       if (t) dot(t, TOE);
     }
     const lt = clear.left ? pt(L.leftToe) : null, rt = clear.right ? pt(L.rightToe) : null, lk = pt(L.leftKnee), rk = pt(L.rightKnee);
-    if (!clear.left || !clear.right) feetHint();
+    if (!feetOk) feetHint();
     if (lt && rt && lk && rk) label('腳尖線', { x: Math.max(lt.x, rt.x) + unit * 3, y: (Math.min(lk.y, rk.y) + Math.max(lt.y, rt.y)) / 2 }, hot.has('knee-left') || hot.has('knee-right') ? ALERT : TOE);
     for (const i of [L.leftShoulder, L.rightShoulder]) { const p = pt(i); if (p) dot(p, hot.has('shoulder') ? ALERT : '#fff', unit * 2); }
     for (const i of [L.leftHip, L.rightHip]) { const p = pt(i); if (p) dot(p, hot.has('pelvis') ? ALERT : '#fff', unit * 2); }

@@ -150,7 +150,7 @@ export function compareSquatSeries(before: Selection, after: Selection, metric: 
     const result = detectSquats(describe(full,metric,measurement).samples,kind as 'interior' | 'flexion',
       typeof hz === 'number' ? hz : NaN);
     if (!result.repetitions.length) throw new AlignmentError(title + '：' + result.reason,
-      describeExclusions(result.excluded).map(line => title + ' ' + line));
+      describeExclusions(result.excluded, Infinity).map(line => title + ' ' + line)); // No export exists on failure: list all.
     const repetitions = result.repetitions.map((rep,i)=>{
       const stats = describe({...selection,interval:{startMs:rep.startMs,endMs:rep.endMs}},metric,measurement);
       return { ...rep, index:i+1, peakFlexionDeg:kind==='interior' ? stats.flexionProxy?.maxDeg ?? null : stats.stats.maxDeg,
