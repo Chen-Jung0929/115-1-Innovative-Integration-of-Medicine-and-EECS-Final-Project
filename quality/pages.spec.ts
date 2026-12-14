@@ -549,7 +549,7 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
   await expect(page.getByText('前後測次數不同。', {exact:false})).toBeVisible();
   await page.getByLabel('前測查看哪一次').selectOption('3');
   await page.getByLabel('後測查看哪一次').selectOption('2');
-  await page.getByRole('button',{name:'膝彎最深',exact:true}).click();
+  await page.getByRole('button',{name:'蹲底對齊',exact:true}).click();
   await expect(scrub).toHaveValue('50');
   await expect(page.getByText(/原片 .* 秒/)).toHaveCount(0);
   await expect(page.getByText('肩線／髖關節連線',{exact:true})).toBeVisible();
@@ -571,6 +571,8 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
     expect((await scrub.boundingBox())!.y).toBeGreaterThanOrEqual(0);
   }
   const atBottom = JSON.parse(await downloadText(page, /^匯出比較 JSON$/));
+  expect(atBottom.alignment.event.name).toBe('蹲底對齊');
+  await expect(page.getByRole('img',{name:/前測與後測角度曲線/}).getByText('蹲底對齊',{exact:true})).toBeVisible();
   async function checkPausedSample(phase: number) {
     for (const [role, name] of [['before', '前測'], ['after', '後測']] as const) {
       const sample = atBottom[role].samples.find((s: { alignedTime: number }) => s.alignedTime === phase);

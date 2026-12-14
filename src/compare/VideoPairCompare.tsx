@@ -17,7 +17,7 @@ import { frontalTimeline } from '../motion/frontalTimeline';
 import { phaseClock, playbackPose, playbackRoles as roles, reviewRateFactor, type ReviewSpeed } from './pairPlayback';
 import { Overlay } from '../visualization/Overlay';
 import type { Role } from './alignment';
-import { compareSquatSeries, extent, type Report } from './report';
+import { compareSquatSeries, extent, SQUAT_ALIGNMENT_LABEL, type Report } from './report';
 import { adaptSession, metricKey } from './session';
 
 const label = { before: '前測', after: '後測' };
@@ -361,7 +361,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
             const next = Number(e.currentTarget.value) as ReviewSpeed;
             speedRef.current = next; setSpeed(next);
           }}><option value="0.25">0.25× 極慢</option><option value="0.5">0.5× 慢速</option><option value="1">1× 一般</option></select></label>
-          {[[0,'開始下蹲'],[50,'膝彎最深'],[100,'站回']].map(([p,name])=>
+          {[[0,'開始下蹲'],[50,SQUAT_ALIGNMENT_LABEL],[100,'站回']].map(([p,name])=>
             <button key={p} aria-pressed={shownPhase===p} onClick={()=>{setPlaying(false);setPhase(Number(p));}}>{name}</button>)}
           <label><input type="checkbox" checked={showLines} onChange={e=>setShowLines(e.currentTarget.checked)}/> 顯示姿勢標線</label>
         </div>
