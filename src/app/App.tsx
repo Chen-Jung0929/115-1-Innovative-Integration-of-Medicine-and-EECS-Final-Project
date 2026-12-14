@@ -47,6 +47,7 @@ import { videoResultSummary, videoTrackingMessage } from './videoResultStatus';
 import { ShootingTips } from './shootingTips';
 import { ACTIVITY_LABELS, recogniseActivity, type RecognisedActivity } from './activityModel';
 import { ACTIVITY_MODEL } from './activityWeights';
+import { exerciseReadings } from './exerciseAngles';
 
 /** Which readouts are shown. Squat and sit-to-stand have their own; other exercises show skeleton and knee angles. */
 type VideoActivity = 'unspecified' | 'squat' | 'sit-to-stand' | 'push-up' | 'other';
@@ -55,7 +56,7 @@ type ActivityChoice = 'auto' | 'unspecified' | RecognisedActivity;
 const ACTIVITY_CHOICES: [ActivityChoice, string][] = [['auto', '自動辨識'], ...Object.entries(ACTIVITY_LABELS) as [RecognisedActivity, string][], ['unspecified', '只看膝角']];
 const SCOPE_TEXT: Record<VideoActivity, string> = {
   squat: '顯示全部角度與姿勢提示。', 'sit-to-stand': '顯示骨架、膝角與骨盆估計點。',
-  'push-up': '這個動作目前只提供骨架與膝角。', other: '這個動作目前只提供骨架與膝角。', unspecified: '只顯示骨架與膝角。',
+  'push-up': '顯示骨架、膝角與這個動作的角度。', other: '顯示骨架、膝角與這個動作的角度。', unspecified: '只顯示骨架與膝角。',
 };
 const KNEE_CHART_METRICS = ['knee', 'knee3d'] as const;
 /** Which readouts a recognised exercise gets: squat and sit-to-stand have their own; the rest show skeleton and knee angles. */
@@ -257,6 +258,7 @@ export function App() {
   const sourceHeight = info?.height ?? 360;
   const showReferenceLines = frontalView && !!session && !selecting;
   const useSquatOverlay = showSquatLines && linesDrawn(frontalFrame);
+  const exerciseRows = exerciseReadings(shownExercise, sample?.landmarks, sourceWidth, sourceHeight);
   const markerSample = showReferenceLines && (squatChecks || activity === 'sit-to-stand') && canDrawPelvis(drawn, sourceWidth, sourceHeight) ? drawn : undefined;
   const wholeFrameMarkers = session?.run?.pipeline.id !== 'roi-crop';
   const pelvisStudent = usePelvisStudent(!!markerSample && wholeFrameMarkers, pelvisModelVariant(session?.metadata.model));
@@ -445,6 +447,9 @@ export function App() {
             <p>3D 骨架估計 {w === null ? 'N/A' : `${w.toFixed(1)}°`}</p></Metric>;
         })}
         </div></div>
+        {exerciseRows.length > 0 && shownExercise && <div className="group"><h3 className="group-title">{ACTIVITY_LABELS[shownExercise]}（畫面 2D 估計，尚未驗證）</h3><div className="measurements">
+          {exerciseRows.map(r => <Metric key={r.id} name={r.name} value={r.value === null ? 'N/A' : `${r.value}${r.unit}`} note={r.value === null ? (!sample ? '尚未量到' : r.note.includes('請從') ? r.note : '這一格看不清楚這個部位') : r.note}><p>{r.how}</p><p>從畫面上的骨架點直接計算，還沒有和實驗室量測比對過，只供參考。</p></Metric>)}
+        </div></div>}
         {squatChecks && <div className="group"><h3 className="group-title">深蹲姿勢（暫定）</h3><div className="posture-measurements">
         {sides.map(s => {
           const angle = sample?.posture?.final.hip[s];

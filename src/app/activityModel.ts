@@ -19,8 +19,10 @@ export const ACTIVITY_LABELS = {
 export type RecognisedActivity = keyof typeof ACTIVITY_LABELS;
 
 export interface PoseFrame { sourceTimeMs: number; landmarks?: readonly Landmark[] | null }
-export interface ActivityModel { labels: RecognisedActivity[]; mean: number[]; scale: number[]; weights: number[][]; bias: number[]; minProbability: number }
-export interface ActivityGuess { activity: RecognisedActivity | null; probability: number; probabilities: Partial<Record<RecognisedActivity, number>> }
+/** 'none' = not one of the exercises (walking, standing still, other movement); it never becomes a label. */
+export type ModelClass = RecognisedActivity | 'none';
+export interface ActivityModel { labels: ModelClass[]; mean: number[]; scale: number[]; weights: number[][]; bias: number[]; minProbability: number }
+export interface ActivityGuess { activity: RecognisedActivity | null; probability: number; probabilities: Partial<Record<RecognisedActivity | 'none', number>> }
 
 type P = { x: number; y: number };
 const mid = (a: P, b: P): P => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
@@ -106,12 +108,13 @@ const LEG_EXERCISES: readonly RecognisedActivity[] = ['squat', 'sit-to-stand', '
 /**
  * Body-mechanics guard on top of the learned scores, so arm style or camera angle cannot outvote the obvious:
  * knees bending a lot while the shoulders travel up and down by over half a torso is a leg exercise, and
- * knees and shoulders that barely move cannot be a squat or a sit-to-stand.
+ * knees and shoulders that barely move cannot be a squat or a sit-to-stand. 'none' (not an exercise) follows the same rule:
+ * a body that clearly lowers and rises with bent knees is not standing still or walking.
  */
-export function plausible(x: readonly number[], label: RecognisedActivity): boolean {
+export function plausible(x: readonly number[], label: ModelClass): boolean {
   const at = (name: string) => x[FEATURE_NAMES.indexOf(name)] ?? 0;
   const kneeRange = at('knee.p90') - at('knee.p10'), shoulderTravel = at('shoulderHeight.p90') - at('shoulderHeight.p10');
-  if (kneeRange >= 20 && shoulderTravel >= .5) return LEG_EXERCISES.includes(label);
+  if (kneeRange >= 20 && shoulderTravel >= .5) return label !== 'none' && LEG_EXERCISES.includes(label);
   if (kneeRange < 12 && shoulderTravel < .4) return label !== 'squat' && label !== 'sit-to-stand';
   return true;
 }
@@ -121,9 +124,10 @@ export function classifyFeatures(x: readonly number[], model: ActivityModel): Ac
   const m = Math.max(...z), e = z.map((v, k) => plausible(x, model.labels[k]!) ? Math.exp(v - m) : 0), sum = e.reduce((a, b) => a + b, 0) || 1;
   const probs = e.map(v => v / sum);
   let best = 0; probs.forEach((p, k) => { if (p > probs[best]!) best = k; });
-  const probabilities: Partial<Record<RecognisedActivity, number>> = {};
+  const probabilities: Partial<Record<ModelClass, number>> = {};
   model.labels.forEach((label, k) => { probabilities[label] = probs[k]!; });
-  return { activity: probs[best]! >= model.minProbability ? model.labels[best]! : null, probability: probs[best]!, probabilities };
+  const top = model.labels[best]!;
+  return { activity: top !== 'none' && probs[best]! >= model.minProbability ? top : null, probability: probs[best]!, probabilities };
 }
 
 export function recogniseActivity(frames: readonly PoseFrame[], w: number, h: number, model: ActivityModel): ActivityGuess | null {
