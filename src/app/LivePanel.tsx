@@ -18,7 +18,7 @@ import { clinicalFlexion } from '../biomechanics/clinicalFlexion';
 import { downloadFile, toCsv } from '../export/csv';
 import { Overlay } from '../visualization/Overlay';
 import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
-import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
+import { canDrawPelvis, createPelvisViewHold, PELVIS_LEGEND_FRONTAL, PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
 import { createRecordingLayer, type RecordingStyle } from '../visualization/recordingLayer';
 import { AngleChart } from '../visualization/AngleChart';
 import pkg from '../../package.json';
@@ -342,6 +342,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     if (runInfo.current) runInfo.current = { ...runInfo.current, selection, width, height };
     analyzer.current = createLiveAnalyzer(width, height, selection);
     pelvicTracker.current = null; pelvicBase.current.reset(); setLivePelvic(null); pelvicView.current = { stable: false, cand: false, since: 0 };
+    pelvisViewHold.current = createPelvisViewHold();
     segmentStart.current = performance.now(); lastSampleMs.current = null; pitchRec.current.reset();
     noticeHold.current = createNoticeHold('live', width, height); setLiveNotice(null);
     setSample(undefined); setRecent([]); setMeasuring(true); setLivePerf(null);
@@ -523,7 +524,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const live = state === 'live';
   const showReferenceLines = live && measuring && referenceLines;
   const markerSample = showReferenceLines && canDrawPelvis(sample, size.width, size.height) ? sample : undefined;
-  const pelvisDrawing = useMemo(() => markerSample ? pelvisPointsForFrame(markerSample, undefined, markers.model, size.width, size.height) : null,
+  const pelvisViewHold = useRef<ReturnType<typeof createPelvisViewHold> | null>(null);
+  pelvisViewHold.current ??= createPelvisViewHold();
+  const pelvisDrawing = useMemo(() => markerSample ? pelvisPointsForFrame(markerSample, undefined, markers.model, size.width, size.height, pelvisViewHold.current!(markerSample, size.width, size.height)) : null,
     [markerSample, markers.model, size.width, size.height]);
   const pct = (s: 'left' | 'right') => { const value = analyzer.current ? coverage(analyzer.current.samples, s) : null; return value === null ? 'N/A' : `${(value * 100).toFixed(0)}%`; };
   const result = results[shown] ?? null;
@@ -632,7 +635,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {live && referenceLines && !markers.model && !markers.failed && <p role="status" className="small muted">載入團隊標線…</p>}
         {showReferenceLines && markers.model && sample?.tracking.accepted && !pelvisDrawing &&
           <p className="small muted">這一格無法估計骨盆標線</p>}
-        {pelvisDrawing && <p className="small muted">紫線 · 團隊模型估計{pelvisDrawing.c7 ? ' C7、' : ' '}ASIS、PSIS</p>}
+        {pelvisDrawing && <p className="small muted">紫線 · 團隊模型估計{pelvisDrawing.kind === 'frontal' ? ` ${PELVIS_LEGEND_FRONTAL}` : `${pelvisDrawing.c7 ? ' C7、' : ' '}ASIS、PSIS`}</p>}
         {live && measuring && livePerf && <PerformanceDetails perf={livePerf} />}
       </div><div className="readout"><div className="group"><h3 className="group-title">
         2D 膝彎曲 · 站直約 0°
@@ -688,7 +691,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       <p>錄影從開啟到關閉鏡頭。按「停止」後，在原片旁按「設為前測」或「設為後測」。同一分頁也可直接選「本頁錄影」。比較限 {MAX_DURATION_SECONDS / 60} 分鐘、500 MB 以內的原片。</p>
       <p>影像只在本機處理，不會上傳。分頁暫存最近 {MAX_KEPT_SEGMENTS} 段量測與 {MAX_RECORDINGS} 次錄影。每次最多錄 {MAX_RECORDING_MS / 60000} 分鐘，超過約 {RECORDING_BUDGET_BYTES / 1024 / 1024} MB 會先釋放舊錄影。請在關閉或重整前下載。</p>
       <p>即時顯示 2D 膝彎曲，目標每秒 {LIVE_SAMPLING_HZ} 次。側面可辨別方向時，過伸顯示負值。左右依個案身體，鏡像只改變畫面。N/A 代表無有效量測，曲線斷開。</p>
-      <p>開啟「參考線」後，量測時會以紫色標出團隊模型估計的 C7、ASIS、PSIS 和骨盆線。追蹤中斷時暫停顯示。骨盆前傾變化只在側面估計。</p>
+      <p>開啟「參考線」後，量測時會以紫色標出團隊模型估計的 C7、ASIS、PSIS 和骨盆線；正面或斜前方拍時看不到背後，只標兩側 ASIS。追蹤中斷時暫停顯示。骨盆前傾變化只在側面估計。</p>
       <p>開鏡前勾選「同時錄含骨架影片」，停止後按「看含骨架」或「下載含骨架」即可查看錄影當下的標線。錄影保留鏡頭原方向，前後測使用無標線的原片。</p>
       <p>3D 骨架可拖曳旋轉，藍色為左側、橘色為右側。骨骼外形取自 OpenSim，僅用於顯示。手機俯角可協助修正顯示方向。研究 JSON 含原始點位和效能紀錄。</p>
     </details>

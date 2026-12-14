@@ -29,7 +29,7 @@ import { Metric } from './Metric';
 import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
 import { clampBody, pelvisAtTime, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
-import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
+import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame, pelvisViewForClip } from '../visualization/PelvisOverlay';
 import { angleModelVariant, loadAngleStudent, pelvisModelVariant, usePelvisStudent, type AngleModelVariant } from './studentAsset';
 import type { AngleStudentModel } from '../biomechanics/angleStudent';
 import { sessionModelFlexion } from '../motion/modelAngles';
@@ -258,9 +258,11 @@ export function App() {
   const markerSample = showReferenceLines && (squatChecks || activity === 'sit-to-stand') && canDrawPelvis(drawn, sourceWidth, sourceHeight) ? drawn : undefined;
   const wholeFrameMarkers = session?.run?.pipeline.id !== 'roi-crop';
   const pelvisStudent = usePelvisStudent(!!markerSample && wholeFrameMarkers, pelvisModelVariant(session?.metadata.model));
+  // ADR-140: where the camera stands for the whole clip (auto view, not the manual check choice) decides the pelvis drawing.
+  const pelvisView = useMemo(() => session ? pelvisViewForClip(session.samples, frontal.find(f => f.clipView)?.clipView) : null, [session, frontal]);
   const pelvisDrawing = markerSample && session ? pelvisPointsForFrame(markerSample,
     pelvic ? pelvisAtTime(session.samples, pelvic, timeMs, markerSample, smoothMaxGapMs(hz)) : undefined,
-    wholeFrameMarkers ? pelvisStudent : undefined, sourceWidth, sourceHeight) : null;
+    wholeFrameMarkers ? pelvisStudent : undefined, sourceWidth, sourceHeight, pelvisView) : null;
   /** ADR-112/114/115: knee/hip flexion from the team's angle model (version picked by the session's pose model): small text on side clips, the big number on other squat clips. */
   const angleVariant = session ? angleModelVariant(session.metadata.model) : null;
   const [angleStudent, setAngleStudent] = useState<{ variant: AngleModelVariant; model: AngleStudentModel } | undefined>(undefined);
@@ -411,7 +413,7 @@ export function App() {
           </div>}
         </VideoReview>
         {showSquatLines && session && !selecting && !playbackStatus?.warning && <FrontalCuePanel {...cue} />}
-        {showSquatLines && session && !selecting && linesDrawn(frontalFrame) && <FrontalLegend view={frontalFrame?.view} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={!!pelvisDrawing} />}
+        {showSquatLines && session && !selecting && linesDrawn(frontalFrame) && <FrontalLegend view={frontalFrame?.view} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />}
         {pelvisDrawing && <p className="small muted">紫線 · {pelvisDrawing.source === 'student' ? '團隊模型估計骨盆位置' : '備用骨盆估計'}</p>}
         {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">無穩定站姿，基準線採用最直立的幾格。</p>}
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>
@@ -480,7 +482,7 @@ export function App() {
       <h3>分析與回放</h3>
       <p>先選動作再分析。長片可用快速模式預覽。回放不會重新分析，用「逐格檢查」核對來源時間與角度，停判區間請看「分析完成摘要」。N/A 代表該筆無有效量測。</p>
       <p>左右以個案身體為準。畫面 2D 彎曲在站直時約為 0°，側面可辨認方向時，負值表示朝伸展方向。接近 0° 的偏差可能來自模型。暫定屈曲 proxy 為 180° 減 2D 內角。</p>
-      {(!info || squatChecks || activity === 'sit-to-stand') && <p>紫色骨盆線與 C7、ASIS、PSIS 是模型估計位置，供深蹲與坐到站觀察。骨盆前傾只看相對站姿的變化。</p>}
+      {(!info || squatChecks || activity === 'sit-to-stand') && <p>紫色骨盆線與 C7、ASIS、PSIS 是模型估計位置，供深蹲與坐到站觀察；正面或斜前方拍時只標兩側 ASIS。骨盆前傾只看相對站姿的變化。</p>}
       {squatChecks && <>
         <h3>深蹲姿勢與角度</h3>
         <p>請先站穩約 1 秒。正面紅線是站姿中線，側面紅線通過近側腳踝。淡色虛線代表基準已移動，請重新站穩。斜角的姿勢提示僅供參考。</p>

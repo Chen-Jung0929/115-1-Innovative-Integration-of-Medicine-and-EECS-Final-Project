@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { Sample } from '../domain/analysis';
-import { classifyView, LATERAL_INDICES, SIDE_PLUMB_INDICES, nearSide } from '../biomechanics/lateral';
+import { classifyView, LATERAL_INDICES, SIDE_PLUMB_INDICES, nearSide, type ViewKind } from '../biomechanics/lateral';
+import { FRONTAL_LANDMARKS as FL } from '../biomechanics/frontal';
 import { sourcePoint, type Point } from '../biomechanics/knee';
 import { fitWorldToImage, project } from '../biomechanics/pelvisProjection';
 import { predictStudentPoints, type PelvisStudentModel } from '../biomechanics/pelvisStudent';
@@ -8,10 +9,19 @@ import type { PelvisWorld } from '../motion/pelvicTilt';
 
 export const PELVIS_COLOR = 'rgba(205,180,255,.9)';
 export const PELVIS_LEGEND = '骨盆前後連線（估計，看變化用）';
+/** Frontal view (ADR-140): only the two ASIS, joined, i.e. the pelvis line the PT group asked for (not the hip-joint line). */
+export const PELVIS_LEGEND_FRONTAL = '兩側 ASIS 連線（骨盆高低，估計）';
 
 /** Which model placed the drawn points (ADR-107): the point model when it can run on this frame, else the enhancer. */
 export type PelvisPointSource = 'student' | 'enhancer';
-type PelvisDrawing = { asis: Point; psis: Point; c7: Point | null; source: PelvisPointSource };
+/**
+ * `side`: near-side ASIS, PSIS (and C7) for side and oblique clips. `frontal` (ADR-140): PSIS and C7 sit on the back and
+ * cannot be seen from the front, so a frontal clip draws only the left and right ASIS. `c7` stays on both kinds so callers
+ * can ask whether C7 is drawn.
+ */
+export type PelvisDrawing =
+  | { kind: 'side'; asis: Point; psis: Point; c7: Point | null; source: PelvisPointSource }
+  | { kind: 'frontal'; asisLeft: Point; asisRight: Point; c7: null; source: 'student' };
 
 export function canDrawPelvis(sample: Sample | undefined, width: number, height: number): sample is Sample {
   if (!sample?.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return false;
@@ -19,27 +29,77 @@ export function canDrawPelvis(sample: Sample | undefined, width: number, height:
   return typeof sourcePoint(sample.landmarks, shoulder, width, height) !== 'string' && typeof sourcePoint(sample.landmarks, hip, width, height) !== 'string';
 }
 
+/** Nose nearer the camera than the ears (MediaPipe depth: smaller = nearer), from the world landmarks when present. */
+function noseTowardCamera(landmarks: readonly Sample['landmarks'][number][]): boolean | null {
+  const depth = (i: number) => { const p = landmarks[i]; const d = p?.world?.[2] ?? p?.z; return typeof d === 'number' && Number.isFinite(d) ? d : null; };
+  const nose = depth(0), le = depth(7), re = depth(8);
+  if (nose === null || le === null || re === null) return null;
+  return nose < (le + re) / 2;
+}
+
+/**
+ * ADR-140: which pelvis drawing a clip gets. Frontal clips, and oblique clips filmed from the front (the face toward the
+ * camera in most frames), get the two-ASIS drawing, since PSIS and C7 are hidden behind the body; side clips and oblique
+ * clips filmed from behind keep the near-side ASIS, PSIS and C7. Decided once for the whole clip so it never flickers.
+ */
+export function pelvisViewForClip(samples: readonly Sample[], clipView: ViewKind | null | undefined): ViewKind | null {
+  if (clipView !== 'oblique') return clipView ?? null;
+  let front = 0, back = 0;
+  for (const s of samples) {
+    if (!s.tracking.accepted) continue;
+    const t = noseTowardCamera(s.landmarks);
+    if (t === true) front++; else if (t === false) back++;
+  }
+  return front > back ? 'frontal' : 'oblique';
+}
+
+/** One frame, no whole clip: frontal, or oblique with the face toward the camera (same rule as `pelvisViewForClip`). */
+function frameLooksFrontal(sample: Sample, width: number, height: number): boolean {
+  const v = classifyView(sample.landmarks, width, height);
+  return v === 'frontal' || (v === 'oblique' && noseTowardCamera(sample.landmarks) === true);
+}
+
+/**
+ * Live camera and its annotated recording (ADR-142): there is no whole clip, so the two-ASIS vs ASIS/PSIS/C7 choice
+ * follows the frames but only switches after the new reading has held for `holdMs`, so a body near the side/oblique
+ * limit does not flip the drawing every frame. Returns the `view` to pass to `pelvisPointsForFrame`.
+ */
+export function createPelvisViewHold(holdMs = 600) {
+  let stable: boolean | null = null, cand = false, since = 0;
+  return (sample: Sample, width: number, height: number): ViewKind => {
+    const now = frameLooksFrontal(sample, width, height), t = sample.sourceTimeMs;
+    if (stable === null || t < since) { stable = cand = now; since = t; } // first frame, or a new segment restarted the clock
+    if (now !== cand) { cand = now; since = t; }
+    if (cand !== stable && t - since >= holdMs) stable = cand;
+    return stable ? 'frontal' : 'side';
+  };
+}
+
 /**
  * Near-side ASIS, PSIS (and C7 when the point model ran) in video pixels for one frame. Preferred: the team's point
  * model (ADR-107, trained on mocap markers, ≈2–3 cm off in validation). Fallback: the enhancer points projected with
  * a per-frame world → image fit (ADR-103), e.g. while the model file loads or for older sessions without z/world.
  */
-export function pelvisPointsForFrame(sample: Sample, pelvis: PelvisWorld | undefined, student: PelvisStudentModel | undefined, width: number, height: number):
-  PelvisDrawing | null {
+export function pelvisPointsForFrame(sample: Sample, pelvis: PelvisWorld | undefined, student: PelvisStudentModel | undefined, width: number, height: number,
+  view?: ViewKind | null): PelvisDrawing | null {
   if (!canDrawPelvis(sample, width, height)) return null;
   const near = nearSide(sample.landmarks);
   const inFrame = ({ x, y }: Point) => Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= width && y >= 0 && y <= height;
   const p = student ? predictStudentPoints(student, sample.landmarks, width, height) : null;
+  // ADR-140: `view` is where the camera stands for the whole clip; without it, this frame's own view decides.
+  if ((view !== undefined ? view : frameLooksFrontal(sample, width, height) ? 'frontal' : null) === 'frontal') {
+    return p && inFrame(p.ASIS_L) && inFrame(p.ASIS_R) ? { kind: 'frontal', asisLeft: p.ASIS_L, asisRight: p.ASIS_R, c7: null, source: 'student' } : null;
+  }
   if (p) {
     const asis = near === 'left' ? p.ASIS_L : p.ASIS_R;
     const psis = near === 'left' ? p.PSIS_L : p.PSIS_R;
-    if (inFrame(asis) && inFrame(psis)) return { asis, psis, c7: inFrame(p.C7) ? p.C7 : null, source: 'student' };
+    if (inFrame(asis) && inFrame(psis)) return { kind: 'side', asis, psis, c7: inFrame(p.C7) ? p.C7 : null, source: 'student' };
   }
   if (!pelvis || classifyView(sample.landmarks, width, height) !== 'side') return null;
   const A = fitWorldToImage(sample.landmarks, width, height);
   if (!A) return null;
   const asis = project(A, near === 'left' ? pelvis.LASIS : pelvis.RASIS), psis = project(A, near === 'left' ? pelvis.LPSIS : pelvis.RPSIS);
-  return inFrame(asis) && inFrame(psis) ? { asis, psis, c7: null, source: 'enhancer' } : null;
+  return inFrame(asis) && inFrame(psis) ? { kind: 'side', asis, psis, c7: null, source: 'enhancer' } : null;
 }
 
 /**
@@ -48,6 +108,7 @@ export function pelvisPointsForFrame(sample: Sample, pelvis: PelvisWorld | undef
  * enhancer's, ADR-101).
  */
 export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points: PelvisDrawing, width: number, height: number, mirrored = false) {
+  if (points.kind === 'frontal') { drawFrontal(ctx, sample, points, width, height, mirrored); return; }
   const near = nearSide(sample.landmarks);
   const display = (p: Point): Point => mirrored ? { x: width - p.x, y: p.y } : p;
   const asis = display(points.asis), psis = display(points.psis), c7 = points.c7 ? display(points.c7) : null;
@@ -152,4 +213,92 @@ export function PelvisOverlay({ sample, points, width, height, mirrored = false 
     drawPelvis(ctx, sample, points, width, height, mirrored);
   }, [sample, points, width, height, mirrored]);
   return <canvas ref={ref} width={width} height={height} className="reference-layer pelvis-layer" data-model-source={points.source} aria-label="估計的骨盆前後連線及標記點" />;
+}
+
+/**
+ * Frontal clip (ADR-140): the left and right ASIS, the dashed line between them and one 「ASIS（估計）」 label beside each
+ * point, on its outer side. PSIS and C7 are on the back and are not drawn from the front. The labels keep clear of the
+ * joint dots, the hip-joint line and the 「肩線」/「髖關節連線」/「腳尖線」/「基準線」 texts FrontalOverlay draws.
+ */
+function drawFrontal(ctx: CanvasRenderingContext2D, sample: Sample, points: Extract<PelvisDrawing, { kind: 'frontal' }>, width: number, height: number, mirrored: boolean) {
+  const display = (p: Point): Point => mirrored ? { x: width - p.x, y: p.y } : p;
+  const at = (i: number) => { const q = sourcePoint(sample.landmarks, i, width, height); return typeof q === 'string' ? null : display(q); };
+  const a = display(points.asisLeft), b = display(points.asisRight);
+  const unit = Math.max(2.5, width / 170);
+  ctx.lineCap = 'round';
+  ctx.setLineDash([unit * 2, unit * 1.6]);
+  ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = unit * 1.6; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  ctx.strokeStyle = PELVIS_COLOR; ctx.lineWidth = unit * 0.8; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  for (const p of [a, b]) {
+    ctx.setLineDash([unit * 1.4, unit * 1]); ctx.lineWidth = unit * 0.8;
+    ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.beginPath(); ctx.arc(p.x, p.y, unit * 3, 0, 2 * Math.PI); ctx.stroke();
+    ctx.strokeStyle = PELVIS_COLOR; ctx.lineWidth = unit * 0.6; ctx.beginPath(); ctx.arc(p.x, p.y, unit * 3, 0, 2 * Math.PI); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  type Box = { x: number; y: number; w: number; h: number };
+  const m = unit;
+  const overlap = (u: Box, v: Box) => Math.max(0, Math.min(u.x + u.w, v.x + v.w) + m - Math.max(u.x, v.x)) * Math.max(0, Math.min(u.y + u.h, v.y + v.h) + m - Math.max(u.y, v.y));
+  const busy: Box[] = [{ x: 0, y: 0, w: width, h: unit * 10 }]; // 「基準線」 and other texts along the top edge
+  const dotBox = (d: Point | null, r = unit * 2.5) => { if (d) busy.push({ x: d.x - r, y: d.y - r, w: r * 2, h: r * 2 }); };
+  for (const i of [FL.leftShoulder, FL.rightShoulder, FL.leftHip, FL.rightHip, FL.leftKnee, FL.rightKnee, FL.leftHeel, FL.rightHeel, FL.leftToe, FL.rightToe, FL.leftEar, FL.rightEar, FL.nose]) dotBox(at(i));
+  for (const c of [a, b]) dotBox(c, unit * 3.4);
+  // FrontalOverlay's horizontal lines run 1.6× the joint spacing, centred, with a 700-weight 5-unit label on the right end.
+  ctx.font = `700 ${Math.round(unit * 5)}px system-ui, sans-serif`;
+  const lineBand = (l: Point | null, r: Point | null, text: string) => {
+    if (!l || !r) return;
+    const cx = (l.x + r.x) / 2, cy = (l.y + r.y) / 2, half = Math.hypot(l.x - r.x, l.y - r.y) / 2 * 1.6, dy = Math.abs(l.y - r.y) * 0.8 + unit * 1.5;
+    busy.push({ x: cx - half, y: cy - dy, w: half * 2, h: dy * 2 });
+    const w = ctx.measureText(text).width, h = unit * 6.5;
+    busy.push({ x: cx + half + unit * 3, y: cy - h / 2, w: w + unit * 2, h });
+    if (mirrored) busy.push({ x: cx - half - unit * 5 - w, y: cy - h / 2, w: w + unit * 2, h }); // side unknown after mirroring
+  };
+  lineBand(at(FL.leftShoulder), at(FL.rightShoulder), '肩線');
+  lineBand(at(FL.leftHip), at(FL.rightHip), '髖關節連線');
+  const lt = at(FL.leftToe), rt = at(FL.rightToe), lk = at(FL.leftKnee), rk = at(FL.rightKnee);
+  if (lt && rt && lk && rk) { const w = ctx.measureText('腳尖線').width, h = unit * 6.5; busy.push({ x: Math.max(lt.x, rt.x) + unit * 2, y: (Math.min(lk.y, rk.y) + Math.max(lt.y, rt.y)) / 2 - h / 2, w: w + unit * 2, h }); }
+
+  const fontPx = Math.round(unit * 4.2);
+  ctx.font = `600 ${fontPx}px system-ui, sans-serif`; ctx.textBaseline = 'top';
+  const text = 'ASIS（估計）';
+  const tw = ctx.measureText(text).width;
+  const candidates = (p: Point): Box[] => {
+    const out: Box[] = [];
+    for (const r of [unit * 4, unit * 8, unit * 12]) for (let k = 0; k < 12; k++) {
+      const ang = k * Math.PI / 6, cx = p.x + Math.cos(ang) * (r + tw / 2), cy = p.y + Math.sin(ang) * (r + fontPx / 2);
+      out.push({ x: Math.max(unit, Math.min(width - tw - unit, cx - tw / 2)), y: Math.max(unit, Math.min(height - fontPx - unit, cy - fontPx / 2)), w: tw, h: fontPx });
+    }
+    return out;
+  };
+  const distTo = (box: Box, p: Point) => Math.hypot(Math.max(box.x - p.x, 0, p.x - box.x - box.w), Math.max(box.y - p.y, 0, p.y - box.y - box.h));
+  // Outer side of the body and above the point preferred: the thighs and the hip-joint line are below and between.
+  const cost = (box: Box, p: Point, out: number) => {
+    const over = busy.reduce((sum, o) => sum + overlap(box, o), 0);
+    const inner = Math.sign(box.x + box.w / 2 - p.x) === -out ? unit * 8 : 0;
+    const below = box.y > p.y ? unit * 4 : 0;
+    return over * 10 + distTo(box, p) + inner + below;
+  };
+  const [lp, rp] = a.x <= b.x ? [a, b] : [b, a];
+  const lC = candidates(lp), rC = candidates(rp);
+  let best: { l: Box; r: Box; c: number } | null = null;
+  for (const lb of lC) {
+    const lc = cost(lb, lp, -1);
+    if (best && lc >= best.c) continue;
+    for (const rb of rC) {
+      const c = lc + cost(rb, rp, 1) + overlap(lb, rb) * 100;
+      if (!best || c < best.c) best = { l: lb, r: rb, c };
+    }
+  }
+  if (!best) return;
+  const draw = (box: Box, p: Point) => {
+    if (distTo(box, p) > unit * 4.5) {
+      const tx = Math.max(box.x, Math.min(box.x + box.w, p.x)), ty = Math.max(box.y, Math.min(box.y + box.h, p.y));
+      const d = Math.hypot(tx - p.x, ty - p.y), sx = p.x + (tx - p.x) / d * unit * 3.2, sy = p.y + (ty - p.y) / d * unit * 3.2;
+      ctx.lineWidth = unit * 1.4; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(tx, ty); ctx.stroke();
+      ctx.lineWidth = unit * 0.7; ctx.strokeStyle = PELVIS_COLOR; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(tx, ty); ctx.stroke();
+    }
+    ctx.textAlign = 'left'; ctx.lineWidth = unit * 1.2; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(text, box.x, box.y);
+    ctx.fillStyle = PELVIS_COLOR; ctx.fillText(text, box.x, box.y);
+  };
+  draw(best.l, lp); draw(best.r, rp);
 }

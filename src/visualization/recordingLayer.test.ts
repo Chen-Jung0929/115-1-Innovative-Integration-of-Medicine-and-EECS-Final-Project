@@ -28,17 +28,22 @@ function recording(view = 'Cam1') {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('live annotated recording', () => {
-  it.each(['Cam0', 'Cam1', 'Cam2'])('draws all three Full labels for %s and reuses the layer between measurements', view => {
+  // ADR-140: side view draws ASIS, PSIS and C7; front and front-oblique (Cam2, Cam1) draw only both ASIS.
+  it.each([
+    ['Cam0', ['ASIS（估計）', 'C7（估計）', 'PSIS（估計）']],
+    ['Cam1', ['ASIS（估計）', 'ASIS（估計）']],
+    ['Cam2', ['ASIS（估計）', 'ASIS（估計）']],
+  ] as const)('draws the Full labels for %s and reuses the layer between measurements', (view, labels) => {
     const { sample, output, draw, context } = recording(view);
     draw(output, sample, style);
     draw(output, sample, { ...style });
     expect(output.drawImage).toHaveBeenCalledTimes(2);
     expect(context.clearRect).toHaveBeenCalledTimes(1);
-    expect(context.fillText.mock.calls.map(([text]) => text).sort()).toEqual(['ASIS（估計）', 'C7（估計）', 'PSIS（估計）']);
+    expect(context.fillText.mock.calls.map(([text]) => text).sort()).toEqual([...labels]);
   });
 
   it('updates the same sample on model arrival or toggle, with no old points on missing data', () => {
-    const { sample, output, draw, context } = recording();
+    const { sample, output, draw, context } = recording('Cam0');
     draw(output, sample, { ...style, student: undefined });
     expect(context.arc).toHaveBeenCalled();
     expect(context.fillText).not.toHaveBeenCalled();

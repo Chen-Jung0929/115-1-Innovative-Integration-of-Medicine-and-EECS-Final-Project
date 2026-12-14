@@ -233,7 +233,8 @@ test('@smoke oblique Full camera retries team markers and keeps them in the anno
   await expect(markers).toHaveCount(0);
   await button('重試標線').click();
   await expectPainted(markers);
-  await expect(page.getByText(/團隊模型估計 C7、ASIS、PSIS/)).toBeVisible();
+  // ADR-140/142: Cam1 is a front-oblique view (face toward the camera), so only both ASIS are drawn, no PSIS or C7.
+  await expect(page.getByText(/團隊模型估計 兩側 ASIS 連線/)).toBeVisible();
   const lines = page.getByRole('switch', { name: '參考線', exact: true });
   await lines.uncheck();
   await expect(stage.locator('canvas.reference-layer')).toHaveCount(0);

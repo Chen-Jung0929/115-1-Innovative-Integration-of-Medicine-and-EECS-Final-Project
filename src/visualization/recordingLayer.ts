@@ -3,7 +3,7 @@ import type { AnatomicalSide } from '../domain/measurement';
 import type { PelvisStudentModel } from '../biomechanics/pelvisStudent';
 import { drawSkeleton } from './Overlay';
 import { drawBodyReferences } from './BodyReferenceOverlay';
-import { drawPelvis, pelvisPointsForFrame } from './PelvisOverlay';
+import { createPelvisViewHold, drawPelvis, pelvisPointsForFrame } from './PelvisOverlay';
 
 export interface RecordingStyle {
   side: AnatomicalSide | 'both';
@@ -19,6 +19,7 @@ export function createRecordingLayer(width: number, height: number) {
   const ctx = layer.getContext('2d');
   if (!ctx) return null;
   let last: Sample | undefined;
+  const pelvisView = createPelvisViewHold();
   let previous: RecordingStyle | undefined;
   return (output: Pick<CanvasRenderingContext2D, 'drawImage'>, sample: Sample, style: RecordingStyle) => {
     if (!sample.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return;
@@ -34,7 +35,7 @@ export function createRecordingLayer(width: number, height: number) {
         ctx.restore();
         // Mirror the live display only. The original and its annotated copy
         // share camera coordinates and the label text must read left to right.
-        const points = pelvisPointsForFrame(sample, undefined, style.student, width, height);
+        const points = pelvisPointsForFrame(sample, undefined, style.student, width, height, pelvisView(sample, width, height));
         if (points) {
           ctx.save();
           drawPelvis(ctx, sample, points, width, height);
