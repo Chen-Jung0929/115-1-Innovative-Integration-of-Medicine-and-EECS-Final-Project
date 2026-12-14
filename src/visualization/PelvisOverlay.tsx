@@ -102,6 +102,48 @@ export function pelvisPointsForFrame(sample: Sample, pelvis: PelvisWorld | undef
   return inFrame(asis) && inFrame(psis) ? { kind: 'side', asis, psis, c7: null, source: 'enhancer' } : null;
 }
 
+/** Fit the ink, never the model positions. Keep a clear connector even on a wide camera shot. */
+function drawMarkerPair(ctx: CanvasRenderingContext2D, a: Point, b: Point, c7: Point | null, unit: number) {
+  const dx = a.x - b.x, dy = a.y - b.y, span = Math.hypot(dx, dy);
+  const radius = span < 1 ? unit : Math.min(unit * 3, span / 4);
+  const pen = Math.min(unit, radius * 1.35);
+  ctx.lineCap = 'round';
+  // Finish all dark outlines before painting the ink so neither ring erases a short line.
+  for (const outline of [true, false]) {
+    ctx.strokeStyle = outline ? 'rgba(0,0,0,.8)' : PELVIS_COLOR;
+    // Subpixel separation has no legible direction. Retain the centres and both labels.
+    if (span >= 1) {
+      const inset = radius / span;
+      ctx.setLineDash(span > unit * 12 ? [unit * 2, unit * 1.6] : []);
+      ctx.lineWidth = pen * (outline ? 1.35 : .8);
+      ctx.beginPath();
+      ctx.moveTo(b.x + dx * inset, b.y + dy * inset);
+      ctx.lineTo(a.x - dx * inset, a.y - dy * inset);
+      ctx.stroke();
+    }
+    for (const p of c7 ? [a, b, c7] : [a, b]) {
+      const r = p === c7 ? unit * 3 : radius;
+      ctx.setLineDash(r < unit * 1.5 ? [] : [unit * 1.4, unit]);
+      ctx.lineWidth = p === c7 ? unit * (outline ? .8 : .6) : pen * (outline ? 1.1 : .65);
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 2 * Math.PI); ctx.stroke();
+    }
+  }
+  ctx.setLineDash([]);
+
+  // Draw a leader to a distant label from just outside its own ring.
+  return (p: Point, tx: number, ty: number) => {
+    const d = Math.hypot(tx - p.x, ty - p.y);
+    if (d <= unit * 4.5) return;
+    const weight = p === c7 ? unit : Math.max(unit * .6, pen);
+    const offset = p === c7 ? unit * 3.2 : radius + weight;
+    ctx.beginPath();
+    ctx.moveTo(p.x + (tx - p.x) / d * offset, p.y + (ty - p.y) / d * offset);
+    ctx.lineTo(tx, ty);
+    ctx.lineWidth = weight * 1.4; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.stroke();
+    ctx.lineWidth = weight * .7; ctx.strokeStyle = PELVIS_COLOR; ctx.stroke();
+  };
+}
+
 /**
  * Drawing only (ADR-103, ADR-107): the estimated near-side ASIS and PSIS (hollow, dashed, muted), the line between them
  * and, from the point model, C7. No number is shown or derived from these points (the pelvic tilt number stays the
@@ -113,16 +155,7 @@ export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points
   const display = (p: Point): Point => mirrored ? { x: width - p.x, y: p.y } : p;
   const asis = display(points.asis), psis = display(points.psis), c7 = points.c7 ? display(points.c7) : null;
   const unit = Math.max(2.5, width / 170);
-  ctx.lineCap = 'round';
-  ctx.setLineDash([unit * 2, unit * 1.6]);
-  ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = unit * 1.6; ctx.beginPath(); ctx.moveTo(psis.x, psis.y); ctx.lineTo(asis.x, asis.y); ctx.stroke();
-  ctx.strokeStyle = PELVIS_COLOR; ctx.lineWidth = unit * 0.8; ctx.beginPath(); ctx.moveTo(psis.x, psis.y); ctx.lineTo(asis.x, asis.y); ctx.stroke();
-  for (const p of c7 ? [asis, psis, c7] : [asis, psis]) {
-    ctx.setLineDash([unit * 1.4, unit * 1]); ctx.lineWidth = unit * 0.8;
-    ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.beginPath(); ctx.arc(p.x, p.y, unit * 3, 0, 2 * Math.PI); ctx.stroke();
-    ctx.strokeStyle = PELVIS_COLOR; ctx.lineWidth = unit * 0.6; ctx.beginPath(); ctx.arc(p.x, p.y, unit * 3, 0, 2 * Math.PI); ctx.stroke();
-  }
-  ctx.setLineDash([]);
+  const leader = drawMarkerPair(ctx, asis, psis, c7, unit);
   ctx.font = `600 ${Math.round(unit * 4.2)}px system-ui, sans-serif`; ctx.textBaseline = 'top';
   // Label placement (ADR-105): keep clear of the side-view labels FrontalOverlay draws (700 weight, 5 units, middle
   // baseline): trunk lean beside the hip–shoulder midpoint and knee-forward beside the knee, both on the side the person faces, shoulder-vs-line centred
@@ -179,12 +212,7 @@ export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points
   }
   if (!best) return;
   const draw = (s: string, b: Box, p: Point) => {
-    if (distTo(b, p) > unit * 4.5) {
-      const tx = Math.max(b.x, Math.min(b.x + b.w, p.x)), ty = Math.max(b.y, Math.min(b.y + b.h, p.y));
-      const d = Math.hypot(tx - p.x, ty - p.y), sx = p.x + (tx - p.x) / d * unit * 3.2, sy = p.y + (ty - p.y) / d * unit * 3.2;
-      ctx.lineWidth = unit * 1.4; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(tx, ty); ctx.stroke();
-      ctx.lineWidth = unit * 0.7; ctx.strokeStyle = PELVIS_COLOR; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(tx, ty); ctx.stroke();
-    }
+    leader(p, Math.max(b.x, Math.min(b.x + b.w, p.x)), Math.max(b.y, Math.min(b.y + b.h, p.y)));
     ctx.textAlign = 'left'; ctx.lineWidth = unit * 1.2; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(s, b.x, b.y);
     ctx.fillStyle = PELVIS_COLOR; ctx.fillText(s, b.x, b.y);
   };
@@ -212,7 +240,7 @@ export function PelvisOverlay({ sample, points, width, height, mirrored = false 
     ctx.clearRect(0, 0, width, height);
     drawPelvis(ctx, sample, points, width, height, mirrored);
   }, [sample, points, width, height, mirrored]);
-  return <canvas ref={ref} width={width} height={height} className="reference-layer pelvis-layer" data-model-source={points.source} aria-label="估計的骨盆前後連線及標記點" />;
+  return <canvas ref={ref} width={width} height={height} className="reference-layer pelvis-layer" data-model-source={points.source} aria-label={points.kind === 'frontal' ? PELVIS_LEGEND_FRONTAL : '估計的骨盆前後連線及標記點'} />;
 }
 
 /**
@@ -225,16 +253,7 @@ function drawFrontal(ctx: CanvasRenderingContext2D, sample: Sample, points: Extr
   const at = (i: number) => { const q = sourcePoint(sample.landmarks, i, width, height); return typeof q === 'string' ? null : display(q); };
   const a = display(points.asisLeft), b = display(points.asisRight);
   const unit = Math.max(2.5, width / 170);
-  ctx.lineCap = 'round';
-  ctx.setLineDash([unit * 2, unit * 1.6]);
-  ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = unit * 1.6; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-  ctx.strokeStyle = PELVIS_COLOR; ctx.lineWidth = unit * 0.8; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-  for (const p of [a, b]) {
-    ctx.setLineDash([unit * 1.4, unit * 1]); ctx.lineWidth = unit * 0.8;
-    ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.beginPath(); ctx.arc(p.x, p.y, unit * 3, 0, 2 * Math.PI); ctx.stroke();
-    ctx.strokeStyle = PELVIS_COLOR; ctx.lineWidth = unit * 0.6; ctx.beginPath(); ctx.arc(p.x, p.y, unit * 3, 0, 2 * Math.PI); ctx.stroke();
-  }
-  ctx.setLineDash([]);
+  const leader = drawMarkerPair(ctx, a, b, null, unit);
 
   type Box = { x: number; y: number; w: number; h: number };
   const m = unit;
@@ -262,13 +281,30 @@ function drawFrontal(ctx: CanvasRenderingContext2D, sample: Sample, points: Extr
   ctx.font = `600 ${fontPx}px system-ui, sans-serif`; ctx.textBaseline = 'top';
   const text = 'ASIS（估計）';
   const tw = ctx.measureText(text).width;
-  const candidates = (p: Point): Box[] => {
+  const candidates = (p: Point, side: -1 | 1): Box[] => {
     const out: Box[] = [];
     for (const r of [unit * 4, unit * 8, unit * 12]) for (let k = 0; k < 12; k++) {
       const ang = k * Math.PI / 6, cx = p.x + Math.cos(ang) * (r + tw / 2), cy = p.y + Math.sin(ang) * (r + fontPx / 2);
       out.push({ x: Math.max(unit, Math.min(width - tw - unit, cx - tw / 2)), y: Math.max(unit, Math.min(height - fontPx - unit, cy - fontPx / 2)), w: tw, h: fontPx });
     }
-    return out;
+    // The two labels have identical text. Keep them on opposite sides whenever
+    // that leaves the joints and reference lines clear, including on a narrow stance.
+    const outside = out.filter(b => side < 0 ? b.x + tw <= p.x - unit : b.x >= p.x + unit);
+    const clear = (b: Box) => busy.every(o => !overlap(b, o));
+    if (outside.some(clear)) return outside;
+    // A nearby hip label can occupy the entire inner arc. Search outwards
+    // before allowing a label to cross the body or run off the screen.
+    for (let r = 4; r <= 32; r += 4) {
+      const x = p.x + side * r * unit - (side < 0 ? tw : 0);
+      if (x < unit || x + tw > width - unit) break;
+      for (const dy of [0, -5, 5, -10, 10]) {
+        const y = p.y + dy * unit - fontPx / 2;
+        if (y < unit || y + fontPx > height - unit) continue;
+        const b = { x, y, w: tw, h: fontPx };
+        if (clear(b)) outside.push(b);
+      }
+    }
+    return outside.some(clear) ? outside : out;
   };
   const distTo = (box: Box, p: Point) => Math.hypot(Math.max(box.x - p.x, 0, p.x - box.x - box.w), Math.max(box.y - p.y, 0, p.y - box.y - box.h));
   // Outer side of the body and above the point preferred: the thighs and the hip-joint line are below and between.
@@ -279,7 +315,7 @@ function drawFrontal(ctx: CanvasRenderingContext2D, sample: Sample, points: Extr
     return over * 10 + distTo(box, p) + inner + below;
   };
   const [lp, rp] = a.x <= b.x ? [a, b] : [b, a];
-  const lC = candidates(lp), rC = candidates(rp);
+  const lC = candidates(lp, -1), rC = candidates(rp, 1);
   let best: { l: Box; r: Box; c: number } | null = null;
   for (const lb of lC) {
     const lc = cost(lb, lp, -1);
@@ -291,12 +327,7 @@ function drawFrontal(ctx: CanvasRenderingContext2D, sample: Sample, points: Extr
   }
   if (!best) return;
   const draw = (box: Box, p: Point) => {
-    if (distTo(box, p) > unit * 4.5) {
-      const tx = Math.max(box.x, Math.min(box.x + box.w, p.x)), ty = Math.max(box.y, Math.min(box.y + box.h, p.y));
-      const d = Math.hypot(tx - p.x, ty - p.y), sx = p.x + (tx - p.x) / d * unit * 3.2, sy = p.y + (ty - p.y) / d * unit * 3.2;
-      ctx.lineWidth = unit * 1.4; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(tx, ty); ctx.stroke();
-      ctx.lineWidth = unit * 0.7; ctx.strokeStyle = PELVIS_COLOR; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(tx, ty); ctx.stroke();
-    }
+    leader(p, Math.max(box.x, Math.min(box.x + box.w, p.x)), Math.max(box.y, Math.min(box.y + box.h, p.y)));
     ctx.textAlign = 'left'; ctx.lineWidth = unit * 1.2; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(text, box.x, box.y);
     ctx.fillStyle = PELVIS_COLOR; ctx.fillText(text, box.x, box.y);
   };

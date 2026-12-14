@@ -18,8 +18,8 @@ import { clinicalFlexion } from '../biomechanics/clinicalFlexion';
 import { downloadFile, toCsv } from '../export/csv';
 import { Overlay } from '../visualization/Overlay';
 import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
-import { canDrawPelvis, createPelvisViewHold, PELVIS_LEGEND_FRONTAL, PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
-import { createRecordingLayer, type RecordingStyle } from '../visualization/recordingLayer';
+import { PELVIS_LEGEND_FRONTAL, PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
+import { createLiveOverlayFrames, createRecordingLayer, type LiveOverlayFrame, type RecordingStyle } from '../visualization/recordingLayer';
 import { AngleChart } from '../visualization/AngleChart';
 import pkg from '../../package.json';
 import { Metric } from './Metric';
@@ -201,11 +201,13 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     canvas: HTMLCanvasElement;
     annotate: NonNullable<ReturnType<typeof createRecordingLayer>>;
   } | null>(null);
-  const latest = useRef<Sample | undefined>(undefined);
+  const overlayFrames = useRef<ReturnType<typeof createLiveOverlayFrames> | null>(null);
+  const latest = useRef<LiveOverlayFrame | undefined>(undefined);
   const [state, setState] = useState<'off' | 'starting' | 'requesting' | 'live'>('off');
   const [preparing, setPreparing] = useState('');
   const [size, setSize] = useState({ width: 640, height: 360 });
-  const [sample, setSample] = useState<Sample | undefined>();
+  const [frame, setFrame] = useState<LiveOverlayFrame | undefined>();
+  const sample = frame?.sample;
   // Start alongside Full, before the standing gate. Point estimates are not
   // the side-only pelvic tilt measurement and don't need its view classifier.
   const markerVariant = state === 'live' ? pelvisModelVariant(runInfo.current?.model) : 'full';
@@ -318,9 +320,10 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     const ctx = c.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(v, 0, 0, c.width, c.height);
-    const s = latest.current;
-    if (!s) return;
-    target.annotate(ctx, s, recordingStyle.current);
+    const current = latest.current;
+    if (!current) return;
+    const s = current.sample;
+    target.annotate(ctx, current, recordingStyle.current);
     const w = runInfo.current?.width ?? c.width, h = runInfo.current?.height ?? c.height;
     const text = `左膝彎曲 ${showClinicalFlexion(clinicalFlexion(s.landmarks, w, h, 'knee', 'left', s.left))}　右膝彎曲 ${showClinicalFlexion(clinicalFlexion(s.landmarks, w, h, 'knee', 'right', s.right))}　${(s.sourceTimeMs / 1000).toFixed(1)} 秒`;
     const size = Math.max(14, Math.round(c.width / 40));
@@ -331,7 +334,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
 
   /** Wait hands-free for one still, full-body person before the next segment starts. */
   function enterWaiting() {
-    gate.current?.reset(); setReady(null); setSample(undefined); setRecent([]);
+    gate.current?.reset(); setReady(null); setFrame(undefined); setRecent([]);
   }
 
   /** Starts a new segment whose source time 0 is the camera media time of this frame (docs/ARCHITECTURE.md). */
@@ -342,10 +345,10 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     if (runInfo.current) runInfo.current = { ...runInfo.current, selection, width, height };
     analyzer.current = createLiveAnalyzer(width, height, selection);
     pelvicTracker.current = null; pelvicBase.current.reset(); setLivePelvic(null); pelvicView.current = { stable: false, cand: false, since: 0 };
-    pelvisViewHold.current = createPelvisViewHold();
+    overlayFrames.current = createLiveOverlayFrames(width, height);
     segmentStart.current = performance.now(); lastSampleMs.current = null; pitchRec.current.reset();
     noticeHold.current = createNoticeHold('live', width, height); setLiveNotice(null);
-    setSample(undefined); setRecent([]); setMeasuring(true); setLivePerf(null);
+    setFrame(undefined); setRecent([]); setMeasuring(true); setLivePerf(null);
     const r = rec.current;
     pendingLink.current = r && r.mediaStartMs !== null ? { recordingId: r.id, offsetMs: Math.max(0, mediaTimeMs - r.mediaStartMs) } : null;
   }
@@ -401,7 +404,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     const basis = meta.captureTime !== undefined ? 'capture-time' : 'presentation-callback';
     perf.current?.sample(next.sampleIndex, inferenceMs, performance.now() - (meta.captureTime ?? meta.presentationTime), basis);
     if (next.sampleIndex % LIVE_SAMPLING_HZ === 0) setLivePerf(perf.current?.summary() ?? null);
-    latest.current = next; setSample(next); setLiveNotice(held);
+    latest.current = overlayFrames.current!(next);
+    setFrame(latest.current); setLiveNotice(held);
     const pw = pelvicRef.current.weights;
     if (!pelvicTracker.current && pw && pw !== 'error') pelvicTracker.current = createPelvicTracker(pw, pelvicRef.current.body);
     if (pelvicTracker.current) {
@@ -498,7 +502,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
 
   function stop(message = '已停止鏡頭。') {
     opening.current?.abort();
-    endSegment(); halt(); setState('off'); setSample(undefined); setReady(null); setNotice(message);
+    endSegment(); halt(); setState('off'); setFrame(undefined); setReady(null); setNotice(message);
   }
 
   function restart() {
@@ -523,11 +527,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
 
   const live = state === 'live';
   const showReferenceLines = live && measuring && referenceLines;
-  const markerSample = showReferenceLines && canDrawPelvis(sample, size.width, size.height) ? sample : undefined;
-  const pelvisViewHold = useRef<ReturnType<typeof createPelvisViewHold> | null>(null);
-  pelvisViewHold.current ??= createPelvisViewHold();
-  const pelvisDrawing = useMemo(() => markerSample ? pelvisPointsForFrame(markerSample, undefined, markers.model, size.width, size.height, pelvisViewHold.current!(markerSample, size.width, size.height)) : null,
-    [markerSample, markers.model, size.width, size.height]);
+  const markerSample = showReferenceLines && frame?.pelvisView ? frame.sample : undefined;
+  const pelvisDrawing = useMemo(() => markerSample ? pelvisPointsForFrame(markerSample, undefined, markers.model, size.width, size.height, frame?.pelvisView) : null,
+    [markerSample, frame?.pelvisView, markers.model, size.width, size.height]);
   const pct = (s: 'left' | 'right') => { const value = analyzer.current ? coverage(analyzer.current.samples, s) : null; return value === null ? 'N/A' : `${(value * 100).toFixed(0)}%`; };
   const result = results[shown] ?? null;
   // Saved segment: the same whole-clip computation as an uploaded video, for its CSV export (side-view samples only).
@@ -655,6 +657,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         <span className="small muted">僅存本分頁，重整前請下載。</span>
       </div>
       {recordings.map((r, i) => <RecordingRow key={r.id} r={r} latest={i === 0} live={state !== 'off'}
+        measured={Object.values(store.links).some(link => link.recordingId === r.id)}
         clips={clips} captureRole={captureRole} onCompare={onCompare} onFullAnalysis={onFullAnalysis} />)}
     </section>}
     {result && <section className="card" aria-labelledby="live-saved-title"><div className="card-head"><h2 id="live-saved-title">已保存的量測段與匯出</h2>
@@ -707,8 +710,8 @@ function PerformanceDetails({ perf }: { perf: LivePerformance }) {
   </details>;
 }
 
-function RecordingRow({ r, latest, live, clips, captureRole, onCompare, onFullAnalysis }:
-  RecordingActions & { r: CameraRecording; latest: boolean; live: boolean }) {
+function RecordingRow({ r, latest, live, measured, clips, captureRole, onCompare, onFullAnalysis }:
+  RecordingActions & { r: CameraRecording; latest: boolean; live: boolean; measured: boolean }) {
   const ready = availableForComparison(r);
   const assigned = clips?.before?.recordingId === r.id ? 'before' : clips?.after?.recordingId === r.id ? 'after' : null;
   const suggested = captureRole ?? (!clips?.before ? 'before' : !clips.after ? 'after' : null);
@@ -719,6 +722,8 @@ function RecordingRow({ r, latest, live, clips, captureRole, onCompare, onFullAn
     {r.status === 'done' && !r.raw?.size && <span role="status" className="muted small">沒有可用原片，無法比較。</span>}
     {r.format && <span className="muted small">{r.format}{r.skeletonWanted === false ? ' · 只錄原始畫面' : ''}</span>}
     {advice && <p role="status" className="compare-warning recording-health">{advice}</p>}
+    {ready && !live && !measured && onFullAnalysis &&
+      <p role="status" className="small recording-health">未起測，這段沒有標線。按「單片分析」檢查原片。</p>}
     {r.raw && !ready && r.status === 'done' && r.raw.size > 0 &&
       <span className="muted small">超出比較上限，請先裁至 {MAX_DURATION_SECONDS / 60} 分鐘、500 MB 內。</span>}
     {ready && onCompare && <div className="recording-assign">
