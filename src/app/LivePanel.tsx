@@ -27,7 +27,7 @@ import { LIVE_TIP_IDS, ShootingTips } from './shootingTips';
 import { classifyView } from '../biomechanics/lateral';
 import { clampBody, createLiveBaseline, createPelvicTracker, nearKneeFlexion, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
-import { usePelvisStudent } from './studentAsset';
+import { pelvisModelVariant, usePelvisStudent } from './studentAsset';
 
 type Side = 'left' | 'right' | 'both';
 type Analyzer = ReturnType<typeof createLiveAnalyzer>;
@@ -421,7 +421,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const showReferenceLines = live && measuring && referenceLines;
   const markerSample = showReferenceLines && canDrawPelvis(sample, size.width, size.height)
     && classifyView(sample.landmarks, size.width, size.height) === 'side' ? sample : undefined;
-  const pelvisStudent = usePelvisStudent(!!markerSample);
+  const pelvisStudent = usePelvisStudent(!!markerSample, pelvisModelVariant(runInfo.current?.model));
   const pelvisDrawing = useMemo(() => markerSample ? pelvisPointsForFrame(markerSample, undefined, pelvisStudent, size.width, size.height) : null,
     [markerSample, pelvisStudent, size.width, size.height]);
   const pct = (s: 'left' | 'right') => { const value = analyzer.current ? coverage(analyzer.current.samples, s) : null; return value === null ? 'N/A' : `${(value * 100).toFixed(0)}%`; };

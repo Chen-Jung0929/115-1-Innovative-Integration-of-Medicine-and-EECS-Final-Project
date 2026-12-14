@@ -2,14 +2,19 @@ import { useEffect, useState } from 'react';
 import { parsePelvisStudent, type PelvisStudentModel } from '../biomechanics/pelvisStudent';
 import { parseAngleStudent, type AngleStudentModel } from '../biomechanics/angleStudent';
 
-/** Same-origin pelvis/C7 point model (≈160 kB, public/student), loaded once per page on first use (ADR-107). */
-let cached: Promise<PelvisStudentModel> | undefined;
-export function loadPelvisStudent(): Promise<PelvisStudentModel> {
-  cached ??= fetch(`${import.meta.env.BASE_URL}student/pelvis-student-v4.json`)
+/**
+ * Same-origin pelvis/C7 point models (≈160 kB each, public/student), loaded once per page on first use (ADR-107, ADR-120).
+ * v5: the v4 recipe trained on all 9 LabValidation people, one file per MediaPipe variant like the angle model (ADR-115),
+ * because the Heavy-trained point model read Full landmarks worse (pelvis angle off by more; see ADR-120).
+ */
+const PELVIS_FILES = { heavy: 'pelvis-student-v5-heavy.json', full: 'pelvis-student-v5-full.json' } as const;
+const cachedPelvis: Partial<Record<AngleModelVariant, Promise<PelvisStudentModel>>> = {};
+export function loadPelvisStudent(variant: AngleModelVariant): Promise<PelvisStudentModel> {
+  cachedPelvis[variant] ??= fetch(`${import.meta.env.BASE_URL}student/${PELVIS_FILES[variant]}`)
     .then(r => { if (!r.ok) throw new Error(`pelvis student ${r.status}`); return r.json() as Promise<unknown>; })
     .then(parsePelvisStudent)
-    .catch(e => { cached = undefined; throw e; });
-  return cached;
+    .catch(e => { delete cachedPelvis[variant]; throw e; });
+  return cachedPelvis[variant]!;
 }
 
 /**
@@ -42,13 +47,21 @@ export function angleModelVariant(model: { assetId?: string; assetSha256?: strin
   return /pose_landmarker_heavy/.test(id) ? 'heavy' : /pose_landmarker_full/.test(id) ? 'full' : null;
 }
 
-export function usePelvisStudent(enabled: boolean): PelvisStudentModel | undefined {
-  const [model, setModel] = useState<PelvisStudentModel>();
+/**
+ * Point model for the session's pose model: Heavy (research rerun) → Heavy-trained file, everything else → the Full-trained
+ * file (Full is the default; Lite or a self-chosen .task has no matching file and the markers are display only, as before).
+ */
+export function pelvisModelVariant(model: { assetId?: string; assetSha256?: string } | undefined): AngleModelVariant {
+  return angleModelVariant(model) ?? 'full';
+}
+
+export function usePelvisStudent(enabled: boolean, variant: AngleModelVariant): PelvisStudentModel | undefined {
+  const [loaded, setLoaded] = useState<{ variant: AngleModelVariant; model: PelvisStudentModel }>();
   useEffect(() => {
-    if (!enabled || model) return;
+    if (!enabled || loaded?.variant === variant) return;
     let cancelled = false;
-    void loadPelvisStudent().then(value => { if (!cancelled) setModel(value); }, () => {});
+    void loadPelvisStudent(variant).then(model => { if (!cancelled) setLoaded({ variant, model }); }, () => {});
     return () => { cancelled = true; };
-  }, [enabled, model]);
-  return model;
+  }, [enabled, variant, loaded]);
+  return loaded?.variant === variant ? loaded.model : undefined;
 }
