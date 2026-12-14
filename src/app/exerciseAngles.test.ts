@@ -40,3 +40,14 @@ describe('exercise-specific 2D readouts', () => {
     expect(rows.every(r => r.value === null)).toBe(true);
   });
 });
+
+describe('readout guards from review', () => {
+  it('side bend is not judged while bending forward', () => {
+    const rows = exerciseReadings('side-bend', pose({ 11: [.25, .62], 12: [.25, .38], 23: [.55, .58], 24: [.55, .5] }), 100, 100);
+    expect(rows[0]).toMatchObject({ value: null, note: '上身沒有直立（可能正在彎腰），這一格不判斷' });
+  });
+  it('upper-arm drift for curls needs a side view', () => {
+    const rows = exerciseReadings('bicep-curl', pose({ 11: [.4, .3], 12: [.7, .3], 13: [.38, .45], 14: [.72, .45], 15: [.38, .6], 16: [.72, .6], 23: [.45, .6], 24: [.65, .6] }), 100, 100);
+    expect(rows.find(r => r.id === 'arm-left')).toMatchObject({ value: null, note: '正面看不出上臂前後擺動，請從側面拍' });
+  });
+});

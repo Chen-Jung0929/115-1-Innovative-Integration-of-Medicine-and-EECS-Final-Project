@@ -44,7 +44,7 @@ export function exerciseReadings(activity: RecognisedActivity | null, landmarks:
   const trunkForward = sh && hp ? round(deg(Math.atan2(Math.abs(sh.x - hp.x), hp.y - sh.y))) : null;
   // Camera angle from the shoulder width seen against the trunk length: narrow shoulders = filmed from the side.
   const ls = joint('shoulder', 0), rs = joint('shoulder', 1), torso = sh && hp ? Math.hypot(sh.x - hp.x, sh.y - hp.y) : 0;
-  const view: 'side' | 'front' | 'unknown' = ls && rs && torso > 0 ? (Math.abs(ls.x - rs.x) < .4 * torso ? 'side' : Math.abs(ls.x - rs.x) > .6 * torso ? 'front' : 'unknown') : 'unknown';
+  const view: 'side' | 'front' | 'unknown' = ls && rs && torso > 0 ? (Math.hypot(ls.x - rs.x, ls.y - rs.y) < .4 * torso ? 'side' : Math.hypot(ls.x - rs.x, ls.y - rs.y) > .6 * torso ? 'front' : 'unknown') : 'unknown';
 
   switch (activity) {
     case 'push-up': {
@@ -60,7 +60,8 @@ export function exerciseReadings(activity: RecognisedActivity | null, landmarks:
         how: '肩、髖、踝三點的夾角，用 180° 減去。側面拍攝最準。' }];
     }
     case 'bicep-curl':
-      return [...elbowFlex, ...armRaise('上臂離開身體', '0° = 上臂貼著身體；彎舉時應盡量不動')];
+      return [...elbowFlex, ...armRaise('上臂離開身體', '0° = 上臂貼著身體；彎舉時應盡量不動').map(r => view === 'front'
+        ? { ...r, value: null, note: '正面看不出上臂前後擺動，請從側面拍' } : r)];
     case 'tricep-extension':
       return [...elbowFlex, ...armRaise('上臂上舉', '180° = 上臂直直舉過頭；伸展時應盡量不動')];
     case 'shoulder-press':
@@ -70,9 +71,11 @@ export function exerciseReadings(activity: RecognisedActivity | null, landmarks:
         note: view === 'front' ? '正面看不出前傾，請從側面拍' : '0° = 上身直立；90° = 上身水平',
         how: '兩髖中點到兩肩中點的連線和垂直線的夾角。側面拍攝最準。' }, ...elbowFlex];
     case 'side-bend': {
-      const lean = sh && hp && view !== 'side' ? deg(Math.atan2(sh.x - hp.x, hp.y - sh.y)) : null;
+      const raw = sh && hp && view !== 'side' ? deg(Math.atan2(sh.x - hp.x, hp.y - sh.y)) : null;
+      const bentOver = raw !== null && Math.abs(raw) > 60; // shoulders not above the hips: bending forward, e.g. picking up the weights
+      const lean = bentOver ? null : raw;
       return [{ id: 'side-lean', name: '上身側彎', value: lean === null ? null : Math.round(Math.abs(lean)), unit: '°',
-        note: view === 'side' ? '側面看不出側彎，請從正面拍' : lean === null || Math.abs(lean) < 2 ? '0° = 上身直立' : `往畫面${lean > 0 ? '右' : '左'}邊彎`,
+        note: view === 'side' ? '側面看不出側彎，請從正面拍' : bentOver ? '上身沒有直立（可能正在彎腰），這一格不判斷' : lean === null || Math.abs(lean) < 2 ? '0° = 上身直立' : `往畫面${lean > 0 ? '右' : '左'}邊彎`,
         how: '兩髖中點到兩肩中點的連線和垂直線的夾角。正面拍攝最準。' }];
     }
   }
