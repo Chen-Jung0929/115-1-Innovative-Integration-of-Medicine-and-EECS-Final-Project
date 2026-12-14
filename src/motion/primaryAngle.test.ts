@@ -26,6 +26,14 @@ describe('defaultChartMetric', () => {
     expect(defaultChartMetric('frontal', false)).toBe('knee');
     expect(defaultChartMetric(null, true)).toBe('knee');
   });
+  it('ADR-119: follows the big number, so model clips default to the model curve except in side view', () => {
+    for (const view of ['frontal', 'oblique', null] as const) {
+      expect(defaultChartMetric(view, true, true)).toBe('kneeModel');
+      expect(flexionSource(view, true, 10)).toBe('model');
+    }
+    expect(defaultChartMetric('side', true, true)).toBe('knee');
+    expect(defaultChartMetric('frontal', true, false)).toBe('knee3d');
+  });
 });
 
 describe('flexionSource (ADR-114, squat uploads)', () => {

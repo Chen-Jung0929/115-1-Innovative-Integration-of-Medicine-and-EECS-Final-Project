@@ -22,8 +22,13 @@ export function primarySource(view: ViewKind | null | undefined, value3d: number
   return (view === 'frontal' || view === 'oblique') && typeof value3d === 'number' && Number.isFinite(value3d) ? '3d' : '2d';
 }
 
-/** Default chart metric for a clip: the same source as the big number (3D curves for frontal/oblique clips). */
-export function defaultChartMetric(view: ViewKind | null | undefined, has3d: boolean): 'knee' | 'knee3d' {
+/**
+ * Default chart metric for a clip: the same source as the big number. ADR-119: when the angle model gives values for this
+ * clip and the view is not side (`flexionSource` = 'model'), the model's change-from-standing curve; otherwise ADR-113
+ * (3D curves for frontal/oblique clips with 3D points, else 2D).
+ */
+export function defaultChartMetric(view: ViewKind | null | undefined, has3d: boolean, modelForClip = false): 'knee' | 'knee3d' | 'kneeModel' {
+  if (modelForClip && view !== 'side') return 'kneeModel';
   return has3d && (view === 'frontal' || view === 'oblique') ? 'knee3d' : 'knee';
 }
 
