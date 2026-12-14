@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activityFeatures, classifyFeatures, FEATURE_NAMES, recogniseActivity, type ActivityModel } from './activityModel';
+import { activityFeatures, classifyFeatures, FEATURE_NAMES, plausible, recogniseActivity, type ActivityModel } from './activityModel';
 import { ACTIVITY_MODEL } from './activityWeights';
 
 describe('exercise recognition model', () => {
@@ -15,10 +15,10 @@ describe('exercise recognition model', () => {
     expect(recogniseActivity([], 100, 100, ACTIVITY_MODEL)).toBeNull();
   });
   it('returns no activity below the confidence floor', () => {
-    const flat: ActivityModel = { labels: ['squat', 'push-up'], mean: [0], scale: [1], weights: [[0], [0]], bias: [0, 0], minProbability: .6 };
+    const flat: ActivityModel = { labels: ['bicep-curl', 'push-up'], mean: [0], scale: [1], weights: [[0], [0]], bias: [0, 0], minProbability: .6 };
     expect(classifyFeatures([1], flat)).toMatchObject({ activity: null, probability: .5 });
     const sure: ActivityModel = { ...flat, bias: [3, 0] };
-    expect(classifyFeatures([1], sure).activity).toBe('squat');
+    expect(classifyFeatures([1], sure).activity).toBe('bicep-curl');
   });
   it('reads a standing person who bends the knees deeply and stands up as squat-like rather than an arm exercise', () => {
     const frames = Array.from({ length: 80 }, (_, i) => {
@@ -39,5 +39,24 @@ describe('exercise recognition model', () => {
     const legs = (g.probabilities.squat ?? 0) + (g.probabilities['sit-to-stand'] ?? 0);
     expect(legs).toBeGreaterThan(g.probabilities['bicep-curl'] ?? 0);
     expect(legs).toBeGreaterThan(g.probabilities['shoulder-press'] ?? 0);
+  });
+});
+
+describe('body-mechanics guard', () => {
+  const x = (kneeRange: number, shoulderTravel: number) => {
+    const v = new Array(FEATURE_NAMES.length).fill(0);
+    v[FEATURE_NAMES.indexOf('knee.p10')] = 170 - kneeRange; v[FEATURE_NAMES.indexOf('knee.p90')] = 170;
+    v[FEATURE_NAMES.indexOf('shoulderHeight.p10')] = 2.5 - shoulderTravel; v[FEATURE_NAMES.indexOf('shoulderHeight.p90')] = 2.5;
+    return v;
+  };
+  it('a deep knee bend with the whole body lowering is a leg exercise, whatever the arms do', () => {
+    expect(plausible(x(30, .7), 'squat')).toBe(true);
+    expect(plausible(x(30, .7), 'side-bend')).toBe(false);
+    expect(plausible(x(30, .7), 'bicep-curl')).toBe(false);
+  });
+  it('knees and shoulders that barely move are not a squat or sit-to-stand', () => {
+    expect(plausible(x(5, .2), 'squat')).toBe(false);
+    expect(plausible(x(5, .2), 'sit-to-stand')).toBe(false);
+    expect(plausible(x(5, .2), 'bicep-curl')).toBe(true);
   });
 });

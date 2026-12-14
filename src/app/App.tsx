@@ -48,15 +48,15 @@ import { ShootingTips } from './shootingTips';
 import { ACTIVITY_LABELS, recogniseActivity, type RecognisedActivity } from './activityModel';
 import { ACTIVITY_MODEL } from './activityWeights';
 
-const VIDEO_ACTIVITIES = {
-  auto: '自動辨識',
-  unspecified: '只看膝角',
-  squat: '深蹲',
-  'sit-to-stand': '坐到站',
-  'push-up': '伏地挺身',
-  other: '其他動作',
-} as const;
-type VideoActivity = keyof typeof VIDEO_ACTIVITIES;
+/** Which readouts are shown. Squat and sit-to-stand have their own; other exercises show skeleton and knee angles. */
+type VideoActivity = 'unspecified' | 'squat' | 'sit-to-stand' | 'push-up' | 'other';
+/** The correction menu: automatic by default, any recognisable exercise, or knee angles only. */
+type ActivityChoice = 'auto' | 'unspecified' | RecognisedActivity;
+const ACTIVITY_CHOICES: [ActivityChoice, string][] = [['auto', '自動辨識'], ...Object.entries(ACTIVITY_LABELS) as [RecognisedActivity, string][], ['unspecified', '只看膝角']];
+const SCOPE_TEXT: Record<VideoActivity, string> = {
+  squat: '顯示全部角度與姿勢提示。', 'sit-to-stand': '顯示骨架、膝角與骨盆估計點。',
+  'push-up': '這個動作目前只提供骨架與膝角。', other: '這個動作目前只提供骨架與膝角。', unspecified: '只顯示骨架與膝角。',
+};
 const KNEE_CHART_METRICS = ['knee', 'knee3d'] as const;
 /** Which readouts a recognised exercise gets: squat and sit-to-stand have their own; the rest show skeleton and knee angles. */
 function recognisedView(a: RecognisedActivity | null): VideoActivity {
@@ -98,11 +98,12 @@ export function App() {
   const [selection,setSelection]=useState<SubjectSelection|null>(null);
   const [sampleIndex, setSampleIndex] = useState(0);
   const [chartMetric,setChartMetric]=useState<ChartMetric>('knee');
-  const [chosenActivity, setActivity] = useState<VideoActivity>('auto');
+  const [chosenActivity, setActivity] = useState<ActivityChoice>('auto');
   // Default: decide from the analysed knee curve (a complete bend-and-return counts as a squat).
   // Default: recognise the exercise from the analysed skeleton (display only; angles are unchanged).
   const recognised = useMemo(() => session ? recogniseActivity(session.samples, session.metadata.sourceWidthPx || 1, session.metadata.sourceHeightPx || 1, ACTIVITY_MODEL) : null, [session]);
-  const activity: VideoActivity = chosenActivity !== 'auto' ? chosenActivity : recognisedView(recognised?.activity ?? null);
+  const shownExercise = chosenActivity === 'auto' ? recognised?.activity ?? null : chosenActivity === 'unspecified' ? null : chosenActivity;
+  const activity: VideoActivity = recognisedView(shownExercise);
   const [frontalView,setFrontalView]=useState(true);
   const squatChecks = activity === 'squat';
   const showSquatLines = squatChecks && frontalView;
@@ -340,14 +341,14 @@ export function App() {
           {chosenActivity === 'auto'
             ? !session ? '分析後會自動辨識動作。'
               : !recognised?.activity ? '沒有認出特定動作，先顯示骨架與膝角。'
-              : `自動辨識：${ACTIVITY_LABELS[recognised.activity]}（把握度 ${Math.round(recognised.probability * 100)}%）。${recognised.activity === 'squat' ? '顯示全部角度與姿勢提示。' : recognised.activity === 'sit-to-stand' ? '顯示骨架、膝角與骨盆估計點。' : '這個動作目前只提供骨架與膝角。'}`
-            : `${VIDEO_ACTIVITIES[chosenActivity]}：${squatChecks ? '骨架、角度、骨盆估計點與深蹲姿勢提示。' : activity === 'sit-to-stand' ? '骨架、膝角與骨盆估計點。' : '骨架與基本膝角。'}`}
+              : `看起來是${ACTIVITY_LABELS[recognised.activity]}（系統自動辨識）。${SCOPE_TEXT[activity]}`
+            : chosenActivity === 'unspecified' ? SCOPE_TEXT.unspecified : `已改為${ACTIVITY_LABELS[chosenActivity]}。${SCOPE_TEXT[activity]}`}
         </p>
         {/* Correction only; the default is automatic. */}
         <details className="fold activity-fix"><summary>判斷不對？</summary>
           <label className="compact">改成
-            <select aria-label="影片動作" aria-describedby="activity-scope" value={chosenActivity} disabled={busy} onChange={event => setActivity(event.target.value as VideoActivity)}>
-              {Object.entries(VIDEO_ACTIVITIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            <select aria-label="影片動作" aria-describedby="activity-scope" value={chosenActivity} disabled={busy} onChange={event => setActivity(event.target.value as ActivityChoice)}>
+              {ACTIVITY_CHOICES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
         </details>

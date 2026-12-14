@@ -10,7 +10,7 @@ export const ACTIVITY_LABELS = {
   squat: '深蹲',
   'sit-to-stand': '坐到站',
   'push-up': '伏地挺身',
-  'sit-up': '仰臥起坐',
+  'side-bend': '啞鈴側彎',
   'bicep-curl': '二頭彎舉',
   'shoulder-press': '肩推',
   'tricep-extension': '過頭三頭伸展',
@@ -102,9 +102,23 @@ export function activityFeatures(frames: readonly PoseFrame[], w: number, h: num
   return out.map(v => Number.isFinite(v) ? v : 0);
 }
 
+const LEG_EXERCISES: readonly RecognisedActivity[] = ['squat', 'sit-to-stand', 'push-up', 'bent-over-row'];
+/**
+ * Body-mechanics guard on top of the learned scores, so arm style or camera angle cannot outvote the obvious:
+ * knees bending a lot while the shoulders travel up and down by over half a torso is a leg exercise, and
+ * knees and shoulders that barely move cannot be a squat or a sit-to-stand.
+ */
+export function plausible(x: readonly number[], label: RecognisedActivity): boolean {
+  const at = (name: string) => x[FEATURE_NAMES.indexOf(name)] ?? 0;
+  const kneeRange = at('knee.p90') - at('knee.p10'), shoulderTravel = at('shoulderHeight.p90') - at('shoulderHeight.p10');
+  if (kneeRange >= 20 && shoulderTravel >= .5) return LEG_EXERCISES.includes(label);
+  if (kneeRange < 12 && shoulderTravel < .4) return label !== 'squat' && label !== 'sit-to-stand';
+  return true;
+}
+
 export function classifyFeatures(x: readonly number[], model: ActivityModel): ActivityGuess {
   const z = model.weights.map((row, k) => model.bias[k]! + row.reduce((acc, wkj, j) => acc + wkj * ((x[j]! - model.mean[j]!) / model.scale[j]!), 0));
-  const m = Math.max(...z), e = z.map(v => Math.exp(v - m)), sum = e.reduce((a, b) => a + b, 0);
+  const m = Math.max(...z), e = z.map((v, k) => plausible(x, model.labels[k]!) ? Math.exp(v - m) : 0), sum = e.reduce((a, b) => a + b, 0) || 1;
   const probs = e.map(v => v / sum);
   let best = 0; probs.forEach((p, k) => { if (p > probs[best]!) best = k; });
   const probabilities: Partial<Record<RecognisedActivity, number>> = {};
