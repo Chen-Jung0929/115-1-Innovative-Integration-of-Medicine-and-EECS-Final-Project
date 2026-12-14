@@ -37,18 +37,21 @@ export function hasBuiltInHeavy() {
 let fileset: ReturnType<typeof FilesetResolver.forVisionTasks> | undefined;
 
 export interface PoseEngine { detect(frame: HTMLCanvasElement | HTMLVideoElement | VideoFrame, timeMs: number): Landmark[][]; close(): void }
-export async function createPoseEngine(bytes: Uint8Array, numPoses = 1, wasmBase = `${import.meta.env.BASE_URL}mediapipe/wasm`, binaryUrl?: string): Promise<PoseEngine> {
+export async function createPoseEngine(bytes: Uint8Array, numPoses = 1, wasmBase = `${import.meta.env.BASE_URL}mediapipe/wasm`,
+  binaryUrl?: string, loaderUrl?: string): Promise<PoseEngine> {
   // Each independent VIDEO stream needs its own tracking history and timestamp clock.
   fileset ??= FilesetResolver.forVisionTasks(wasmBase).catch(() => {
     fileset = undefined;
     throw new Error(MODEL_LOAD_ERROR);
   });
   const files = await fileset;
-  const pose = await PoseLandmarker.createFromOptions(binaryUrl ? { ...files, wasmBinaryPath:binaryUrl } : files, {
+  const runtime = binaryUrl ? { ...files, wasmBinaryPath:binaryUrl, ...(loaderUrl ? {wasmLoaderPath:loaderUrl} : {}) } : files;
+  const pose = await PoseLandmarker.createFromOptions(runtime, {
     baseOptions: { modelAssetBuffer: bytes, delegate: 'CPU' }, runningMode: 'VIDEO', numPoses,
     minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
   }).catch(() => {
-    for (const [variant, cached] of cachedModels) if (cached.asset.bytes === bytes) cachedModels.delete(variant);
+    // A blocked blob URL still has the same-origin retry. Only evict if that fails too.
+    if (!binaryUrl) for (const [variant, cached] of cachedModels) if (cached.asset.bytes === bytes) cachedModels.delete(variant);
     throw new Error(MODEL_LOAD_ERROR);
   });
   return { detect: (frame, timeMs) => {

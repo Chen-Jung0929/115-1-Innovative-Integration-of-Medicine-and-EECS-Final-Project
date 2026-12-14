@@ -150,10 +150,34 @@ describe('automatic pre/post squat report', () => {
     for (const failedRole of ['before','after'] as const) {
       const pair = failedRole === 'before' ? [hole,b] as const : [b,hole] as const;
       expect(() => run(...pair)).toThrow(expect.objectContaining({
-        failedRole, details:expect.arrayContaining([expect.stringContaining('取樣跳了')]),
+        failedRole, sourceGaps:1, details:expect.arrayContaining([expect.stringContaining('取樣跳了')]),
       }));
     }
     expect(() => run(a,a)).toThrow(expect.objectContaining({failedRole:undefined}));
+  });
+  it('keeps intact repetitions from opposite ends of the two videos and separates whole-file and selection gaps', () => {
+    const partial = (id:string, missing:number[]) => {
+      const clip = fixture(id,0,0,100,[0,10]);
+      const frames = clip.data.frames.filter((_,i) => !missing.some(start => i >= start && i < start + 5));
+      return choose({ ...clip.data, frames });
+    };
+    const pre = partial('pre',[7]), post = partial('post',[25]);
+    const set = compareSquatSeries(pre,post,'knee.left');
+    expect(set.sourceGaps).toEqual({before:1,after:1});
+    expect(set.before.repetitions.map(r => r.bottomMs)).toEqual([2600]);
+    expect(set.after.repetitions.map(r => r.bottomMs)).toEqual([800]);
+    const report = set.reportFor();
+    for (const role of ['before','after'] as const) {
+      expect(report[role].stats.gaps).toBe(0);
+      expect(report[role].samples.every(s => s.valid && !s.gapBefore)).toBe(true);
+      expect(report.squatSet?.[role].excluded.filter(s => s.kind === 'tracking-gap')).toHaveLength(1);
+    }
+    expect(report.squatSet).not.toHaveProperty('sourceGaps');
+    expect(() => run(pre,partial('broken',[7,25]))).toThrow(expect.objectContaining({failedRole:'after',sourceGaps:2}));
+    const uncertain = fixture('invalid',0,0,100);
+    const frames = uncertain.data.frames.map((f,i) => i === 8
+      ? { ...f, angles:{...f.angles, 'knee.left':{ valueDeg:null, invalidReasons:['unreliable'] }} } : f);
+    expect(() => run(choose({...uncertain.data,frames}),post)).toThrow(expect.objectContaining({failedRole:'before',sourceGaps:0}));
   });
   it('automatically crops, maps both squat alignment events to 50% and preserves degree changes', () => {
     const report = run();

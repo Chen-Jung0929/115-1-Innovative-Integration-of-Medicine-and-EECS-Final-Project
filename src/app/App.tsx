@@ -13,7 +13,7 @@ import { SAMPLING_HZ, samplingHzFrom, type Session } from '../domain/analysis';
 import { MODEL_URL, LIVE_MODEL_URL, MODEL_VERSION, MODEL_LOAD_ERROR } from '../pose/mediapipe';
 import { heavyCapacity } from '../pose/sequential';
 import { joinHeavyPreload } from '../pose/heavyPreload';
-import { workerBinary } from '../pose/workerRuntime';
+import { preparePoseRuntime } from '../pose/workerRuntime';
 import { checkFile, loadVideo, seekFrame, observePresentedFrame, VIDEO_ACCEPT, DECODE_HELP, SEEK_POSITION_TOLERANCE_SECONDS } from '../input/video';
 import { analyze } from '../motion/analyze';
 import { coverage, matchingSample, nearestSample, replayTimeMs, smoothedSample } from '../motion/series';
@@ -177,7 +177,7 @@ export function App() {
       if (modelVariant === 'heavy' && !model) {
         await joinHeavyPreload(controller.signal, phase => setProgress({ done:0, total:0, phase }));
         if (heavyFile && selection.correctionSource === 'controlled-single-default' && heavyCapacity()) {
-          void workerBinary(controller.signal);
+          void preparePoseRuntime(controller.signal);
         }
       }
       const sourceSha256=sourceFile.current?await sha256File(sourceFile.current):undefined;controller.signal.throwIfAborted();

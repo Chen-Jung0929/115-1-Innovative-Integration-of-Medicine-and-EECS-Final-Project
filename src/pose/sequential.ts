@@ -1,6 +1,6 @@
 import type { DetectionFrame, VideoJob, VideoReply } from './videoJob';
 import { HEAVY_SHA256 } from './heavyCache';
-import { workerBinary, workerWasmBase } from './workerRuntime';
+import { preparePoseRuntime, workerWasmBase } from './workerRuntime';
 
 export type WorkerMode = 'auto' | 'require' | 'off';
 export class WorkerUnavailable extends Error {
@@ -70,17 +70,20 @@ export function collectDetections(
   });
 }
 
+// Loading the constructor does not create a Worker or start a VIDEO graph.
+export const loadHeavyWorker = () => import('./heavy.worker?worker&inline');
+
 export async function detectSequentially(
   grid: VideoJob['grid'], model: Uint8Array, signal: AbortSignal, report: (done: number) => void,
 ): Promise<SequentialResult> {
   // The production worker is a same-page blob and inherits the page's network policy.
-  // Load this chunk only for an actual Heavy run, never on camera or initial page load.
+  // Only explicit Heavy preparation or analysis loads this chunk.
   signal.throwIfAborted();
   try {
-    const [{ default: HeavyWorker }, wasm] = await Promise.all([import('./heavy.worker?worker&inline'), workerBinary(signal)]);
+    const [{ default: HeavyWorker }, runtime] = await Promise.all([loadHeavyWorker(), preparePoseRuntime(signal)]);
     signal.throwIfAborted();
     const wasmBase = workerWasmBase();
-    return await collectDetections(new HeavyWorker(), { grid, model, wasmBase, ...(wasm ? { wasm } : {}) }, signal, report);
+    return await collectDetections(new HeavyWorker(), { grid, model, wasmBase, ...(runtime ? { runtime } : {}) }, signal, report);
   } catch {
     signal.throwIfAborted();
     throw new WorkerUnavailable();

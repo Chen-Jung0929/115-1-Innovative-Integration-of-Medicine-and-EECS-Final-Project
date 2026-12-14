@@ -15,6 +15,8 @@ export class AlignmentError extends Error {
     readonly details: readonly string[] = [],
     /** Only set when this particular clip has no complete squat on the requested side. */
     readonly failedRole?: Role,
+    /** Full source, independent of joint visibility and of the first incomplete phase. */
+    readonly sourceGaps = 0,
   ) { super(message); }
 }
 export const axisNames: Record<AxisMethod, string> = {

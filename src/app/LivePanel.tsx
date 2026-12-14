@@ -7,7 +7,8 @@ import { FEET_HINT } from '../biomechanics/feet';
 import { createStallMonitor, recordingFormat, stallAdvice, type RecordingHealth } from '../input/recordingHealth';
 import { cameraErrorMessage, cameraUnavailableReason, listCameras, openCamera, stopCamera, streamDeviceId, type Facing } from '../input/camera';
 import { fullFrameSelection } from '../input/singleSubject';
-import { createPoseEngine, modelBytes, MODEL_LOAD_ERROR, MODEL_VERSION, type PoseEngine } from '../pose/mediapipe';
+import { modelBytes, MODEL_LOAD_ERROR, MODEL_VERSION, type PoseEngine } from '../pose/mediapipe';
+import { createSinglePoseEngine, preparePoseRuntime } from '../pose/workerRuntime';
 import { createLiveAnalyzer, createReadyGate, dueForSample, liveSession, LIVE_SAMPLING_HZ, READY_POLICY, type LiveRunInfo } from '../motion/live';
 import { coverage, nearestSample } from '../motion/series';
 import { createPerformanceRecorder } from '../motion/livePerformance';
@@ -404,12 +405,16 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       const prepareStart = performance.now();
       // ADR-100: the live camera uses Pose Landmarker Full (= LIVE_MODEL_VARIANT; written as a literal so the e2e
       // module mocks need not export it). A chosen local .task still wins.
+      const runtime = preparePoseRuntime(controller.signal);
       const asset = await modelBytes(model, controller.signal, true, 'full', message => setPreparing(message));
       controller.signal.throwIfAborted();
       const modelPreparationMs = performance.now() - prepareStart;
       // The WASM runtime can take time to load. Keep the camera off until it is ready.
+      setPreparing('準備辨識程式…');
+      const files = await runtime;
+      controller.signal.throwIfAborted();
       setPreparing('啟動姿態辨識…');
-      const prepared = await createPoseEngine(asset.bytes, 1);
+      const prepared = await createSinglePoseEngine(asset.bytes, undefined, files);
       if (controller.signal.aborted) { prepared.close(); return false; }
       engine.current = prepared;
       setState('requesting');
@@ -435,6 +440,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     } catch (e) {
       // A cancelled attempt may finish after the next one has already opened.
       if (controller.signal.aborted) return false;
+      controller.abort();
       halt();
       setState('off');
       setError(e instanceof DOMException ? cameraErrorMessage(e) : e instanceof Error ? e.message : String(e));

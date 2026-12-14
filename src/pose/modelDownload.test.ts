@@ -1,19 +1,41 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { downloadModel, MAX_MODEL_BYTES, modelDownloadProgress } from './modelDownload';
+import { downloadModel, downloadWasm, MAX_MODEL_BYTES, modelDownloadProgress } from './modelDownload';
 
-function slowResponse() {
+function slowResponse(mime = 'application/octet-stream') {
   let stream!: ReadableStreamDefaultController<Uint8Array>;
   const cancel = vi.fn();
   const reader = new ReadableStream<Uint8Array>({
     start(controller) { stream = controller; }, cancel,
   });
   vi.stubGlobal('fetch', vi.fn(async () => new Response(reader, {
-    headers: { 'content-encoding': 'gzip', 'content-length': '2' },
+    headers: { 'content-encoding': 'gzip', 'content-length': '2', 'content-type':mime },
   })));
   return { stream, cancel };
 }
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it('does not restart a progressing WASM download at 60 seconds', async () => {
+  vi.useFakeTimers();
+  const { stream } = slowResponse('application/wasm; charset=binary');
+  const reading = downloadWasm('test.wasm', new AbortController().signal);
+  await vi.advanceTimersByTimeAsync(42_000);
+  stream.enqueue(new Uint8Array([0,97,115,109]));
+  await vi.advanceTimersByTimeAsync(36_000);
+  stream.enqueue(new Uint8Array([1,0,0,0]));
+  stream.close();
+  const blob = await reading;
+  expect(blob?.type).toBe('application/wasm');
+  expect(new Uint8Array(await blob!.arrayBuffer())).toEqual(new Uint8Array([0,97,115,109,1,0,0,0]));
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('rejects a mismatched WASM response and stops reading it', async () => {
+  const { cancel } = slowResponse('application/wasm-invalid');
+  await expect(downloadWasm('test.wasm', new AbortController().signal)).rejects.toThrow();
+  expect(cancel).toHaveBeenCalledOnce();
+});
 
 it('completes an advancing Full transfer over 60 seconds without trusting compressed Content-Length', async () => {
   vi.useFakeTimers();

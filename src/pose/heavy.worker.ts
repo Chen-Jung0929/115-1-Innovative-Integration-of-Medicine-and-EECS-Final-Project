@@ -1,15 +1,15 @@
-import { createHeavyEngine } from './workerRuntime';
+import { createSinglePoseEngine } from './workerRuntime';
 import { openSequentialVideo } from '../input/sequentialVideo';
 import type { VideoJob, VideoReply } from './videoJob';
 
 // One local file per worker, with a fresh VIDEO graph and its own timestamp clock.
 // No tracking decisions or angle calculations are made in this adapter.
 const send = (reply: VideoReply) => self.postMessage(reply);
-self.onmessage = async ({ data: { grid, model, wasmBase, wasm } }: MessageEvent<VideoJob>) => {
+self.onmessage = async ({ data: { grid, model, wasmBase, runtime } }: MessageEvent<VideoJob>) => {
   let video: Awaited<ReturnType<typeof openSequentialVideo>> | undefined;
   try {
     video = await openSequentialVideo(grid);
-    const engine = await createHeavyEngine(model, wasmBase, wasm);
+    const engine = await createSinglePoseEngine(model, wasmBase, runtime);
     try {
       let inference = 0;
       const start = performance.now();

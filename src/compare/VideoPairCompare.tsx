@@ -10,7 +10,7 @@ import { sha256File } from '../motion/compare';
 import { modelBytes } from '../pose/mediapipe';
 import { cancelHeavyPreload, joinHeavyPreload, preloadStatus, startHeavyPreload, subscribePreload } from '../pose/heavyPreload';
 import { heavyCapacity, WorkerUnavailable, type WorkerMode } from '../pose/sequential';
-import { workerBinary } from '../pose/workerRuntime';
+import { preparePoseRuntime } from '../pose/workerRuntime';
 import { replayTimeMs } from '../motion/series';
 import { reusableSession, runPair, type PairCache } from './runPair';
 import { AnalysisProgress } from '../app/AnalysisProgress';
@@ -150,7 +150,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         if (!signal.aborted) setProgress({ detail, done: 0, total: 0 });
       };
       await joinHeavyPreload(signal, showDownload);
-      if (heavyCapacity()) void workerBinary(signal);
+      if (heavyCapacity()) void preparePoseRuntime(signal);
       // Both analyses use exactly the same downloaded/local built-in model bytes.
       const asset = await modelBytes(null, signal, true, 'heavy', showDownload);
       signal.throwIfAborted();
@@ -206,17 +206,22 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
     } catch (e) {
       const details = e instanceof AlignmentError ? e.details : [];
       const failedRole = e instanceof AlignmentError ? e.failedRole : undefined;
+      const failedGaps = e instanceof AlignmentError ? e.sourceGaps : 0;
       // Engineers can read the same list in the browser console when a field test fails.
       if (details.length) console.info('[auto-squat] excluded segments', details);
       const otherSide: AnatomicalSide = side === 'left' ? 'right' : 'left';
       try { seriesFor(otherSide); }
-      catch { return { series: null, error: message(e), details, failedRole, otherSide: null }; }
-      return { series: null, error: message(e), details, failedRole, otherSide };
+      catch { return { series: null, error: message(e), details, failedRole, failedGaps, otherSide: null }; }
+      return { series: null, error: message(e), details, failedRole, failedGaps, otherSide };
     }
   },[sessions,side]);
 
   const report = useMemo(() => result.series?.reportFor(reps.before,reps.after) ?? null,[result.series,reps]);
   const { otherSide, failedRole } = result;
+  const gapCounts = roles.flatMap(role => {
+    const count = result.series?.sourceGaps[role] ?? (role === failedRole ? result.failedGaps : 0);
+    return count ? [label[role] + ' ' + count + ' 處'] : [];
+  }).join('、');
   useEffect(() => {
     if (!visible || !report || !focusReview.current) return;
     focusReview.current = false;
@@ -519,7 +524,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
             : '請換片或改用「已有量測或研究 JSON」選區間。'}</span>}
         </div>
         {!!result.details.length && <details className="fold excluded-list" open={result.details.length <= 3}>
-          <summary>哪些片段被排除、為什麼</summary>
+          <summary>{gapCounts ? `原片取樣缺口 · ${gapCounts}，查看排除片段` : '哪些片段被排除、為什麼'}</summary>
           <ul>{result.details.map(line => <li key={line}>{line}</li>)}</ul>
         </details>}
       </div>}
@@ -539,7 +544,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       {!!(set.before.skippedSegments || set.after.skippedSegments) &&
         <p className="compare-warning">略過無法確認完整週期的片段：前測 {set.before.skippedSegments} 段、後測 {set.after.skippedSegments} 段。</p>}
       {!!(set.before.excluded.length || set.after.excluded.length) && <details className="fold excluded-list">
-        <summary>沒有算進去的片段（{set.before.excluded.length + set.after.excluded.length} 段）</summary>
+        <summary>未計入 {set.before.excluded.length + set.after.excluded.length} 段{gapCounts && ' · 原片取樣缺口 ' + gapCounts}</summary>
         <ul>{roles.flatMap(role => describeExclusions(set[role].excluded).map(line =>
           <li key={role + line}>{label[role]} {line}</li>))}</ul>
       </details>}
