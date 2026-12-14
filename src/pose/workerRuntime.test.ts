@@ -25,6 +25,18 @@ it('both workers and later runs share the local WASM bytes, not a VIDEO engine',
   expect(url.origin).toBe(location.origin);
   expect(url.pathname).toMatch(/\/mediapipe\/wasm\/local\.wasm$/);
 });
+it('discards a late runtime response after cancellation, even if the network ignored abort', async () => {
+  const { workerBinary } = await import('./workerRuntime');
+  const first = new AbortController();
+  const fetcher = vi.fn(async () => wasm()).mockImplementationOnce(async () => {
+    first.abort();
+    return wasm();
+  });
+  vi.stubGlobal('fetch', fetcher);
+  expect(await workerBinary(first.signal)).toBeUndefined();
+  expect((await workerBinary(new AbortController().signal))?.size).toBe(8);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
 it('never holds on to a cancelled, missing or malformed response', async () => {
   const fetcher = vi.fn().mockResolvedValueOnce(new Response('', { status:404 }))
     .mockResolvedValueOnce(new Response('bad', { headers:{ 'content-type':'application/wasm' } }))

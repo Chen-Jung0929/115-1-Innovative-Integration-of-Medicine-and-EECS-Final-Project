@@ -2,10 +2,10 @@
 
 Place the official Google Pose Landmarker files here for same-origin loading (ADR-100):
 
-- pose_landmarker_heavy.task → /models/pose_landmarker_heavy.task (uploaded-video analysis)
-- pose_landmarker_full.task → /models/pose_landmarker_full.task (live camera)
+- pose_landmarker_heavy.task → /models/pose_landmarker_heavy.task (before/after comparison and single-video research mode)
+- pose_landmarker_full.task → /models/pose_landmarker_full.task (live camera and default video analysis)
 - pose_landmarker_lite.task → /models/pose_landmarker_lite.task (optional, only to reproduce sessions made before ADR-100 via the local .task picker)
 
-GitHub Pages stages the pinned official Full bundle in its deployment artifact after checking its SHA-256. See [the Full model notice](NOTICE-Full.md). For local and self-hosted builds, missing models fall back to the fixed Google URLs.
-Do not commit the binaries until license and distribution are reviewed.
+GitHub Pages stages the pinned official Full and Heavy bundles after checking their SHA-256 digests. See the [Full notice](NOTICE-Full.md) and [Heavy notice](NOTICE-Heavy.md). Only the Pages release sets `VITE_PAGES_HEAVY=1` to pin Heavy in the browser as well. For local and self-hosted builds, missing models fall back to the fixed Google URLs when downloads are enabled.
+Keep the binaries out of Git.
 See ../../README.md for Traditional Chinese instructions.

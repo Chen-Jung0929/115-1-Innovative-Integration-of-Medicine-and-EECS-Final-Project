@@ -9,6 +9,7 @@ import type { Landmark, Session } from '../src/domain/analysis';
 
 const officialLive = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
 const official = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task';
+const projectHeavy = /\/models\/pose_landmarker_heavy\.task(?:\?v=64437af8)?$/;
 
 test('@smoke production HTML, bundles, local WASM and mode switch', async ({ page, baseURL }) => {
   await verifySite(page, baseURL!);
@@ -19,6 +20,7 @@ test('@smoke production HTML, bundles, local WASM and mode switch', async ({ pag
 });
 
 test('@smoke synthetic video retries download, renders and exports (mock inference)', async ({ page }) => {
+  await page.route(projectHeavy, route => route.fulfill({ status:404 }));
   let requests = 0;
   await page.route(official, route => ++requests === 1 ? route.abort() :
     route.fulfill({ contentType: 'application/octet-stream', body: 'synthetic-model' }));
@@ -428,8 +430,37 @@ test('@smoke real SDK loads local WASM and rejects invalid model bytes', async (
   await expect(page.getByRole('button', { name: '重試分析' })).toBeEnabled();
 });
 
+test('@smoke single Heavy starts the runtime alongside the pending model and can cancel both', async ({ page }) => {
+  let release: (() => void) | undefined;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const requested: string[] = [];
+  await page.route(/\/(?:models\/pose_landmarker_heavy\.task(?:\?v=64437af8)?|mediapipe\/wasm\/[^/]+\.wasm)$/, async route => {
+    requested.push(projectHeavy.test(route.request().url()) ? 'model' : 'wasm');
+    await pending;
+    await route.abort();
+  });
+  try {
+    await page.goto('./');
+    test.skip(!await page.evaluate(() => 'VideoDecoder' in window && 'OffscreenCanvas' in window &&
+      'VideoFrame' in window && 'Worker' in window &&
+      ((navigator as Navigator & {deviceMemory?:number}).deviceMemory ?? 4) >= 4), 'Needs background decoding');
+    await page.getByLabel('影片檔：').setInputFiles(video);
+    await page.getByLabel('分析模式', { exact: true }).selectOption('heavy');
+    const start = page.getByRole('button', { name:'開始分析', exact:true });
+    await expect(start).toBeEnabled();
+    expect(requested).toEqual([]);
+    await start.click();
+    await expect.poll(() => [...requested].sort()).toEqual(['model', 'wasm']);
+    await page.getByRole('button', { name:'取消分析', exact:true }).click();
+    await expect(start).toBeEnabled();
+    await expect(page.getByText(/已取消分析/)).toBeVisible();
+    await expect(page.getByRole('button', { name:/下載研究 JSON/ })).toHaveCount(0);
+  } finally { release?.(); }
+});
+
 test('@official real Google Heavy download and MediaPipe inference on synthetic MP4', async ({ page }) => {
   test.setTimeout(240_000);
+  await page.route(projectHeavy, route => route.fulfill({ status:404 }));
   await page.goto('./');
   await page.getByLabel('影片檔：').setInputFiles(video);
   await page.getByLabel('分析模式', { exact: true }).selectOption('heavy');
@@ -510,6 +541,7 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
   await page.setViewportSize({ width:1440,height:950 });
   let releaseModel: () => void = () => {};
   const waitForClock = new Promise<void>(resolve => { releaseModel = resolve; });
+  await page.route(projectHeavy, route => route.fulfill({ status:404 }));
   await page.route(official, async route => { await waitForClock; await route.fulfill({ body:'synthetic-model' }); });
   await page.goto('./');
   const url = await page.locator('link[rel=modulepreload][href*="/pose-runtime-"]').evaluate(node => (node as HTMLLinkElement).href);

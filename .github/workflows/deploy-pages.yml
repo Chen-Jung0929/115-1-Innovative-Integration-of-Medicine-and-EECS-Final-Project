@@ -53,7 +53,7 @@ jobs:
           DEPLOYED_URL: ${{ needs.deploy.outputs.page_url }}
         run: |
           test -n "$DEPLOYED_URL"
-          npx playwright test -c playwright.quality.config.ts published.spec.ts cold-live.spec.ts --project=chromium
+          npx playwright test -c playwright.quality.config.ts published.spec.ts cold-live.spec.ts cold-heavy.spec.ts --project=chromium
       - name: Report failed post-deployment verification
         if: failure()
         run: echo "::error::Pages has already deployed. Verification failed for $GITHUB_SHA. Inspect the verify job and published site."

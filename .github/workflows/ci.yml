@@ -26,6 +26,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+        env:
+          VITE_PAGES_HEAVY: '1'
       - run: npx playwright install --only-shell chromium
       - name: Stage the pinned Full model
         run: |
@@ -36,9 +38,17 @@ jobs:
           printf '%s  %s\n' '5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1' "$model" | sha256sum --check
           mkdir -p dist/models
           mv "$model" dist/models/pose_landmarker_full.task
+      - name: Stage the pinned Heavy model
+        run: |
+          model="$RUNNER_TEMP/pose_landmarker_heavy.task"
+          curl --fail --silent --show-error --location --retry 2 --retry-all-errors --max-time 150 \
+            'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task' \
+            --output "$model"
+          printf '%s  %s\n' '64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b' "$model" | sha256sum --check
+          mv "$model" dist/models/pose_landmarker_heavy.task
       - run: npm run test:smoke
-      - name: Check camera startup without a cached model
-        run: npx playwright test -c playwright.quality.config.ts cold-live.spec.ts --project=chromium
+      - name: Check Full camera and Heavy video startup without cached models
+        run: npx playwright test -c playwright.quality.config.ts cold-live.spec.ts cold-heavy.spec.ts --project=chromium
       - name: Save failed browser checks
         if: failure()
         uses: actions/upload-artifact@v4

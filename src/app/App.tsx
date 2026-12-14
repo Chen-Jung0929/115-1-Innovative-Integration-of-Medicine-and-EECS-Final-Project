@@ -11,6 +11,8 @@ import {sha256File} from '../motion/compare';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { SAMPLING_HZ, samplingHzFrom, type Session } from '../domain/analysis';
 import { MODEL_URL, LIVE_MODEL_URL, MODEL_VERSION, MODEL_LOAD_ERROR } from '../pose/mediapipe';
+import { heavyCapacity } from '../pose/sequential';
+import { workerBinary } from '../pose/workerRuntime';
 import { checkFile, loadVideo, seekFrame, observePresentedFrame, VIDEO_ACCEPT, DECODE_HELP, SEEK_POSITION_TOLERANCE_SECONDS } from '../input/video';
 import { analyze } from '../motion/analyze';
 import { coverage, matchingSample, nearestSample, replayTimeMs, smoothedSample } from '../motion/series';
@@ -170,16 +172,26 @@ export function App() {
     const started = performance.now();
     video.current?.pause(); setError(''); setNotice(''); setBusy(true); setProgress({ done: 0, total: 0, phase: '正在準備姿態辨識功能' }); setSampleIndex(0);
     try {
+      const heavyFile = modelVariant === 'heavy' && !workspace ? sourceFile.current : null;
+      // Start the same-site runtime only on explicit analysis. The worker still
+      // waits for the actual model digest before it can use the shared bytes.
+      if (heavyFile && !model && selection.correctionSource === 'controlled-single-default' && heavyCapacity()) {
+        void workerBinary(controller.signal);
+      }
       const sourceSha256=sourceFile.current?await sha256File(sourceFile.current):undefined;controller.signal.throwIfAborted();
       const result = await analyze(url.current, info.name, model, true, structuredClone(selection), controller.signal, (done, total, phase) => {
         if (!controller.signal.aborted) setProgress({ done, total, phase });
       },{pipeline:workspace?.config ?? DEFAULT_PIPELINE,samplingHz,modelVariant,...(sourceSha256?{sourceSha256}:{}),
-        ...(modelVariant === 'heavy' && sourceFile.current && !workspace ? {sourceFile:sourceFile.current} : {})});
+        ...(heavyFile ? {sourceFile:heavyFile} : {})});
       controller.signal.throwIfAborted(); if(storedSession)setHistory(h=>[...h,storedSession]);setSession({...result,analysisRevision:{...result.analysisRevision,parentSessionId:storedSession?.metadata.sessionId??null}});setStale(false);
       if (video.current && result.samples[0]) video.current.currentTime = replayTimeMs(result.samples[0]) / 1000;
       setNotice(`分析完成；本次用時 ${durationLabel((performance.now()-started)/1000)}。`);
-    } catch (e) { if (!controller.signal.aborted) setError(message(e)); }
-    finally { if (!controller.signal.aborted) setBusy(false); }
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        controller.abort(); // Also stop a pending runtime fetch if the model failed.
+        setError(message(e));
+      }
+    } finally { if (task.current === controller) setBusy(false); }
   }
   function cancel() { task.current?.abort(); setBusy(false); setNotice('已取消分析，保留先前的完整結果。'); }
   async function seekPlayback(seconds:number, expectedMs?:number) {

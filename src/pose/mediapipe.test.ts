@@ -3,7 +3,39 @@ let adapter: typeof import('./mediapipe');
 beforeEach(async () => { vi.resetModules(); adapter = await import('./mediapipe'); });
 const signal = () => new AbortController().signal;
 const binary = () => new Response('abc', {status:200,headers:{'content-type':'application/octet-stream'}});
-afterEach(()=>vi.unstubAllGlobals());
+afterEach(()=>{ vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+async function packaged() {
+  vi.stubEnv('PROD', true);
+  vi.stubEnv('VITE_PAGES_HEAVY', '1');
+  vi.resetModules();
+  const pages = await import('./mediapipe');
+  expect(pages.PROJECT_MODEL_URL).toMatch(/models\/pose_landmarker_heavy\.task\?v=64437af8$/);
+  return pages;
+}
+it('rejects a damaged Pages model without storing it or disguising the error as a missing file', async () => {
+  const pages = await packaged();
+  const match = vi.fn(), put = vi.fn();
+  vi.stubGlobal('caches', { open:async () => ({ match, put }) });
+  const fetcher = vi.fn().mockResolvedValue(binary());
+  vi.stubGlobal('fetch', fetcher);
+  await expect(pages.modelBytes(null, signal())).rejects.toThrow(pages.MODEL_LOAD_ERROR);
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(match.mock.calls.map(args => args[0])).toEqual([pages.PROJECT_MODEL_URL, pages.MODEL_URL]);
+  expect(put).not.toHaveBeenCalled();
+});
+it('does not consult the Google cache on Pages when external fallback is off, or either cache for a chosen model', async () => {
+  const pages = await packaged();
+  const match = vi.fn();
+  vi.stubGlobal('caches', { open:async () => ({ match }) });
+  const fetcher = vi.fn().mockResolvedValue(new Response('', {status:404}));
+  vi.stubGlobal('fetch', fetcher);
+  const local = await pages.modelBytes(new File(['abc'],'custom.task'), signal());
+  expect(local.id).toBe('local-task-file');
+  expect(match).not.toHaveBeenCalled();
+  await expect(pages.modelBytes(null, signal(), false)).rejects.toThrow(pages.MODEL_LOAD_ERROR);
+  expect(match.mock.calls.map(args => args[0])).toEqual([pages.PROJECT_MODEL_URL]);
+  expect(fetcher).toHaveBeenCalledOnce();
+});
 it('does not consult persistent storage for a local file, same-origin model, Full or disabled fallback', async () => {
   const open = vi.fn();
   vi.stubGlobal('caches', {open});

@@ -114,7 +114,7 @@ npm ci --cache /workspace/.cache/npm
 
 第一次按「開啟鏡頭」時，先看已收到的模型容量。網路較慢時，只要仍在接收資料就會繼續。等「啟動姿態辨識」完成後才會要求鏡頭權限。準備期間可按「取消準備」，稍後再開啟。詳細測試見[第 48 輪](docs/updates/iteration-48-model-download.md)。
 
-選取影片後按「開始分析」，或切到「即時鏡頭」按「開啟鏡頭」。GitHub Pages 直接提供上傳影片預設與即時鏡頭使用的 **Pose Landmarker Full**（約 9 MB）。上傳影片可在「研究重跑」選 **Pose Landmarker Heavy**（約 29 MB）。自架站缺少對應模型時，瀏覽器會向 Google 下載固定版本。首次使用要等模型與 WASM 下載和初始化。影片、鏡頭影像與分析結果都在本機處理。詳見[模型與資源說明](docs/MODEL_SETUP.md)。
+GitHub Pages 同站提供兩種模型。上傳影片預設與即時鏡頭用 **Full**（約 9 MB），前後測與單片「研究重跑」用 **Heavy**（約 29 MB）。選片和切換模式不會下載模型。支援背景解碼的桌機按分析後會同時準備內建 Heavy 和 WASM。首次需連網，後續可沿用通過驗證的 Heavy。影片與結果留在本機。詳見[模型設定](docs/MODEL_SETUP.md)與[第 50 輪測速](docs/updates/iteration-50-heavy-parallel-start.md)。
 
 若看到「模型載入失敗，請確認網路後重試」，恢復網路後按重試即可。需使用指定模型的研究者，可在「上傳影片 → 辨識模型設定」選取本機 .task。兩種輸入共用此選擇；研究 JSON 保存實際來源、套件版本與 SHA-256。詳見[模型與資源說明](docs/MODEL_SETUP.md)及[本次驗證紀錄](docs/updates/iteration-19.md)。
 
@@ -321,9 +321,9 @@ Mendeley 的 Good/Bad Form 標籤不是角度或身份真值；目前已知實�
 - **PR 與部署前檢查**共用 Frontend checks，依序安裝鎖定版本、執行型別檢查、單元測試、Pages 子路徑建置，再以 Chromium 驗證這份 `dist/` 的核心操作。推送至 main 或在 **Deploy to GitHub Pages → Run workflow** 選 main，只有全部通過才會上傳該份產物並發布。檢查失敗時，正式站繼續提供上一版。
 - **部署後檢查**會開啟 deploy 回報的 HTTPS 網址，比對首頁的 `meta[name="build-revision"]` 與 Git commit，確認 React 首頁、JS、CSS 與 WASM 資源可用。此步驟失敗時，Actions 會顯示錯誤並保留已部署版本，供管理者決定下一步。
 - **排查失敗**時，開啟失敗的 job 日誌，下載該次 run 的診斷 artifact（保留 7 天），用 `npx playwright show-trace <trace.zip>` 檢查操作與網路請求。若部署本身遇到 403，請檢查 Pages 來源、environment 分支限制與工作流程權限。
-- **Google 官方服務**可由 **Check official model availability → Run workflow** 獨立驗證。此工作真的下載模型並對合成影片推論；例行部署關卡使用受控回應與合成姿態。
+- **首次載入**在部署前後封鎖 Google，以空快取重測同站 Full 開啟模擬鏡頭、Heavy 分析合成影片與重整後載入快取。**Check official model availability → Run workflow** 另測本站缺檔時的 Google 下載備援。
 
-本機重跑部署關卡需要 Node（見 `.nvmrc`）與 Playwright Chromium。關卡使用隨測試提供的一秒純色 MP4：
+本機重跑核心操作需要 Node（見 `.nvmrc`）與 Playwright Chromium。基本測試使用隨附的合成影片。
 
 ```sh
 npm ci
