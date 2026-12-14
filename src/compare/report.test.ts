@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { syntheticResearch } from '../test/replayFixture';
 import { humanPose } from '../test/fixtures';
+import { sampleOnGrid } from '../input/sampleGrid';
 import { applyReview } from '../validation/targetMetrics';
 import { adaptSession, importResearch, type ComparisonInput } from './session';
 import { chartPoints, compare, compareSquatSeries, comparisonCsv, extent, type Interval } from './report';
@@ -18,6 +19,16 @@ function record(times: number[], angles: (number | null)[], hz = 10) {
 }
 const choose = (data: ComparisonInput, interval: Interval = extent(data)) => ({ data, interval, origin: 'synthetic' });
 describe('pre–post comparisons of final recorded measurements', () => {
+  it('preserves sampling policy in both formats and flags a mixed decoder pair', () => {
+    const data = record([0,100,200], [30,40,50]);
+    const side = (samplingPolicy: string) => choose(adaptSession({ ...data, run:{ ...data.run, samplingPolicy } }));
+    const result = compare(side('element-seek-v1'), side('nearest-pts-half-period-v1'), 'knee.left');
+    expect(result.before.source.samplingPolicy).toBe('element-seek-v1');
+    expect(result.after.source.samplingPolicy).toBe('nearest-pts-half-period-v1');
+    expect(result.warnings.join('')).toContain('取樣方式不同');
+    expect(comparisonCsv(result)).toContain('samplingPolicy');
+    expect(comparisonCsv(result)).toContain('nearest-pts-half-period-v1');
+  });
   const raw = record([100,200,300,500], [22,0,null,40]);
   const a = choose(adaptSession(raw));
   const b = choose(adaptSession(record([0,200,400,600,800], [10,20,55,40,5], 5)), { startMs: 150, endMs: 610 });
@@ -114,6 +125,29 @@ describe('automatic pre/post squat report', () => {
   };
   const a = fixture('a', 500, 0, 100), b = fixture('b', 2200, 10, 200);
   const run = (x = a, y = b) => compare(x,y,'knee.left','synthetic',{method:'auto-squat'});
+  it('can compare an irregular recording with a real image near the target, never across missing slots', async () => {
+    const clip = fixture('variable-rate', 0, 0, 100);
+    const select = async (missing: number[]) => {
+      async function* frames() {
+        for (let i = 0; i < wave.length * 3; i++) {
+          if (!missing.includes(i)) yield { timestamp:i/30, close() {} };
+        }
+      }
+      const out: ComparisonInput['frames'] = [];
+      await sampleOnGrid(frames(),10,wave.length, (_, i, sourceTimeMs) => {
+        out.push({ ...clip.data.frames[i]!, sourceTimeMs, timeBasis:'presentation' });
+      });
+      return choose({ ...clip.data, frames:out });
+    };
+    // With frames 23–24 absent, a backward seek at 800 ms lands on 733.333 ms.
+    // The real image at 833.333 ms is closer and keeps both adjacent intervals under 150 ms.
+    const variable = await select([23,24]);
+    expect(variable.data.frames[8]).toMatchObject({ requestedTimeMs:800, sourceTimeMs:833.333 });
+    expect(run(variable,b).before.stats.gaps).toBe(0);
+    const hole = await select([22,23,24,25,26,27,28]);
+    expect(hole.data.frames.some(s=>s.requestedTimeMs===800)).toBe(false);
+    expect(() => run(hole,b)).toThrow(/取樣缺口/);
+  });
   it('automatically crops, maps both squat alignment events to 50% and preserves degree changes', () => {
     const report = run();
     expect(report.alignment).toMatchObject({method:'auto-squat',detector:{version:'squat-knee-reps-v3'},event:{

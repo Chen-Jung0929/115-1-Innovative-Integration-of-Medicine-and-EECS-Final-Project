@@ -32,6 +32,7 @@ function source(session: Record<string, unknown>, m: Record<string, unknown>) {
   return {
     sessionId: label(m.sessionId), sourceId: label(m.sourceId), sourceFilename: label(session.sourceFilename),
     sourceSha256: label(run.sourceSha256), inputKind: label(m.inputKind), createdAtUtc: label(m.createdAtUtc),
+    samplingPolicy: label(run.samplingPolicy),
     schemaVersion: label(m.schemaVersion), applicationVersion: label(m.applicationVersion),
     packageVersion: label(model.packageVersion), assetId: label(model.assetId), assetSha256: label(model.assetSha256),
     delegate: label(model.delegate), qcPolicyVersion: label(m.qcPolicyVersion), trackingPolicyVersion: label(trackingPolicy.version),

@@ -48,6 +48,8 @@ export interface Session {
     analysisDurationMs: number;
     modelPreparationMs: number;
     requestedSamples: number;
+    /** Absent on legacy, imported and live sessions. Source timestamps always remain separate. */
+    samplingPolicy?: 'nearest-pts-half-period-v1' | 'element-seek-v1';
     /** Measured portions of the sampling loop. Setup and other work are included in analysisDurationMs. */
     timingMs?: { decode: number; inference: number; trackingAndMeasurements: number };
   };

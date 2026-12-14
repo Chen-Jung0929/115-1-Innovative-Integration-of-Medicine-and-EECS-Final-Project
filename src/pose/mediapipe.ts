@@ -1,16 +1,17 @@
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
 import type { Landmark } from '../domain/analysis';
 import { downloadModel, MAX_MODEL_BYTES, modelDownloadProgress } from './modelDownload';
+import { HEAVY_URL, HEAVY_SHA256, modelHash, readHeavyCache, storeHeavyCache } from './heavyCache';
 import pkg from '../../package.json';
 /**
- * Google Pose Landmarker variants (float16, version 1). ADR-100: uploaded-video analysis uses Heavy
- * (most accurate, offline so speed matters less); the live camera uses Full (real-time budget).
+ * Google Pose Landmarker variants (float16, version 1). Single-video and live default to Full.
+ * Heavy runs the two original videos and the optional single-video research pass.
  * Lite is no longer loaded by default; pick its .task as a local file to reproduce sessions made before
  * ADR-100 (its official URL stays in the CSP and in MODEL_URLS for that reason).
  */
 export type ModelVariant = 'lite' | 'full' | 'heavy';
 const officialUrl = (v: ModelVariant) => `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_${v}/float16/1/pose_landmarker_${v}.task`;
-export const MODEL_URLS: Readonly<Record<ModelVariant, string>> = { lite: officialUrl('lite'), full: officialUrl('full'), heavy: officialUrl('heavy') };
+export const MODEL_URLS: Readonly<Record<ModelVariant, string>> = { lite: officialUrl('lite'), full: officialUrl('full'), heavy: HEAVY_URL };
 export const PROJECT_MODEL_URLS: Readonly<Record<ModelVariant, string>> = {
   lite: `${import.meta.env.BASE_URL}models/pose_landmarker_lite.task`,
   // The pinned variant uses a new cache key when the Pages release starts serving this asset.
@@ -31,15 +32,15 @@ type ModelAsset = { bytes: Uint8Array; hash: string; id: string };
 const cachedModels = new Map<ModelVariant, { file: File | null; asset: ModelAsset }>();
 let fileset: ReturnType<typeof FilesetResolver.forVisionTasks> | undefined;
 
-export interface PoseEngine { detect(frame: HTMLCanvasElement | HTMLVideoElement, timeMs: number): Landmark[][]; close(): void }
-export async function createPoseEngine(bytes: Uint8Array, numPoses = 1): Promise<PoseEngine> {
+export interface PoseEngine { detect(frame: HTMLCanvasElement | HTMLVideoElement | VideoFrame, timeMs: number): Landmark[][]; close(): void }
+export async function createPoseEngine(bytes: Uint8Array, numPoses = 1, wasmBase = `${import.meta.env.BASE_URL}mediapipe/wasm`, binaryUrl?: string): Promise<PoseEngine> {
   // Each independent VIDEO stream needs its own tracking history and timestamp clock.
-  fileset ??= FilesetResolver.forVisionTasks(`${import.meta.env.BASE_URL}mediapipe/wasm`).catch(() => {
+  fileset ??= FilesetResolver.forVisionTasks(wasmBase).catch(() => {
     fileset = undefined;
     throw new Error(MODEL_LOAD_ERROR);
   });
   const files = await fileset;
-  const pose = await PoseLandmarker.createFromOptions(files, {
+  const pose = await PoseLandmarker.createFromOptions(binaryUrl ? { ...files, wasmBinaryPath:binaryUrl } : files, {
     baseOptions: { modelAssetBuffer: bytes, delegate: 'CPU' }, runningMode: 'VIDEO', numPoses,
     minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
   }).catch(() => {
@@ -84,6 +85,11 @@ async function readModel(file: File | null, signal: AbortSignal, allowOfficialDo
     let data = await downloadModel(id, signal, variant === 'full' ? 60_000 : 15_000, onBytes);
     if (data === null && allowOfficialDownload) {
       id = MODEL_URLS[variant];
+      if (variant === 'heavy') {
+        const cached = await readHeavyCache();
+        signal.throwIfAborted();
+        if (cached) return { bytes: new Uint8Array(cached), hash: HEAVY_SHA256, id };
+      }
       data = await downloadModel(id, signal, 60_000, onBytes);
     }
     if (!data) throw new Error(MODEL_LOAD_ERROR);
@@ -91,6 +97,8 @@ async function readModel(file: File | null, signal: AbortSignal, allowOfficialDo
   }
   signal.throwIfAborted();
   if (!buffer.byteLength || buffer.byteLength > MAX_MODEL_BYTES) throw new Error('模型檔須介於 1 byte 與 50 MB，請確認下載的是官方 .task 檔。');
-  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buffer))].map(b => b.toString(16).padStart(2, '0')).join('');
+  const hash = await modelHash(buffer);
+  signal.throwIfAborted();
+  if (id === HEAVY_URL) void storeHeavyCache(buffer, hash);
   return { bytes: new Uint8Array(buffer), hash, id };
 }
