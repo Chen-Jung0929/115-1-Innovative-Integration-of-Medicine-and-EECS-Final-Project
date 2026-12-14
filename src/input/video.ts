@@ -6,12 +6,13 @@ const VIDEO_EXTENSION=/\.(mp4|m4v|mov|webm)$/i;
 const VIDEO_TYPES=new Set(['video/mp4','video/x-m4v','video/quicktime','video/webm','application/octet-stream']);
 /** Shown whenever the browser cannot decode the picture (often iPhone HEVC "High Efficiency" video on Windows). */
 export const DECODE_HELP='這台裝置的瀏覽器播不了這支影片的畫面（可能是編碼不支援，或檔案損壞）。iPhone 影片請到「設定 > 相機 > 格式」改成「最相容」後重錄，或用轉檔 App 轉成一般 MP4（H.264）再上傳。';
+export const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
 export function checkFile(file: File): void {
   const type=file.type.split(';')[0]!.trim().toLowerCase();
   if (/\.(heic|heif|jpe?g|png)$/i.test(file.name)) throw new Error('這是照片，不是影片；動作分析需要影片（MP4、MOV、M4V 或 WebM）。');
   if (!VIDEO_EXTENSION.test(file.name) || (type && !VIDEO_TYPES.has(type))) throw new Error('目前支援 MP4、MOV、M4V、WebM 影片；請選擇這些格式的檔案。');
   if (file.size === 0) throw new Error('影片檔案是空的。');
-  if (file.size > 500 * 1024 * 1024) throw new Error('V0 最多支援 500 MB，請先在本機裁短影片。');
+  if (file.size > MAX_VIDEO_BYTES) throw new Error('影片上限為 500 MB，請先裁短影片。');
 }
 /**
  * MediaRecorder files (WebM, some MP4) report an unknown duration until the end has been reached once;
@@ -62,13 +63,22 @@ export class FrameReadError extends Error {
   }
 }
 /** Read a settled frame. A callback is preferred, but not required to re-fire on no-op seeks. */
-export function seekFrame(video: HTMLVideoElement, seconds: number, signal: AbortSignal, presentationGraceMs = 150): Promise<FrameRead> {
+interface SeekOptions {
+  presentationGraceMs?: number;
+  /** For re-seeking a measured sample. Initial analysis has no known presentation time. */
+  expectedFrame?: { sourceTimeMs: number; toleranceMs: number };
+}
+export function seekFrame(video: HTMLVideoElement, seconds: number, signal: AbortSignal, { presentationGraceMs = 150, expectedFrame }: SeekOptions = {}): Promise<FrameRead> {
   if (!Number.isFinite(seconds) || seconds<0) return Promise.reject(new Error('無效的取樣時間'));
   if(signal.aborted)return Promise.reject(new DOMException('已取消','AbortError'));
   const atTarget=()=>Math.abs(video.currentTime-seconds)<=SEEK_POSITION_TOLERANCE_SECONDS;
   const drawable=()=>!video.seeking && atTarget() && video.readyState>=2 && !video.error;
+  // A previous presentation may arrive after currentTime already reflects the new seek.
+  // Wait for the right frame, or fall back to the explicitly marked settled position below.
+  const matches=(ms:number)=>Number.isFinite(ms) && (!expectedFrame || Math.abs(ms-expectedFrame.sourceTimeMs)<=expectedFrame.toleranceMs);
   const cached=frames.get(video);
-  if(drawable() && cached && Math.abs(cached.position-video.currentTime)<=SEEK_POSITION_TOLERANCE_SECONDS) return Promise.resolve({...cached.frame,method:'cached'});
+  if(drawable() && cached && Math.abs(cached.position-video.currentTime)<=SEEK_POSITION_TOLERANCE_SECONDS &&
+    (cached.frame.timeBasis==='seek-position-estimate' || matches(cached.frame.sourceTimeMs))) return Promise.resolve({...cached.frame,method:'cached'});
   return new Promise((resolve,reject)=>{
     let callbackId=0, seekedSeen=false, callbackSeen=false, finished=false;
     const noOp=atTarget() && !video.seeking;
@@ -106,7 +116,7 @@ export function seekFrame(video: HTMLVideoElement, seconds: number, signal: Abor
     if(typeof document!=='undefined') document.addEventListener('visibilitychange',settled);
     const presented:VideoFrameRequestCallback=(_now,data)=>{
       callbackSeen=true;
-      if(drawable())finish({sourceTimeMs:data.mediaTime*1000,timeBasis:'presentation',method:'callback',warnings:[]});
+      if(drawable() && matches(data.mediaTime*1000))finish({sourceTimeMs:data.mediaTime*1000,timeBasis:'presentation',method:'callback',warnings:[]});
       else callbackId=video.requestVideoFrameCallback(presented);
     };
     callbackId=video.requestVideoFrameCallback(presented);

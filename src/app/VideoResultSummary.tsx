@@ -1,7 +1,7 @@
 import type { videoResultSummary } from './videoResultStatus';
 
 export function VideoResultSummary({ result }: { result: ReturnType<typeof videoResultSummary> }) {
-  return <aside aria-labelledby="video-result-title">
+  return <aside className={result.intervals.length ? "result-summary incomplete" : "result-summary"} aria-labelledby="video-result-title">
     <h3 id="video-result-title">分析完成摘要</h3>
     <p>
       {result.usable > 0 ? `至少一側膝角有效 ${result.usable}／${result.total} 筆`

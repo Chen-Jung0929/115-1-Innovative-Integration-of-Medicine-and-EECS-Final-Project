@@ -114,7 +114,7 @@ describe('automatic pre/post squat report', () => {
   };
   const a = fixture('a', 500, 0, 100), b = fixture('b', 2200, 10, 200);
   const run = (x = a, y = b) => compare(x,y,'knee.left','synthetic',{method:'auto-squat'});
-  it('automatically crops, maps both maximal flexion events to 50% and preserves degree changes', () => {
+  it('automatically crops, maps both squat alignment events to 50% and preserves degree changes', () => {
     const report = run();
     expect(report.alignment).toMatchObject({method:'auto-squat',detector:{version:'squat-knee-reps-v3'},event:{
       before:{sourceTimeMs:1300,confirmedBy:'algorithm'},after:{sourceTimeMs:3800,confirmedBy:'algorithm'}}});
@@ -128,6 +128,16 @@ describe('automatic pre/post squat report', () => {
     expect(report.change.romDeg).toBe(10);
     expect(run(b,a).change.romDeg).toBe(-10);
     expect(comparisonCsv(report)).toContain('squat-knee-reps-v3');
+  });
+  it('distinguishes the aligned squat plateau from the smallest individual angle in the same rep', () => {
+    const frames = a.data.frames.map(f => f.sourceTimeMs === 1400
+      ? { ...f, angles: { ...f.angles, 'knee.left': { valueDeg: 101, invalidReasons: [] } } }
+      : f);
+    const report = run({ ...a, data: { ...a.data, frames } });
+    expect(report.before.samples.find(s => s.alignedTime === 50)).toMatchObject({ sourceTimeMs: 1300, valueDeg: 105 });
+    expect(report.before.stats.minDeg).toBe(101);
+    expect(report.alignment.event?.name).toBe('蹲底對齊');
+    expect(comparisonCsv(report)).toContain('"蹲底對齊","1300","algorithm"');
   });
   it('compares medians of uneven sets without inventing one-to-one pairing', () => {
     const x = fixture('set-a',0,0,100,[0,10,30]);

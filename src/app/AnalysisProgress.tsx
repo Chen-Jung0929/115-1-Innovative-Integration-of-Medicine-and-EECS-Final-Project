@@ -61,6 +61,6 @@ export function AnalysisProgress({phase, done, total, next}: {phase:string;done:
         : total > 0 && done >= total ? '取樣完成，系統正在整理結果。' : '準備完成並累積足夠取樣後才顯示預估時間。'}
       {next ? ' ' + next : ''}
     </p>
-    <p className="small muted">請保留此分頁，背景或鎖屏不保證繼續。重新整理或關閉不會保留這次進度。</p>
+    <p className="small muted">請保持分頁開啟，避免鎖屏或重新整理。</p>
   </section>;
 }

@@ -31,7 +31,7 @@ test('a fresh browser opens the camera with the packaged Full model while Google
   const [modelResponse] = await Promise.all([model, runtime]);
   expect(modelResponse.status()).toBe(200);
   expect(createHash('sha256').update(await modelResponse.body()).digest('hex')).toBe(fullHash);
-  await expect(page.getByRole('status').filter({ hasText: '請走到畫面中' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('status').filter({ hasText: '全身入鏡，站好不動 1.5 秒後自動開始。' })).toBeVisible({ timeout: 30_000 });
   const camera = page.getByLabel('即時鏡頭畫面', { exact: true });
   const track = await camera.evaluateHandle((video: HTMLVideoElement) => (video.srcObject as MediaStream).getVideoTracks()[0]);
   expect(await track.evaluate(value => value?.readyState)).toBe('live');

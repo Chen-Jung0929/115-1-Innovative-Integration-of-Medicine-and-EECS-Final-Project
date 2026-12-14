@@ -10,6 +10,8 @@ import { unknown, type ComparisonInput, type Descriptor, type Metric } from './s
 
 export interface Interval { startMs: number; endMs: number }
 export interface Selection { data: ComparisonInput; origin: string; interval: Interval }
+// The plateau center used for alignment need not be the raw minimum knee angle.
+export const SQUAT_ALIGNMENT_LABEL = '蹲底對齊';
 export function extent(input: ComparisonInput): Interval {
   return { startMs: input.frames[0]!.sourceTimeMs, endMs: input.frames[input.frames.length - 1]!.sourceTimeMs };
 }
@@ -161,7 +163,7 @@ export function compareSquatSeries(before: Selection, after: Selection, metric: 
     const range = (s: Selection, rep: RepetitionSummary) => ({ ...s, interval:{ startMs:rep.startMs,endMs:rep.endMs } });
     const mark = (rep: RepetitionSummary) => ({ sourceTimeMs:rep.bottomMs,confirmedBy:'algorithm' as const });
     const result = compareRanges(range(before,l),range(after,r),metric,buildRevision,{ method:'auto-squat',
-      event:{ name:'自動判定的最大膝屈曲時點',before:mark(l),after:mark(r) } });
+      event:{ name:SQUAT_ALIGNMENT_LABEL,before:mark(l),after:mark(r) } });
     return { ...result, squatSet:{ ...group,selected:{ before:beforeIndex,after:afterIndex } } };
   }
   return { ...group, reportFor };
