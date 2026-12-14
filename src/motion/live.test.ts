@@ -30,6 +30,28 @@ describe('live camera analysis', () => {
     expect(live.step([humanPose()], 50)).toBeNull();
     expect(live.samples).toHaveLength(1);
   });
+  it('bridges a page stall of up to 3 s while the same person stands with planted feet', () => {
+    const live = createLiveAnalyzer(640, 360, fullFrameSelection(640, 360));
+    for (let t = 0; t <= 1000; t += 250) live.step([humanPose()], t);
+    const after = live.step([humanPose()], 3500)!;
+    expect(after.tracking.state).not.toBe('MANUAL_REVIEW_REQUIRED');
+    expect(after.tracking.reasons).toContain('observation-gap-bridged-planted-feet');
+    for (let t = 3750; t <= 4500; t += 250) live.step([humanPose()], t);
+    expect(live.samples.at(-1)!.tracking.accepted).toBe(true);
+  });
+  it('keeps knee angles on a slow device (a pose every 400 ms)', () => {
+    const live = createLiveAnalyzer(640, 360, fullFrameSelection(640, 360));
+    const out = [0, 400, 800, 1200, 1600, 2000].map(t => live.step([humanPose()], t)!);
+    expect(out.slice(2).every(s => s.left.valid && s.right.valid)).toBe(true);
+  });
+  it('still ends the segment after a longer stall, or when someone stands somewhere else', () => {
+    const long = createLiveAnalyzer(640, 360, fullFrameSelection(640, 360));
+    for (let t = 0; t <= 1000; t += 250) long.step([humanPose()], t);
+    expect(long.step([humanPose()], 4500)!.tracking.state).toBe('MANUAL_REVIEW_REQUIRED');
+    const moved = createLiveAnalyzer(640, 360, fullFrameSelection(640, 360));
+    for (let t = 0; t <= 1000; t += 250) moved.step([humanPose()], t);
+    expect(moved.step([humanPose(.3)], 2500)!.tracking.state).toBe('MANUAL_REVIEW_REQUIRED');
+  });
   it('a second person in view stops measurement and stays locked until a new live segment', () => {
     const selection = fullFrameSelection(640, 360);
     const live = createLiveAnalyzer(640, 360, selection);

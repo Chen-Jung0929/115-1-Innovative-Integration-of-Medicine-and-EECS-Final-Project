@@ -11,6 +11,10 @@ import { FEET_POLICY, feetInView, type Foot } from '../biomechanics/feet';
 
 /** Target live inference rate. Same as uploaded video since ADR-081 (was higher than offline 5 Hz) so feedback feels immediate; identity gates are per-second. */
 export const LIVE_SAMPLING_HZ = 10;
+/** Longest page stall the live camera bridges for a still, planted single person (slow tablets). */
+export const LIVE_BRIDGE_GAP_MS = 3000;
+/** Knee continuity gap for live: 300 ms (uploads) would keep a tablet that manages ~3 poses/s in recovery forever. */
+export const LIVE_JOINT_MAX_GAP_MS = 700;
 export const LIVE_MAX_SAMPLES = MAX_DURATION_SECONDS * LIVE_SAMPLING_HZ;
 
 /** True when a presented camera frame should be sent to the model (rate limit only; never reuses old poses). */
@@ -26,7 +30,7 @@ export function dueForSample(lastSampleMs: number | null, frameMs: number, hz = 
  * start a new live segment (a new analyzer).
  */
 export function createLiveAnalyzer(width: number, height: number, selection: SubjectSelection) {
-  const identity = createFullFrameIdentity(width, height, { controlledSingle: selection.correctionSource === 'controlled-single-default' });
+  const identity = createFullFrameIdentity(width, height, { controlledSingle: selection.correctionSource === 'controlled-single-default', bridgeGapMs: LIVE_BRIDGE_GAP_MS, jointMaxGapMs: LIVE_JOINT_MAX_GAP_MS });
   const samples: Sample[] = [];
   const keyframeId = selection.keyframes[0]?.id ?? selection.id;
   let previous = -Infinity;
