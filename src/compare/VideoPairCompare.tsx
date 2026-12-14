@@ -8,6 +8,10 @@ import { loadVideo, seekFrame, VIDEO_ACCEPT } from '../input/video';
 import { analyze } from '../motion/analyze';
 import { sha256File } from '../motion/compare';
 import { modelBytes } from '../pose/mediapipe';
+import { heavyCapacity, WorkerUnavailable, type WorkerMode } from '../pose/sequential';
+import { workerBinary } from '../pose/workerRuntime';
+import { replayTimeMs } from '../motion/series';
+import { reusableSession, runPair, type PairCache } from './runPair';
 import { AnalysisProgress } from '../app/AnalysisProgress';
 import type { LiveKeep } from '../app/LivePanel';
 import { durationLabel } from '../app/analysisTiming';
@@ -47,6 +51,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   const focusReview = useRef(false);
   const running = useRef<AbortController | null>(null), seeking = useRef<AbortController | null>(null);
   const [sessions, setSessions] = useState<Pair<Session> | null>(null);
+  const cache = useRef<PairCache>({});
+  const [reused, setReused] = useState<Role | null>(null);
   const [viewed, setViewed] = useState<Pair<ViewedFrame> | null>(null);
   const [readyPhase, setReadyPhase] = useState<number | null>(null);
   const [workError, setWorkError] = useState('');
@@ -86,6 +92,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   useLayoutEffect(() => {
     running.current?.abort();
     seeking.current?.abort();
+    for (const role of roles) if (cache.current[role]?.file !== clips[role]?.file) delete cache.current[role];
+    setReused(null);
     setSessions(null); setReps({ before: 1, after: 1 });
     setViewed(null); setPhase(0); setReadyPhase(null); setPlaying(false);
     setWorkError(''); setSeekError(''); setPlaybackError(false); setCancelled(false); setElapsed(null);
@@ -99,6 +107,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
     const { signal } = ctl;
     const started = performance.now();
     seeking.current?.abort();
+    if (sessions) cache.current = {}; // Explicit 重新分析 always runs both originals.
+    setReused(null);
     setSessions(null); setReps({before:1,after:1}); setViewed(null); setPhase(0); setPlaying(false); setWorkError(''); setSeekError(''); setPlaybackError(false); setCancelled(false);setElapsed(null);
     setProgress({ detail:'正在檢查兩支影片', done:0, total:0 });
     try {
@@ -117,26 +127,47 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       signal.throwIfAborted();
       if (beforeHash === afterHash) throw new Error('兩邊是同一支影片。請分別選擇前測和後測的原片。');
       setProgress({ detail:'正在準備姿態模型', done:0, total:0 });
+      if (heavyCapacity()) void workerBinary(signal);
       // Both analyses use exactly the same downloaded/local built-in model bytes.
       const asset = await modelBytes(null, signal, true, 'heavy', detail => {
         if (!signal.aborted) setProgress({ detail, done: 0, total: 0 });
       });
       signal.throwIfAborted();
-      const run = async (role: Role, hash: string) => {
+      const hz = samplingHzFrom(location.search);
+      const hashes = { before:beforeHash, after:afterHash };
+      const reuse: Partial<Pair<Session>> = {};
+      for (const role of roles) {
+        const saved = reusableSession(cache.current[role], picked[role].file, hashes[role], asset.hash, hz);
+        if (saved) reuse[role] = saved;
+      }
+      const capacity = heavyCapacity(asset.hash);
+      const parallel = capacity === 2 && roles.every(role => dimensions[role]!.width * dimensions[role]!.height <= 1920 * 1080);
+      const planned = Math.ceil(videos.before.duration * hz) + Math.ceil(videos.after.duration * hz);
+      const doneByRole = { before: 0, after: 0 };
+      const run = async (role: Role, mode: WorkerMode) => {
         const { width, height } = dimensions[role]!;
         try {
           return await analyze(picked[role].url, picked[role].file.name, null, true, fullFrameSelection(width,height), signal,
-            (done,total,detail)=> { if (!signal.aborted) setProgress({ detail:label[role]+'：'+detail,done,total }); },
-            {asset,sourceSha256:hash,samplingHz:samplingHzFrom(location.search)});
-        } catch (e) { throw new Error(label[role] + '：' + message(e)); }
+            (done,total,detail)=> {
+              if (signal.aborted) return;
+              if (mode !== 'auto') {
+                if (total) doneByRole[role] = done;
+                setProgress({ detail:'正在分析前測與後測',done:doneByRole.before+doneByRole.after,total:planned });
+              } else setProgress({ detail:label[role]+'：'+detail,done,total });
+            },
+            {asset,sourceSha256:hashes[role],samplingHz:hz,sourceFile:picked[role].file,workerMode:mode});
+        } catch (e) {
+          if (e instanceof WorkerUnavailable) throw e;
+          throw new Error(label[role] + '：' + message(e));
+        }
       };
-      const a = await run('before', beforeHash);
+      const {before:a, after:b} = await runPair(run, parallel, signal, reuse);
       signal.throwIfAborted();
-      const b = await run('after', afterHash);
-      signal.throwIfAborted();
+      cache.current = {before:{file:before.file,session:a},after:{file:after.file,session:b}};
+      setReused(reuse.before ? 'before' : reuse.after ? 'after' : null);
       setSessions({ before:a, after:b });
       setElapsed((performance.now()-started)/1000);
-    } catch (e) { if (!signal.aborted) setWorkError(message(e)); }
+    } catch (e) { if (!signal.aborted) { ctl.abort(); setWorkError(message(e)); } }
     finally { if (running.current === ctl) { running.current = null; setProgress(null); } }
   }
 
@@ -200,7 +231,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
     const sampleAt = (role: Role, p: number) => closestObservation(report[role],p);
     const target = (role: Role, p: number) => {
       const mark = sampleAt(role,p);
-      return (mark.requestedTimeMs ?? mark.sourceTimeMs)/1000;
+      const sample = observations![role].get(mark.sourceTimeMs);
+      return (sample ? replayTimeMs(sample) : mark.requestedTimeMs ?? mark.sourceTimeMs)/1000;
     };
     const drawProgress = (p: number) => {
       livePhaseRef.current = p;
@@ -436,16 +468,19 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         <label>比較側別<select aria-label="比較哪一側膝蓋" value={side} disabled={!!progress}
           onChange={e=>chooseSide(e.currentTarget.value as AnatomicalSide)}><option value="left">身體左側</option><option value="right">身體右側</option></select></label>
       </div>
-      {progress && <AnalysisProgress phase={progress.detail} done={progress.done} total={progress.total}
-        next={progress.detail.startsWith('前測：') ? '前測完成後還要分析後測。' : ''}/>}
-      {elapsed !== null && <p className="small muted">本次處理兩支影片共用時 {durationLabel(elapsed)}。</p>}
+      {progress && <AnalysisProgress phase={progress.detail} done={progress.done} total={progress.total}/>}
+      {elapsed !== null && <p className="small muted">{reused
+        ? `沿用${label[reused]}量測，本次用時 ${durationLabel(elapsed)}。`
+        : `本次處理兩支影片共用時 ${durationLabel(elapsed)}。`}</p>}
       {cancelled && !progress && <p role="status">已取消。影片仍在，可重新分析。</p>}
       {workError && <p role="alert" className="error">{workError}</p>}
       {result.error && <div>
         <p role="alert" className="error">{sideLabel[side]}無法自動比較。{result.error}</p>
         {otherSide ? <button className="secondary" onClick={()=>{focusReview.current = true; chooseSide(otherSide);}}>
           切換比較{sideLabel[otherSide]}
-        </button> : <p className="small muted">請換片或改用「已有量測或研究 JSON」選區間。</p>}
+        </button> : <p className="small muted">{result.error.includes('取樣缺口')
+          ? '請重錄中斷的那一支，另一支可沿用。'
+          : '請換片或改用「已有量測或研究 JSON」選區間。'}</p>}
       </div>}
       {report && <div className="pair-notes">
         {!playing && !viewed && !seekError && <p className="small">正在對照影格…</p>}

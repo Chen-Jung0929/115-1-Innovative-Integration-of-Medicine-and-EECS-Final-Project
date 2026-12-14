@@ -82,6 +82,8 @@ function compareRanges(before: Selection, after: Selection, metric: Metric, buil
     warnings.push('模型版本或雜湊不同或未知，解讀變化量時請核對來源。');
   if (differentQc(first,second) || qcKeys.slice(0,-1).some(key=>first[key]===unknown || second[key]===unknown))
     warnings.push('QC 規則不同或資訊不完整，請核對兩份量測的有效樣本。');
+  if (first.samplingPolicy !== second.samplingPolicy && first.inputKind === 'video' && second.inputKind === 'video')
+    warnings.push('兩片的取樣方式不同或有一片未記錄，請核對來源時間。');
   if (first.sessionId !== unknown && first.sessionId === second.sessionId) warnings.push('兩份資料的 Session ID 相同，請確認選取的量測。');
   for (const [name, src] of [['前測', first], ['後測', second]] as const) {
     const missing = ([

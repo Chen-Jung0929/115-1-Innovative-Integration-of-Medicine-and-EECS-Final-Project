@@ -1,0 +1,5 @@
+The optional Heavy video decoder uses unmodified Mediabunny 1.66.7.
+Mediabunny is distributed under the Mozilla Public License 2.0 (see mediabunny-MPL-2.0.txt in this directory).
+The corresponding source is available in the npm package at
+https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.7.tgz
+Project site https://mediabunny.dev/

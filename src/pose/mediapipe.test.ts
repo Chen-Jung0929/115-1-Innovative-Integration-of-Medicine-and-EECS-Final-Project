@@ -4,6 +4,27 @@ beforeEach(async () => { vi.resetModules(); adapter = await import('./mediapipe'
 const signal = () => new AbortController().signal;
 const binary = () => new Response('abc', {status:200,headers:{'content-type':'application/octet-stream'}});
 afterEach(()=>vi.unstubAllGlobals());
+it('does not consult persistent storage for a local file, same-origin model, Full or disabled fallback', async () => {
+  const open = vi.fn();
+  vi.stubGlobal('caches', {open});
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(new Response('', {status:404}))
+    .mockResolvedValueOnce(new Response('', {status:404}))
+    .mockResolvedValueOnce(binary())
+    .mockResolvedValueOnce(binary()));
+  await adapter.modelBytes(new File(['abc'], 'custom.task'), signal());
+  await expect(adapter.modelBytes(null, signal(), false)).rejects.toThrow(adapter.MODEL_LOAD_ERROR);
+  await adapter.modelBytes(null, signal(), true, 'full');
+  await adapter.modelBytes(null, signal());
+  expect(open).not.toHaveBeenCalled();
+});
+it('falls through to the official Heavy request if the browser cache is disabled', async () => {
+  vi.stubGlobal('caches', {open:vi.fn().mockRejectedValue(new Error('unavailable'))});
+  const fetcher = vi.fn().mockResolvedValueOnce(new Response('', {status:404})).mockResolvedValueOnce(binary());
+  vi.stubGlobal('fetch', fetcher);
+  expect((await adapter.modelBytes(null, signal())).id).toBe(adapter.MODEL_URLS.heavy);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
 it('prefers explicitly selected local file and never fetches it', async () => {
   const fetcher=vi.fn();vi.stubGlobal('fetch',fetcher);
   const asset=await adapter.modelBytes(new File(['abc'],'pose_landmarker_lite.task'),signal(),true);

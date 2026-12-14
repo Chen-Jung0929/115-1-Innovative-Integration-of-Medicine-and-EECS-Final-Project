@@ -26,6 +26,10 @@
 
 同一頁重用最近使用的模型內容、SHA-256 及 WASM 檔案設定。每個獨立輸入使用新的 VIDEO 追蹤實例，避免沿用前一段的人物與時間戳。模型二進位檔不入版控。
 
+第 49 輪起，只有在本站缺檔且允許官方下載時才查詢瀏覽器 Cache Storage 的 Heavy v1。唯一鍵是官方 Heavy 下載網址。寫入前及每次重讀均核對 30,664,242 bytes 和 SHA-256 `64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b`。無儲存權限、空間不足、內容不符或清掉網站資料時可重新下載。關閉頁面後可保留這份公開模型。這項快取不含自選模型、影片、姿態或量測。
+
+Heavy 背景分析以 [Mediabunny 1.66.7](https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.7.tgz) 讀取本機檔案與呈現時間，將瀏覽器解碼的影格直接送入 MediaPipe。動態載入的 Worker 沿用網站連線限制。兩片可共用一份同站 WASM 位元組，分別建立推論實例。建置時複製套件原附的 MPL-2.0 條款，隨站提供 [來源說明](../public/licenses/NOTICE.txt) 及 `licenses/mediabunny-MPL-2.0.txt`。
+
 ## Deployment and privacy
 
 模型檔缺失不影響網頁啟動、選片與播放；分析提供可恢復的明確錯誤。

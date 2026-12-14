@@ -13,7 +13,7 @@ import { SAMPLING_HZ, samplingHzFrom, type Session } from '../domain/analysis';
 import { MODEL_URL, LIVE_MODEL_URL, MODEL_VERSION, MODEL_LOAD_ERROR } from '../pose/mediapipe';
 import { checkFile, loadVideo, seekFrame, observePresentedFrame, VIDEO_ACCEPT, DECODE_HELP, SEEK_POSITION_TOLERANCE_SECONDS } from '../input/video';
 import { analyze } from '../motion/analyze';
-import { coverage, matchingSample, nearestSample, smoothedSample } from '../motion/series';
+import { coverage, matchingSample, nearestSample, replayTimeMs, smoothedSample } from '../motion/series';
 import { flexionProxy } from '../biomechanics/knee';
 import { clinicalFlexion, type FlexionJoint } from '../biomechanics/clinicalFlexion';
 import type { AngleValue } from '../domain/measurement';
@@ -173,24 +173,30 @@ export function App() {
       const sourceSha256=sourceFile.current?await sha256File(sourceFile.current):undefined;controller.signal.throwIfAborted();
       const result = await analyze(url.current, info.name, model, true, structuredClone(selection), controller.signal, (done, total, phase) => {
         if (!controller.signal.aborted) setProgress({ done, total, phase });
-      },{pipeline:workspace?.config ?? DEFAULT_PIPELINE,samplingHz,modelVariant,...(sourceSha256?{sourceSha256}:{})});
+      },{pipeline:workspace?.config ?? DEFAULT_PIPELINE,samplingHz,modelVariant,...(sourceSha256?{sourceSha256}:{}),
+        ...(modelVariant === 'heavy' && sourceFile.current && !workspace ? {sourceFile:sourceFile.current} : {})});
       controller.signal.throwIfAborted(); if(storedSession)setHistory(h=>[...h,storedSession]);setSession({...result,analysisRevision:{...result.analysisRevision,parentSessionId:storedSession?.metadata.sessionId??null}});setStale(false);
-      if (video.current && result.samples[0]) video.current.currentTime = result.samples[0].requestedTimeMs / 1000;
+      if (video.current && result.samples[0]) video.current.currentTime = replayTimeMs(result.samples[0]) / 1000;
       setNotice(`分析完成；本次用時 ${durationLabel((performance.now()-started)/1000)}。`);
     } catch (e) { if (!controller.signal.aborted) setError(message(e)); }
     finally { if (!controller.signal.aborted) setBusy(false); }
   }
   function cancel() { task.current?.abort(); setBusy(false); setNotice('已取消分析，保留先前的完整結果。'); }
-  async function seekPlayback(seconds:number) {
+  async function seekPlayback(seconds:number, expectedMs?:number) {
     if(!video.current)return;
     uiSeek.current?.abort();const controller=new AbortController();uiSeek.current=controller;
     video.current.pause();setSeeking(true);
-    try { const frame=await seekFrame(video.current,seconds,controller.signal);if(!controller.signal.aborted)setTimeMs(frame.sourceTimeMs); }
+    try {
+      const frame=await seekFrame(video.current,seconds,controller.signal, expectedMs === undefined ? {} :
+        {expectedFrame:{sourceTimeMs:expectedMs,toleranceMs:1}});
+      if(!controller.signal.aborted)setTimeMs(frame.sourceTimeMs);
+    }
     catch(e){if(!controller.signal.aborted)setError(message(e));}
     finally{if(!controller.signal.aborted)setSeeking(false);}
   }
   function jump(index:number) {
-    setSampleIndex(index);const sample=session?.samples[index];if(sample)void seekPlayback(sample.requestedTimeMs/1000);
+    setSampleIndex(index);const sample=session?.samples[index];
+    if(sample)void seekPlayback(replayTimeMs(sample)/1000, sample.decode.method === 'webcodecs' ? sample.sourceTimeMs : undefined);
   }
   const exact = session && !seeking ? (matchingSample(session.samples, timeMs) ?? (video.current?.paused ? session.samples.find(s=>s.decode.timeBasis==='seek-position-estimate' && Math.abs(s.requestedTimeMs/1000-video.current!.currentTime)<=SEEK_POSITION_TOLERANCE_SECONDS):undefined)) : undefined;
   // Between samples (playing or paused): show the closest analyzed frame (at most half an interval away) and say so.
@@ -379,7 +385,7 @@ export function App() {
                 if (!v) return;
                 // Paused/off-screen videos may throttle rVFC. The same completed seek target
                 // maps to the decoded frame recorded by the analysis decoder.
-                const known = session?.samples.find(s => Math.abs(s.requestedTimeMs - v.currentTime * 1000) <= 1);
+                const known = session?.samples.find(s => Math.abs(replayTimeMs(s) - v.currentTime * 1000) <= 1);
                 setTimeMs(known?.sourceTimeMs ?? v.currentTime * 1000); setSeeking(false);
               }}
               onError={() => { if (info) { setError(`影片播放解碼失敗：${DECODE_HELP}`); setSession(null); } }} />

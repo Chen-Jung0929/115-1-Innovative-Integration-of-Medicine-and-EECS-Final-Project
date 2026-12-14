@@ -429,6 +429,7 @@ test('@smoke real SDK loads local WASM and rejects invalid model bytes', async (
 });
 
 test('@official real Google Heavy download and MediaPipe inference on synthetic MP4', async ({ page }) => {
+  test.setTimeout(240_000);
   await page.goto('./');
   await page.getByLabel('影片檔：').setInputFiles(video);
   await page.getByLabel('分析模式', { exact: true }).selectOption('heavy');
@@ -445,6 +446,29 @@ test('@official real Google Heavy download and MediaPipe inference on synthetic 
   const knees = csvRows(await downloadText(page, /^下載 CSV$/)).filter(row => row.joint === 'knee');
   expect(knees).toHaveLength(20);
   expect(knees.every(row => row.valid === 'false' && row.raw_angle_deg === '')).toBe(true);
+  if (await page.evaluate(() => 'VideoDecoder' in window && 'OffscreenCanvas' in window &&
+    ((navigator as Navigator & {deviceMemory?:number}).deviceMemory ?? 4) >= 4)) {
+    expect(session.run?.samplingPolicy).toBe('nearest-pts-half-period-v1');
+    expect(session.samples.every(s => s.decode.method === 'webcodecs' && s.decode.timeBasis === 'presentation')).toBe(true);
+    expect(knees.every(row => row.decode_method === 'webcodecs')).toBe(true);
+  }
+  const cache = 'joint-motion-pose-heavy-' + session.metadata.model.assetSha256;
+  await expect.poll(() => page.evaluate(async ({cache, official}) => {
+    const entries = await (await caches.open(cache)).keys();
+    return entries.length === 1 && entries[0]?.url === official;
+  }, {cache, official})).toBe(true);
+  let retries = 0;
+  await page.route(official, route => { retries++; return route.abort(); });
+  await page.reload();
+  await page.getByLabel('影片檔：').setInputFiles(video);
+  await page.getByLabel('分析模式', { exact: true }).selectOption('heavy');
+  await page.getByRole('button', { name:'開始分析', exact:true }).click();
+  await expect(page.getByText('分析完成；', {exact:false})).toBeVisible({ timeout:40_000 });
+  const rerun: Session = JSON.parse(await downloadText(page, /下載研究 JSON/));
+  expect(retries).toBe(0);
+  expect(rerun.metadata.model).toEqual(session.metadata.model);
+  expect(rerun.metadata.sessionId).not.toBe(session.metadata.sessionId);
+  expect(rerun.samples).toHaveLength(10);
 });
 
 test('@smoke pre/post squats align without manual marks and invalid clips cannot export', async ({ page }) => {
@@ -674,4 +698,19 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
   await expect(page.getByRole('button',{name:'匯出比較 JSON'})).toHaveCount(0);
   await analyse.click();
   await expect(page.getByRole('alert')).toContainText('後測：');
+  if (!portrait) {
+    // An invalid replacement must not discard the unchanged baseline or expose a stale report.
+    await after.setInputFiles(fixture('blue'));
+    await analyse.click();
+    await expect(scrub).toBeVisible({timeout:30_000});
+    await expect(page.getByText(/沿用前測量測/)).toBeVisible();
+    const replaced = JSON.parse(await downloadText(page,/^匯出比較 JSON$/));
+    expect(replaced.before.source.sessionId).toBe(result.before.source.sessionId);
+    expect(replaced.after.source.sessionId).not.toBe(result.after.source.sessionId);
+    await page.getByRole('button',{name:'重新分析',exact:true}).click();
+    await expect(scrub).toBeVisible({timeout:30_000});
+    await expect(page.getByText(/沿用前測量測/)).toHaveCount(0);
+    const fresh = JSON.parse(await downloadText(page,/^匯出比較 JSON$/));
+    for (const role of ['before','after']) expect(fresh[role].source.sessionId).not.toBe(replaced[role].source.sessionId);
+  }
 });
