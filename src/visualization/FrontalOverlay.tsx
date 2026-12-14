@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import type { Sample } from '../domain/analysis';
 import { FRONTAL_LANDMARKS as L, frontalFrame, headPoint } from '../biomechanics/frontal';
 import { sourcePoint, type Point } from '../biomechanics/knee';
+import { FEET_HINT, footInView } from '../biomechanics/feet';
 import { LATERAL_INDICES, SIDE_PLUMB_INDICES } from '../biomechanics/lateral';
 import { deepEnough, type BodyPart } from '../motion/frontalCues';
 import { OBLIQUE_MIN_SHOULDER_RATIO, type FrontalFrame } from '../motion/frontalTimeline';
@@ -55,11 +56,20 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
       return [{ x: c.x + dx, y: c.y + dy }, { x: c.x - dx, y: c.y - dy }];
     };
     const n = frame.neutral;
+    /** Field report 2026-12-14: a toe hidden by a desk was still drawn. Hide its line and ask for the feet instead. */
+    const feetHint = () => {
+      ctx.font = `700 ${Math.round(unit * 5)}px system-ui, sans-serif`;
+      const w = ctx.measureText(FEET_HINT).width, y = height - unit * 6;
+      ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect((width - w) / 2 - unit * 2, y - unit * 4, w + unit * 4, unit * 8);
+      label(FEET_HINT, { x: width / 2, y }, '#fff', 'center');
+    };
 
     // Side view (handout p.12): toe plumb line, trunk vs vertical, values next to the body.
     if (frame.view === 'side' && frame.lateral) {
       const lat = frame.lateral;
-      const [S, H, K, A, E, T] = LATERAL_INDICES[lat.side].map(i => pt(i));
+      const [S, H, K, A, E, toePoint] = LATERAL_INDICES[lat.side].map(i => pt(i));
+      const toeClear = footInView(sample.landmarks, lat.side);
+      const T = toeClear ? toePoint : null;
       const kc = hot.has('side-knee') ? ALERT : TOE, tc = hot.has('side-trunk') ? ALERT : TRUNK;
       // Value labels go on the side the person faces (heel → toe), so they never run back across the hip (ADR-105).
       const front = T && E ? (Math.sign(T.x - E.x) || 1) : 1;
@@ -99,13 +109,14 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
         if (lat.trunkLean.valid) label(`上身前傾 ${Math.round(lat.trunkLean.value)}°`, { x: front > 0 ? Math.max(H.x, S.x) + unit * 4 : Math.min(H.x, S.x) - unit * 4, y: (H.y + S.y) / 2 }, tc, front > 0 ? 'left' : 'right');
       }
       if (A && K) line(A, K, 'rgba(255,255,255,.75)', unit * 0.8);
-      if (K && lat.kneeForward.valid) {
+      if (K && lat.kneeForward.valid && toeClear) {
         const v = lat.kneeForward.value;
         label(v > 0 ? `膝超過腳尖 ${Math.round(v * 100)}%小腿長` : '膝在腳尖後方', { x: K.x + front * unit * 5, y: K.y }, kc, front > 0 ? 'left' : 'right');
       }
       for (const q of [S, H, A, E]) if (q) dot(q, '#fff', unit * 1.6);
       if (K) dot(K, hot.has('side-knee') ? ALERT : '#fff', unit * 2.2);
       if (T) dot(T, TOE);
+      if (!toeClear) feetHint();
       return;
     }
     const f = frame.approximate ? frontalFrame(sample.landmarks, width, height, OBLIQUE_MIN_SHOULDER_RATIO) : frontalFrame(sample.landmarks, width, height);
@@ -133,14 +144,16 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
       dot(f.hipMid, LINE); // left–right stand-in for 恥骨聯合 (height not verified)
     }
     // Toe plumb lines (handout p.11): vertical through each toe up to above the knee.
-    for (const [toe, knee, part] of [[L.leftToe, L.leftKnee, 'knee-left'], [L.rightToe, L.rightKnee, 'knee-right']] as const) {
-      const t = pt(toe), k = pt(knee);
+    const clear = { left: footInView(sample.landmarks, 'left'), right: footInView(sample.landmarks, 'right') };
+    for (const [toe, knee, part, foot] of [[L.leftToe, L.leftKnee, 'knee-left', 'left'], [L.rightToe, L.rightKnee, 'knee-right', 'right']] as const) {
+      const t = clear[foot] ? pt(toe) : null, k = pt(knee);
       const c = hot.has(part) ? ALERT : TOE;
       if (t && k) line({ x: t.x, y: t.y }, { x: t.x, y: k.y - unit * 10 }, c, unit * 0.8, [unit * 2, unit * 1.6]);
       if (k) dot(k, hot.has(part) ? ALERT : '#fff', unit * 2);
       if (t) dot(t, TOE);
     }
-    const lt = pt(L.leftToe), rt = pt(L.rightToe), lk = pt(L.leftKnee), rk = pt(L.rightKnee);
+    const lt = clear.left ? pt(L.leftToe) : null, rt = clear.right ? pt(L.rightToe) : null, lk = pt(L.leftKnee), rk = pt(L.rightKnee);
+    if (!clear.left || !clear.right) feetHint();
     if (lt && rt && lk && rk) label('腳尖線', { x: Math.max(lt.x, rt.x) + unit * 3, y: (Math.min(lk.y, rk.y) + Math.max(lt.y, rt.y)) / 2 }, hot.has('knee-left') || hot.has('knee-right') ? ALERT : TOE);
     for (const i of [L.leftShoulder, L.rightShoulder]) { const p = pt(i); if (p) dot(p, hot.has('shoulder') ? ALERT : '#fff', unit * 2); }
     for (const i of [L.leftHip, L.rightHip]) { const p = pt(i); if (p) dot(p, hot.has('pelvis') ? ALERT : '#fff', unit * 2); }

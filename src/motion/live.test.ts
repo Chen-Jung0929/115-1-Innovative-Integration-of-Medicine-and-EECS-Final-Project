@@ -75,6 +75,8 @@ describe('hands-free ready gate', () => {
     expect(gate.observe([humanPose(.2), humanPose(-.3)], 1200).reason).toBe('multiple-people');
     const cut = humanPose(.2); cut[25]!.visibility = .1; cut[26]!.visibility = .1;
     expect(gate.observe([cut], 1300).reason).toBe('not-full-body');
+    const hiddenToe = humanPose(.2); hiddenToe[32]!.visibility = .1; // a desk in front of the right toe
+    expect(gate.observe([hiddenToe], 1350).reason).toBe('feet-not-visible');
     expect(gate.observe([], 1400).reason).toBe('no-person');
     for (let t = 1500; t < 3000; t += 100) expect(gate.observe([humanPose(.2)], t).ready).toBe(false);
     expect(gate.observe([humanPose(.2)], 3000).ready).toBe(true);

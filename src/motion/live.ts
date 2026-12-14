@@ -7,6 +7,7 @@ import { createFullFrameIdentity } from '../tracking/identity';
 import { measureKnees, trackingPolicySnapshot } from './measure';
 import { poseQuality, type Torso } from '../biomechanics/poseQuality';
 import { kneeObservation } from '../biomechanics/jointQuality';
+import { feetInView } from '../biomechanics/feet';
 
 /** Target live inference rate. Same as uploaded video since ADR-081 (was higher than offline 5 Hz) so feedback feels immediate; identity gates are per-second. */
 export const LIVE_SAMPLING_HZ = 10;
@@ -82,11 +83,13 @@ export function createReadyGate(width: number, height: number, policy = READY_PO
   let anchor: { torso: Torso; since: number; last: number } | null = null;
   return {
     reset() { anchor = null; },
-    observe(candidates: readonly Landmark[][], timeMs: number): { ready: boolean; heldMs: number; reason: 'no-person' | 'multiple-people' | 'not-full-body' | 'moving' | 'holding' | 'ready' } {
+    observe(candidates: readonly Landmark[][], timeMs: number): { ready: boolean; heldMs: number; reason: 'no-person' | 'multiple-people' | 'not-full-body' | 'feet-not-visible' | 'moving' | 'holding' | 'ready' } {
       if (candidates.length !== 1) { anchor = null; return { ready: false, heldMs: 0, reason: candidates.length ? 'multiple-people' : 'no-person' }; }
       const points = candidates[0]!, qc = poseQuality(points, width, height);
       const kneeVisible = (['left', 'right'] as const).some(side => kneeObservation(points, side, width, height).reasons.length === 0);
       if (!qc.accepted || !qc.torso || !kneeVisible) { anchor = null; return { ready: false, heldMs: 0, reason: 'not-full-body' }; }
+      // Knee-over-toe lines need the toes: do not start while a foot is hidden or cut off (field report 2026-12-14).
+      if (!feetInView(points, width, height).ok) { anchor = null; return { ready: false, heldMs: 0, reason: 'feet-not-visible' }; }
       const torso = qc.torso;
       const still = anchor && timeMs - anchor.last <= policy.maxGapMs && timeMs > anchor.last
         && Math.hypot(torso.x - anchor.torso.x, torso.y - anchor.torso.y) / Math.max(torso.length, anchor.torso.length) <= policy.maxCenterTorso
