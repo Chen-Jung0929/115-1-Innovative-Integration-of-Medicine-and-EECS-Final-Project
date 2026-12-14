@@ -14,13 +14,21 @@ export function syntheticPose() {
   return pose;
 }
 
-export async function expectAlignedPicture(stage: Locator, aspect: number) {
-  const picture = await stage.locator('video').boundingBox();
-  const skeleton = await stage.locator('canvas.overlay').boundingBox();
-  expect(picture).not.toBeNull();
-  expect(skeleton).not.toBeNull();
-  for (const key of ['x', 'y', 'width', 'height'] as const) {
-    expect(Math.abs(skeleton![key] - picture![key])).toBeLessThan(1);
+export async function expectAlignedPicture(stage: Locator, aspect: number, extraLayers: string[] = []) {
+  const selectors = ['video', 'canvas.overlay', ...extraLayers];
+  for (const selector of selectors) await expect(stage.locator(selector)).toBeVisible();
+  // Auto-scrolling can move the entire stage between separate Playwright calls.
+  // Read the picture and every layer in the same browser layout pass.
+  const [picture, ...layers] = await stage.evaluate((element, names) => names.map(name => {
+    const { x, y, width, height } = element.querySelector(name)!.getBoundingClientRect();
+    return { x, y, width, height };
+  }), selectors);
+  expect(picture!.width).toBeGreaterThan(0);
+  expect(picture!.height).toBeGreaterThan(0);
+  for (const layer of layers) {
+    for (const key of ['x', 'y', 'width', 'height'] as const) {
+      expect(Math.abs(layer[key] - picture![key])).toBeLessThan(1);
+    }
   }
   expect(Math.abs(picture!.width - picture!.height * aspect)).toBeLessThan(1);
 }

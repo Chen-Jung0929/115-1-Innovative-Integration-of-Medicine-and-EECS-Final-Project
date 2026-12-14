@@ -25,6 +25,13 @@ describe('single-clip review time', () => {
     expect(reviewTimeText(8996, estimate, false)).toBe('來源影格時間：8.996 秒。對應取樣 #90（取樣約 9.000 秒）');
     expect(reviewTimeText(9000, estimate, false)).toBe('來源影格時間：9.000 秒。對應取樣 #90（取樣時間為估計值）');
   });
+  it('marks a position-only replay independently of the analysis timestamp', () => {
+    expect(reviewTimeText(9000, presentation, false, true)).toBe('來源影格時間：8.996 秒。對應取樣 #90（回放定位約 9.000 秒）');
+    expect(reviewTimeText(9000, estimate, false, true)).toBe('回放定位約 9.000 秒。對應取樣 #90（取樣時間為估計值）');
+    expect(reviewTimeText(9000, undefined, false, true)).toBe('回放定位約 9.000 秒。無對應取樣。');
+    expect(reviewTimeText(8997.033, presentation, true)).toContain('相差 1 毫秒');
+    expect(reviewTimeText(8996.25, presentation, true)).toContain('相差 不到 1 毫秒');
+  });
   it('keeps the existing distinction between matched, nearby and missing samples', () => {
     expect(reviewTimeText(8996, presentation, false)).toBe('來源影格時間：8.996 秒。對應取樣 #90');
     expect(reviewTimeText(9030, presentation, true)).toContain('取樣 #90，相差 0.03 秒');

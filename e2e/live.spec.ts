@@ -68,10 +68,13 @@ test('live camera starts hands-free, ends a segment on a second person, restarts
   await page.getByRole('button', { name: '看原始畫面', exact: true }).click();
   await expect(page.getByRole('button', { name: '看原始畫面', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: '單片分析', exact: true }).click();
-  await expect(page.getByText('影片檔：MP4、MOV（iPhone）、M4V、WebM（最多 500 MB、10 分鐘）')).toBeVisible();
+  await expect(page.getByText('影片檔：MP4、MOV、M4V、WebM，10 分鐘、500 MB 以內')).toBeVisible();
   await expect(page.getByText(/^video-live-.*\.mp4 · /)).toBeVisible({ timeout: 15000 });
   await expect(page.getByRole('status').filter({ hasText: /分析完成/ })).toBeVisible({ timeout: 60000 });
   await expect(page.getByRole('complementary', { name: '分析完成摘要' })).toBeVisible();
+  await expect(page.getByLabel('影片動作', { exact: true })).toHaveValue('markers');
+  await expect(page.getByRole('switch', { name: '參考線', exact: true })).toBeChecked();
+  await expect(page.getByRole('heading', { name: /深蹲姿勢/ })).toHaveCount(0);
   // Saved live segments survive the trip to the upload view.
   await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
   await expect(page.getByLabel('選擇量測段')).toBeVisible();
