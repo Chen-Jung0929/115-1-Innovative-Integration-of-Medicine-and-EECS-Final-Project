@@ -9,7 +9,8 @@ import { sourcePoints, type Point } from './knee';
  */
 export const LATERAL_POLICY = {
   version: 'squat-lateral-image-v1',
-  viewDefinition: 'view-shoulder-width-over-torso-v1',
+  /** ADR-119: side by the 2D shoulder/torso ratio; frontal vs oblique by the world shoulder turn (was view-shoulder-width-over-torso-v1). */
+  viewDefinition: 'view-ratio-side-world-shoulder-yaw-frontal-v1',
   kneeForwardDefinition: 'knee-ahead-of-toe-plumb-shank-length-v1',
   trunkLeanDefinition: 'trunk-forward-lean-near-side-image-vertical-v1',
   tibiaLeanDefinition: 'shank-forward-lean-near-side-image-vertical-v1',
@@ -24,7 +25,6 @@ export const LATERAL_POLICY = {
    * many ±45° clips frontal (ratio ≈ 0.50–0.59 at 45°, frontal ≈ 0.64–0.79). Without world points the ratio rule stays.
    */
   frontalMaxYawDeg: 20,
-  yawDefinition: 'view-ratio-side-world-shoulder-yaw-frontal-v1',
 } as const;
 
 export type ViewKind = 'frontal' | 'side' | 'oblique';

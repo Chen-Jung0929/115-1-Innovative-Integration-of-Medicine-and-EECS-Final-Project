@@ -283,7 +283,7 @@ export function App() {
   }, [squatChecks, angleVariant, angleStudent]);
   const modelFlexMap = useMemo(() => squatChecks && session && angleStudent && angleStudent.variant === angleVariant ? sessionModelFlexion(angleStudent.model, session.samples, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx) : null, [squatChecks, session, angleStudent, angleVariant]);
   const modelForClip = !!modelFlexMap && modelFlexMap.size > 0;
-  const chartShown: ChartMetric = MODEL_CHART_METRICS.includes(visibleChartMetric) && !modelForClip ? 'knee' : visibleChartMetric;
+  const chartShown: ChartMetric = MODEL_CHART_METRICS.includes(visibleChartMetric) && !modelForClip ? defaultChartMetric(clipView, clipHas3d) : visibleChartMetric;
   // ADR-113/119: the default curve follows the big number (model curve when the model gives this clip values, off side view).
   useEffect(() => { if (session) setChartMetric(m => (m === 'knee' || m === 'knee3d' || m === 'kneeModel') ? defaultChartMetric(clipView, clipHas3d, modelForClip) : m); }, [session, clipView, clipHas3d, modelForClip]);
   const modelFlex = (joint: 'knee' | 'hip', s: 'left' | 'right') => (sample ? modelFlexMap?.get(sample.sampleIndex)?.[`${joint}_${s === 'left' ? 'L' : 'R'}`] : undefined) ?? null;
