@@ -590,7 +590,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     <section className="card" aria-labelledby="live-view-title" hidden={!live && state !== 'requesting'}><h2 id="live-view-title">即時畫面與角度</h2>
       {live && <p role="status" className={measuring && sample?.tracking.accepted && (sample.left.valid || sample.right.valid) && !liveNotice ? 'live-status' : 'live-status wait'}>
         <span>{measuring ? liveStatus(sample, liveNotice) : waitStatus(ready)}</span>
-        {rec.current && <span className="recording-indicator">錄影中</span>}
+        <span className="live-status-end">{rec.current && <span className="recording-indicator">錄影中</span>}
+          {/* The page scrolls to the picture when measuring starts; keep a way to stop right here. */}
+          <button type="button" className="secondary live-stop" aria-label="停止鏡頭（畫面旁）" onClick={() => stop()}>停止</button></span>
       </p>}
       <div className="workspace"><div className="stage-col">
         <div ref={stage} className={mirrored ? 'video-stage mirrored' : 'video-stage'}

@@ -72,5 +72,5 @@ it('reports tenths of decoded MB instead of announcing every packet', () => {
   const show = vi.fn();
   const update = modelDownloadProgress('Full', show);
   [1, 99_999, 100_000, 104_500, 199_999, 9_398_198].forEach(update);
-  expect(show.mock.calls).toEqual([['下載 Full 模型 · 已收到 0.1 MB'], ['下載 Full 模型 · 已收到 9.3 MB']]);
+  expect(show.mock.calls).toEqual([['下載辨識模型（Full）· 已收到 0.1 MB'], ['下載辨識模型（Full）· 已收到 9.3 MB']]);
 });

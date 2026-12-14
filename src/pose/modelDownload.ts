@@ -7,7 +7,7 @@ export function modelDownloadProgress(name: string, show: (message: string) => v
     const tenth = Math.floor(received / 100_000);
     if (tenth > lastTenth) {
       lastTenth = tenth;
-      show(`下載 ${name} 模型 · 已收到 ${(tenth / 10).toFixed(1)} MB`);
+      show(`下載辨識模型（${name}）· 已收到 ${(tenth / 10).toFixed(1)} MB`);
     }
   };
 }
