@@ -403,7 +403,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
             </output>
           </p>}
           <div className="pair-sources">
-            <label>本頁錄影<select aria-label={label[role]+'本頁錄影'} value={clip?.recordingId ?? ''}
+            {(availableRecordings.length > 0 || processing || !!clip?.recordingId) && <label className="recording-pick">本頁錄影<select aria-label={label[role]+'本頁錄影'} value={clip?.recordingId ?? ''}
               disabled={!!progress || !availableRecordings.length} onChange={e => {
                 const entry = availableRecordings.find(r => r.id === e.currentTarget.value);
                 if (entry) assign(role, entry);
@@ -414,7 +414,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
               {availableRecordings.map((r, i) => <option key={r.id} value={r.id} disabled={r.id === clips[role === 'before' ? 'after' : 'before']?.recordingId}>
                 {i === 0 && r === recordings[0] ? '最新 · ' : ''}{new Date(r.startedAt).toLocaleTimeString('zh-TW', { hour12: false })} · {durationLabel((r.endedAt - r.startedAt) / 1000)}
               </option>)}
-            </select></label>
+            </select></label>}
             <label className="file-pick"><span className="file-btn">選擇本機檔案</span>
               <input type="file" aria-label={label[role]+'影片'} accept={VIDEO_ACCEPT} disabled={!!progress} onChange={e=>{
                 const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (f) choose(role, f);
@@ -435,10 +435,11 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         </fieldset>;
       })}</div>
       <div className="compare-actions pair-primary">
-        {progress ? <button className="secondary" onClick={()=>{running.current?.abort(); setCancelled(true);}}>取消分析</button> :
-          <button className="primary" disabled={!clips.before || !clips.after} onClick={()=>void start()}>{sessions?'重新分析':'分析並比較'}</button>}
         <label>比較側別<select aria-label="比較哪一側膝蓋" value={side} disabled={!!progress}
           onChange={e=>chooseSide(e.currentTarget.value as AnatomicalSide)}><option value="left">身體左側</option><option value="right">身體右側</option></select></label>
+        {progress ? <button className="secondary" onClick={()=>{running.current?.abort(); setCancelled(true);}}>取消分析</button> :
+          <button className="primary" disabled={!clips.before || !clips.after} onClick={()=>void start()}>{sessions?'重新分析':'分析並比較'}</button>}
+        {!progress && (!clips.before || !clips.after) && <span className="small muted">{!clips.before && !clips.after ? '放入前測和後測影片後就能比較。' : `還差${clips.before ? '後測' : '前測'}影片。`}</span>}
       </div>
       {progress && <AnalysisProgress phase={progress.detail} done={progress.done} total={progress.total}
         next={progress.detail.startsWith('前測：') ? '前測完成後還要分析後測。' : ''}/>}

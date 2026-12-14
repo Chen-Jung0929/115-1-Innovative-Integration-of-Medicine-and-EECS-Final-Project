@@ -87,6 +87,9 @@ export function cameraErrorMessage(error: unknown): string {
   }
 }
 
+/** Smallest frame side the tracker accepts (see checkedRoi). */
+const MIN_FRAME_PX = 32;
+
 export async function openCamera(video: HTMLVideoElement, facing: Facing, signal: AbortSignal): Promise<MediaStream> {
   const stream = await requestStream(facing, signal);
   // Late grants and play errors must never detach a newer attempt from the same video.
@@ -102,17 +105,22 @@ export async function openCamera(video: HTMLVideoElement, facing: Facing, signal
     video.muted = true; video.playsInline = true; video.srcObject = stream;
     await video.play();
     signal.throwIfAborted();
-    if (!video.videoWidth || !video.videoHeight) {
+    // Some cameras (and Chrome's fake device) first report a placeholder size such as 2 x 2 and
+    // only resize once the first real frame arrives; wait for a usable size before tracking starts.
+    const usable = () => video.videoWidth >= MIN_FRAME_PX && video.videoHeight >= MIN_FRAME_PX;
+    if (!usable()) {
       await new Promise<void>((resolve, reject) => {
         const cleanup = () => {
           clearTimeout(timer);
           video.removeEventListener('loadeddata', loaded);
+          video.removeEventListener('resize', loaded);
           signal.removeEventListener('abort', abort);
         };
-        const loaded = () => { cleanup(); resolve(); };
+        const loaded = () => { if (usable()) { cleanup(); resolve(); } };
         const abort = () => { cleanup(); reject(signal.reason); };
         const timer = setTimeout(() => { cleanup(); reject(new Error('鏡頭沒有回傳畫面，請重試。')); }, 5000);
-        video.addEventListener('loadeddata', loaded, { once: true });
+        video.addEventListener('loadeddata', loaded);
+        video.addEventListener('resize', loaded);
         signal.addEventListener('abort', abort, { once: true });
       });
     }

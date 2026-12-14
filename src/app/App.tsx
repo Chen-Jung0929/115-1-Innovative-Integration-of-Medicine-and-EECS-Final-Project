@@ -175,7 +175,17 @@ export function App() {
         if (!controller.signal.aborted) setProgress({ done, total, phase });
       },{pipeline:workspace?.config ?? DEFAULT_PIPELINE,samplingHz,modelVariant,...(sourceSha256?{sourceSha256}:{})});
       controller.signal.throwIfAborted(); if(storedSession)setHistory(h=>[...h,storedSession]);setSession({...result,analysisRevision:{...result.analysisRevision,parentSessionId:storedSession?.metadata.sessionId??null}});setStale(false);
-      if (video.current && result.samples[0]) video.current.currentTime = result.samples[0].requestedTimeMs / 1000;
+      // Open on the first sample with a measured knee, so the first view is not an empty "N/A" frame
+      // when the clip starts before the person is in view.
+      const firstValid = Math.max(0, result.samples.findIndex(s => s.left.valid || s.right.valid));
+      setSampleIndex(firstValid);
+      if (video.current && result.samples[firstValid]) video.current.currentTime = result.samples[firstValid].requestedTimeMs / 1000;
+      // Bring the video and readings into view (on a phone they sit a full screen below the button).
+      // Wait for the result layout to settle; scroll only when the review card is not already near the top.
+      setTimeout(() => {
+        const title = document.getElementById('review-title'), top = title?.getBoundingClientRect().top;
+        if (title && top !== undefined && (top < 0 || top > window.innerHeight * 0.35)) title.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 300);
       setNotice(`分析完成；本次用時 ${durationLabel((performance.now()-started)/1000)}。`);
     } catch (e) { if (!controller.signal.aborted) setError(message(e)); }
     finally { if (!controller.signal.aborted) setBusy(false); }
@@ -299,7 +309,7 @@ export function App() {
     <div hidden={mode!=='video'}>
     <section className="card setup" aria-label="選擇影片">
       <div className="setup-row">
-        <label className="file-pick"><span className="file-btn">{info ? '更換影片' : '選擇影片'}</span><span className="hint">影片檔：MP4、MOV（iPhone）、M4V、WebM（最多 500 MB、10 分鐘）</span><input type="file" accept={VIDEO_ACCEPT} disabled={busy || loading} onChange={e => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void choose(f); }} /></label>
+        <label className="file-pick"><span className="file-btn">{info ? '更換影片' : '選擇影片'}</span><span className="hint">MP4、MOV、M4V、WebM，10 分鐘、500 MB 以內</span><input type="file" accept={VIDEO_ACCEPT} disabled={busy || loading} onChange={e => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void choose(f); }} /></label>
         <div className="actions">{busy ? <button className="secondary" onClick={cancel}>取消分析</button> : <button className="primary" disabled={!info || !selection || selecting || loading} onClick={() => void run()}>{error === MODEL_LOAD_ERROR ? '重試分析' : session ? '重新分析' : '開始分析'}</button>}</div>
       </div>
       {loading && <p role="status">讀取影片中…</p>}
@@ -346,12 +356,14 @@ export function App() {
       <div className="card-head"><h2 id="review-title">動作檢查</h2>
         <div className="toolbar">
           {info && <label className="switch"><input type="checkbox" role="switch" checked={frontalView} onChange={e=>setFrontalView(e.target.checked)} /><span>{squatChecks ? '姿勢檢查線' : '參考線'}</span></label>}
-          {showSquatLines && <label className="compact">基準線位置<select aria-label="基準線位置" value={baselineSource} onChange={e=>setBaselineSource(e.target.value as BaselineSource)}><option value="standing-trunk">站直時的軀幹中線（預設）</option><option value="heel-midpoint">兩腳跟中點</option></select></label>}
-          {showSquatLines && <label className="compact">檢查方式<select aria-label="檢查方式" value={viewChoice} onChange={e=>setViewChoice(e.target.value as ViewChoice)}><option value="auto">自動判斷拍攝角度（預設）</option><option value="frontal">一律用正面檢查</option><option value="side">一律用側面檢查</option></select></label>}
-          {showSquatLines && viewChoice==='auto' && <label className="switch"><input type="checkbox" role="switch" checked={obliqueRef} onChange={e=>setObliqueRef(e.target.checked)} /><span>斜角也判斷（僅供參考）</span></label>}
           <label className="compact">顯示側別<select value={side} onChange={e => setSide(e.target.value as typeof side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
         </div>
       </div>
+      {showSquatLines && <details className="fold check-settings"><summary>檢查設定</summary><div className="toolbar">
+          <label className="compact">基準線位置<select aria-label="基準線位置" value={baselineSource} onChange={e=>setBaselineSource(e.target.value as BaselineSource)}><option value="standing-trunk">站直時的軀幹中線（預設）</option><option value="heel-midpoint">兩腳跟中點</option></select></label>
+          <label className="compact">檢查方式<select aria-label="檢查方式" value={viewChoice} onChange={e=>setViewChoice(e.target.value as ViewChoice)}><option value="auto">自動判斷拍攝角度（預設）</option><option value="frontal">一律用正面檢查</option><option value="side">一律用側面檢查</option></select></label>
+          {viewChoice==='auto' && <label className="switch"><input type="checkbox" role="switch" checked={obliqueRef} onChange={e=>setObliqueRef(e.target.checked)} /><span>斜角也判斷（僅供參考）</span></label>}
+        </div></details>}
       <div className={session ? "workspace" : "workspace preview-only"}><div className="stage-col">
         <VideoReview video={video} duration={info?.duration} time={timeMs / 1000}
           disabled={selecting || busy || loading || mode !== 'video'}
