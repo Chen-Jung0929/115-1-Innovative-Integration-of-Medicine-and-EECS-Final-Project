@@ -147,6 +147,13 @@ describe('automatic pre/post squat report', () => {
     const hole = await select([22,23,24,25,26,27,28]);
     expect(hole.data.frames.some(s=>s.requestedTimeMs===800)).toBe(false);
     expect(() => run(hole,b)).toThrow(/取樣缺口/);
+    for (const failedRole of ['before','after'] as const) {
+      const pair = failedRole === 'before' ? [hole,b] as const : [b,hole] as const;
+      expect(() => run(...pair)).toThrow(expect.objectContaining({
+        failedRole, details:expect.arrayContaining([expect.stringContaining('取樣跳了')]),
+      }));
+    }
+    expect(() => run(a,a)).toThrow(expect.objectContaining({failedRole:undefined}));
   });
   it('automatically crops, maps both squat alignment events to 50% and preserves degree changes', () => {
     const report = run();

@@ -7,6 +7,7 @@ test('multi-pose regression stays locked after two people overlap and a single r
       contentType: 'application/javascript', body: `
         export const MODEL_URL='https://example.invalid/synthetic', LIVE_MODEL_URL=MODEL_URL;
         export const MODEL_VERSION='synthetic', MODEL_LOAD_ERROR='synthetic model failure';
+        export const hasBuiltInHeavy=()=>false;
         export async function modelBytes(){return {bytes:new Uint8Array(),hash:'synthetic',id:'synthetic'}}
         export async function createPoseEngine(_,numPoses){
           if(numPoses!==2)throw new Error('Expected the two-pose pipeline');

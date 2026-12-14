@@ -10,6 +10,7 @@ test('live camera starts hands-free, ends a segment on a second person, restarts
     export const LIVE_MODEL_URL='https://example.invalid/synthetic-live';
     export const MODEL_VERSION='synthetic-adapter-test';
     export const MODEL_LOAD_ERROR='模型載入失敗，請確認網路後重試';
+    export const hasBuiltInHeavy=()=>false;
     export async function modelBytes(){return {bytes:new Uint8Array(),hash:'synthetic',id:'synthetic'};}
     export async function createPoseEngine(){let previous=-1;return {close(){},detect(canvas,time){
       if(time<=previous)throw new Error('non-monotonic timestamp');previous=time;
@@ -135,6 +136,7 @@ test('cancelling engine startup keeps the camera off and a late engine cannot re
   await page.route('**/src/pose/mediapipe.ts', route => route.fulfill({ contentType: 'application/javascript', body: `
     export const MODEL_URL='https://example.invalid/synthetic', LIVE_MODEL_URL=MODEL_URL;
     export const MODEL_VERSION='synthetic', MODEL_LOAD_ERROR='模型載入失敗，請確認網路後重試';
+    export const hasBuiltInHeavy=()=>false;
     export async function modelBytes(){return {bytes:new Uint8Array([1]),hash:'synthetic',id:'synthetic'};}
     let attempts=0;
     export async function createPoseEngine(){
@@ -192,6 +194,7 @@ test.describe('tablet with front and rear cameras', () => {
       export const LIVE_MODEL_URL='https://example.invalid/synthetic-live';
       export const MODEL_VERSION='synthetic-adapter-test';
       export const MODEL_LOAD_ERROR='模型載入失敗，請確認網路後重試';
+      export const hasBuiltInHeavy=()=>false;
       export async function modelBytes(){return {bytes:new Uint8Array(),hash:'synthetic',id:'synthetic'};}
       export async function createPoseEngine(){let previous=-1;return {close(){},detect(canvas,time){
         if(time<=previous)throw new Error('non-monotonic timestamp');previous=time;
@@ -232,6 +235,7 @@ test.describe('tablet with front and rear cameras', () => {
       export const LIVE_MODEL_URL='https://example.invalid/synthetic-live';
       export const MODEL_VERSION='synthetic-adapter-test';
       export const MODEL_LOAD_ERROR='模型載入失敗，請確認網路後重試';
+      export const hasBuiltInHeavy=()=>false;
       export async function modelBytes(){return {bytes:new Uint8Array(),hash:'synthetic',id:'synthetic'};}
       export async function createPoseEngine(){let previous=-1;return {close(){},detect(canvas,time){
         if(time<=previous)throw new Error('non-monotonic timestamp');previous=time;

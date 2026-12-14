@@ -19,7 +19,18 @@
   .pre-post :is(td, th) { font-size: .85rem; padding: 6px 3px; overflow-wrap: anywhere; }
 }
 
-.pair-workflow h2 { margin-bottom: .2rem; }
+.pair-workflow .pair-heading { align-items: center; min-height: 40px; margin-bottom: .2rem; }
+.heavy-preload { gap: 4px 10px; font-variant-numeric: tabular-nums; }
+.heavy-preload [role=status]:empty { display: none; }
+.heavy-preload button { padding: 6px 14px; }
+@media (max-width: 560px) {
+  .pair-workflow .pair-heading { column-gap: 6px; }
+  .heavy-preload { column-gap: 5px; }
+  .heavy-preload[data-loading=true] [role=status] {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .heavy-preload[data-loading=true] button { padding-inline: 9px; }
+}
 .pair-workflow .pair-slot { padding: 10px; }
 .pair-slot.before { border-top: 3px solid #0071c2; }
 .pair-slot.after { border-top: 3px solid #cf5a13; }

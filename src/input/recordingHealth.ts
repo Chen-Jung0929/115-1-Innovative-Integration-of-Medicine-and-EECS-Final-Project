@@ -42,8 +42,8 @@ export function createStallMonitor(thresholdMs = STALL_THRESHOLD_MS, graceMs = S
 export function stallAdvice(h: RecordingHealth, skeletonRecorded: boolean): string | null {
   if (!h.stalls) return null;
   const longest = (h.longestStallMs / 1000).toFixed(1);
-  return `錄影時電腦太忙，畫面有 ${h.stalls} 處卡住超過 ${STALL_THRESHOLD_MS / 1000} 秒（最長 ${longest} 秒），回放會看到跳格。` +
-    `建議關閉其他程式或分頁後重錄${skeletonRecorded ? '；也可以關掉「同時錄含骨架影片」再試' : ''}。`;
+  return `錄影預覽有 ${h.stalls} 次停頓超過 ${STALL_THRESHOLD_MS / 1000} 秒（最長 ${longest} 秒）。請先核對原片。` +
+    `若動作中斷，重錄前可關閉其他程式${skeletonRecorded ? '或關掉「同時錄含骨架影片」' : ''}。`;
 }
 
 /** Short description of what the browser actually recorded, e.g. "MP4 · 1280×720 · 每秒 30 格". */

@@ -1,11 +1,23 @@
-import { expect, test } from '@playwright/test';
+import { expect, test as base, webkit, type Page } from '@playwright/test';
 import { downloadText, video } from './browserFixtures';
 import { revision } from './site';
 import type { Session } from '../src/domain/analysis';
 
 const heavyHash = '64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b';
 
-test('a fresh browser runs packaged Heavy without Google, then reuses verified bytes after reload', async ({ page, baseURL }) => {
+// Playwright WebKit's ephemeral profile discards even a 3-byte Cache entry on
+// reload. Use an empty, temporary profile for the cross-reload persistence test.
+// The cache-unavailable smoke test still runs in the normal isolated context.
+const test = base.extend<{ cachePage: Page }>({
+  cachePage: async ({ page, browserName }, use) => {
+    if (browserName !== 'webkit') return use(page);
+    const context = await webkit.launchPersistentContext('');
+    try { await use(context.pages()[0] ?? await context.newPage()); }
+    finally { await context.close(); }
+  },
+});
+
+test('a fresh browser runs packaged Heavy without Google, then reuses verified bytes after reload', async ({ cachePage: page, baseURL }) => {
   test.setTimeout(240_000);
   const home = new URL(baseURL!);
   home.searchParams.set('verify', revision);
@@ -57,6 +69,17 @@ test('a fresh browser runs packaged Heavy without Google, then reuses verified b
   expect(saved).toEqual({ size:30_664_242, sha:heavyHash });
   await page.reload();
   expect(await analyze(1)).not.toBe(first);
+  const compare = page.getByRole('button', {name:'前後測比較', exact:true});
+  const ready = page.getByText('Heavy 已載入', {exact:true});
+  await compare.click();
+  await expect(ready).toBeVisible();
+  // Memory is gone after a reload. Explicit preparation must also work from
+  // the verified application cache with both download sources still blocked.
+  await page.reload();
+  await compare.click();
+  await page.getByRole('button', {name:'預載 Heavy', exact:true}).click();
+  await expect(ready).toBeVisible({timeout:45_000});
+  await expect(page.getByRole('button', {name:'錄製前測', exact:true})).toBeEnabled();
   expect(loads).toBe(1);
   expect(google).toEqual([]);
 });
