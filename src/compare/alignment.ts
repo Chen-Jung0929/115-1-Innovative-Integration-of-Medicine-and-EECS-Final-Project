@@ -9,7 +9,10 @@ export interface Alignment {
   repetitions?: { before: number; after: number };
   event?: { name: string; before: EventMark | null; after: EventMark | null };
 }
-export class AlignmentError extends Error {}
+export class AlignmentError extends Error {
+  /** Plain-language lines explaining which parts of a clip were left out, if known. */
+  constructor(message: string, readonly details: readonly string[] = []) { super(message); }
+}
 export const axisNames: Record<AxisMethod, string> = {
   source: '原始來源時間（秒）', relative: '相對起點時間（秒）', cycle: '所選區間進度（%）', event: '共同事件對齊（%）', 'auto-squat': '自動對齊深蹲（%）',
 };

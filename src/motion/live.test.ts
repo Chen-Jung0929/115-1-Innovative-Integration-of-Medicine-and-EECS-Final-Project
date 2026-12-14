@@ -75,6 +75,14 @@ describe('hands-free ready gate', () => {
     expect(gate.observe([humanPose(.2), humanPose(-.3)], 1200).reason).toBe('multiple-people');
     const cut = humanPose(.2); cut[25]!.visibility = .1; cut[26]!.visibility = .1;
     expect(gate.observe([cut], 1300).reason).toBe('not-full-body');
+    const hiddenToe = humanPose(.2); hiddenToe[32]!.visibility = .1; // a desk in front of the right toe
+    expect(gate.observe([hiddenToe], 1350).reason).toBe('feet-not-visible');
+    // Single frames of a covered foot can pass 0.7; the hold average must still reach 0.75.
+    const borderline = humanPose(.2); borderline[31]!.visibility = .71; borderline[32]!.visibility = .71;
+    const g2 = createReadyGate(640, 360);
+    const seen = [0,100,200,300,400,500,600,700,800,900,1000,1100,1200,1300,1400,1500].map(t => g2.observe([borderline], t));
+    expect(seen.some(r => r.ready)).toBe(false);
+    expect(seen.at(-1)!.reason).toBe('feet-not-visible');
     expect(gate.observe([], 1400).reason).toBe('no-person');
     for (let t = 1500; t < 3000; t += 100) expect(gate.observe([humanPose(.2)], t).ready).toBe(false);
     expect(gate.observe([humanPose(.2)], 3000).ready).toBe(true);

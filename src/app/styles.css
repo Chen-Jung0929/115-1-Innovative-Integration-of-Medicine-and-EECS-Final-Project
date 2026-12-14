@@ -304,3 +304,15 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .shooting-tips li + li { margin-top: 2px; }
 .body-size { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 6px 0; }
 .body-size input { width: 6em; }
+
+/* Start cue (live camera): one large check mark that fades, readable from a few metres away. */
+.start-cue { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; line-height: 1.2; pointer-events: none; color: #fff; font-weight: 700; font-size: clamp(20px, 4vw, 40px);
+  text-shadow: 0 2px 6px rgba(0,0,0,.7); animation: start-cue 1.8s ease-out forwards; }
+.start-cue-mark { display: grid; place-items: center; width: clamp(96px, 22vw, 200px); aspect-ratio: 1; border-radius: 50%;
+  background: rgba(22, 163, 74, .9); font-size: clamp(64px, 15vw, 140px); box-shadow: 0 4px 24px rgba(0,0,0,.35); }
+@keyframes start-cue { 0% { opacity: 0; transform: scale(.85); } 12% { opacity: 1; transform: scale(1); } 75% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .start-cue { animation: none; } }
+.excluded-list ul { margin: 6px 0 0; padding-left: 1.2em; }
+.excluded-list li { margin: 2px 0; }
+.recording-health { flex-basis: 100%; margin: 0; }

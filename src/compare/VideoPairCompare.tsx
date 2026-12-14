@@ -16,7 +16,8 @@ import { FrontalLegend, FrontalOverlay, linesDrawn } from '../visualization/Fron
 import { frontalTimeline } from '../motion/frontalTimeline';
 import { phaseClock, playbackPose, playbackRoles as roles, reviewRateFactor, type ReviewSpeed } from './pairPlayback';
 import { Overlay } from '../visualization/Overlay';
-import type { Role } from './alignment';
+import { AlignmentError, type Role } from './alignment';
+import { describeExclusions } from './autoSquat';
 import { compareSquatSeries, extent, SQUAT_ALIGNMENT_LABEL, type Report } from './report';
 import { adaptSession, metricKey } from './session';
 
@@ -141,7 +142,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   }
 
   const result = useMemo(() => {
-    if (!sessions) return { series: null, error: '', otherSide: null };
+    if (!sessions) return { series: null, error: '', details: [] as readonly string[], otherSide: null };
     const selection = (session: Session) => {
       const data = adaptSession(session);
       return { data, interval:extent(data), origin:'本機影片分析' };
@@ -150,12 +151,15 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
     const revision = document.querySelector<HTMLMetaElement>('meta[name="build-revision"]')?.content;
     const seriesFor = (selected: AnatomicalSide) => compareSquatSeries(before, after, metricKey('knee', selected), revision);
     try {
-      return { series: seriesFor(side), error: '', otherSide: null };
+      return { series: seriesFor(side), error: '', details: [] as readonly string[], otherSide: null };
     } catch (e) {
+      const details = e instanceof AlignmentError ? e.details : [];
+      // Engineers can read the same list in the browser console when a field test fails.
+      if (details.length) console.info('[auto-squat] excluded segments', details);
       const otherSide: AnatomicalSide = side === 'left' ? 'right' : 'left';
       try { seriesFor(otherSide); }
-      catch { return { series: null, error: message(e), otherSide: null }; }
-      return { series: null, error: message(e), otherSide };
+      catch { return { series: null, error: message(e), details, otherSide: null }; }
+      return { series: null, error: message(e), details, otherSide };
     }
   },[sessions,side]);
 
@@ -443,6 +447,10 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       {workError && <p role="alert" className="error">{workError}</p>}
       {result.error && <div>
         <p role="alert" className="error">{sideLabel[side]}無法自動比較。{result.error}</p>
+        {!!result.details.length && <details className="fold excluded-list" open>
+          <summary>哪些片段被排除、為什麼</summary>
+          <ul>{result.details.map(line => <li key={line}>{line}</li>)}</ul>
+        </details>}
         {otherSide ? <button className="secondary" onClick={()=>{focusReview.current = true; chooseSide(otherSide);}}>
           切換比較{sideLabel[otherSide]}
         </button> : <p className="small muted">請換片或改用「已有量測或研究 JSON」選區間。</p>}
@@ -462,7 +470,12 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         <p className="small">前後測次數不同。整組各取中位數。</p>}
       {!!(set.before.skippedSegments || set.after.skippedSegments) &&
         <p className="compare-warning">略過無法確認完整週期的片段：前測 {set.before.skippedSegments} 段、後測 {set.after.skippedSegments} 段。</p>}
-      <p className="small muted">下方顯示前測第 {set.selected.before} 次、後測第 {set.selected.after} 次。2D 差異不代表療效。</p>
+      {!!(set.before.excluded.length || set.after.excluded.length) && <details className="fold excluded-list">
+        <summary>沒有算進去的片段（{set.before.excluded.length + set.after.excluded.length} 段）</summary>
+        <ul>{roles.flatMap(role => describeExclusions(set[role].excluded).map(line =>
+          <li key={role + line}>{label[role]} {line}</li>))}</ul>
+      </details>}
+      <p className="small muted">下方曲線與區間數字只看選中的前測第 {set.selected.before} 次、後測第 {set.selected.after} 次。2D 估計差異不代表治療效果。</p>
     </section>{renderedResults}</>}
   </>;
 }
