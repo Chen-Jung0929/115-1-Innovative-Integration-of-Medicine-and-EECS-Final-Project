@@ -1,4 +1,4 @@
-.pre-post { max-width: 76rem; margin-inline: auto; }
+.pre-post { width: 100%; }
 .compare-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
 .compare-pair fieldset { min-width: 0; margin: 0; padding: 8px 16px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .compare-pair legend { padding-inline: 6px; font-weight: 650; }
@@ -71,7 +71,7 @@
   padding: max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
   background: var(--surface, #fff);
 }
-.pair-review-expanded > :is(.pair-window-toolbar,.compare-pair,.pair-scrub,.pair-primary,p) { max-width: 105rem; margin-inline:auto; }
+.pair-review-expanded > :is(.pair-window-toolbar,.compare-pair,.pair-scrub,.pair-primary,p) { margin-inline:auto; }
 .pair-review-expanded .pair-stage { --pair-height: 52vh; }
 .pair-review-expanded .pair-stage-portrait { --pair-height: 76vh; }
 @supports (height: 100dvh) {

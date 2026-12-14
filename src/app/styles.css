@@ -4,7 +4,6 @@
   --line: #d2d2d7; --hair: #e8e8ed; --accent: #0064c8; --accent-ink: #ffffff; --accent-soft: #e8f1fc;
   --ok: #1d8a4e; --ok-soft: #e7f5ec; --warn: #c9341f; --warn-soft: #fdecea; --note: #8a5a00; --note-soft: #fff6e0;
   --stage: #121820; --radius: 18px; --radius-sm: 12px;
-  --content-width: 112rem;
   --page-gutter: clamp(16px, 2vw, 40px);
   --stage-max-height: 72vh;
   color-scheme: light;
@@ -45,7 +44,7 @@ p { margin: 8px 0; }
 button:disabled { opacity: .52; }
 
 .topbar, main, .disclaimer {
-  padding-inline: max(var(--page-gutter), calc((100% - var(--content-width)) / 2));
+  padding-inline: var(--page-gutter);
 }
 main { padding-block: 20px 40px; }
 .card, section { background: var(--surface); border: 1px solid var(--hair); border-radius: var(--radius); padding: 20px 22px; margin: 0 0 16px; }
@@ -102,7 +101,6 @@ progress::-moz-progress-bar { background: var(--accent); }
 details.fold p { overflow-wrap: anywhere; color: var(--muted); font-size: .92rem; }
 .usage-guide { padding-inline: 4px; }
 .usage-guide > summary { color: var(--text); }
-.usage-guide > p { max-width: 74ch; }
 .usage-guide > h3 { margin-top: 16px; }
 details.fold { border-top: 1px solid var(--hair); margin-top: 14px; padding-top: 2px; }
 summary { cursor: pointer; list-style: none; padding: 10px 0; font-weight: 500; color: var(--accent); }
@@ -270,10 +268,10 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .skeleton3d { margin-top: 12px; border: 1px solid var(--line, rgba(127,127,127,.25)); border-radius: 14px; padding: 10px 12px; }
 .skeleton3d-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; font-size: .95rem; flex-wrap: wrap; }
 .skeleton3d-stage { position: relative; }
-.skeleton3d canvas { display: block; width: 100%; max-width: 480px; aspect-ratio: 4 / 3; margin: 6px auto 0; touch-action: none; cursor: grab; }
+.skeleton3d canvas { display: block; width: 100%; max-width: 760px; aspect-ratio: 4 / 3; margin: 6px auto 0; touch-action: none; cursor: grab; }
 .skeleton3d canvas:active { cursor: grabbing; }
 .skeleton3d-gl { position: absolute; left: 50%; transform: translateX(-50%); pointer-events: none; }
-.skeleton3d-labels { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); width: 100%; max-width: 480px; aspect-ratio: 4 / 3; pointer-events: none; }
+.skeleton3d-labels { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); width: 100%; max-width: 760px; aspect-ratio: 4 / 3; pointer-events: none; }
 .skeleton3d-label { position: absolute; transform: translate(10px, -50%); font-size: .78rem; font-weight: 600; padding: 1px 7px; border-radius: 10px; background: rgba(255,255,255,.9); white-space: nowrap; }
 .skeleton3d-label.left { color: #0071e3; } .skeleton3d-label.right { color: #e8590c; transform: translate(calc(-100% - 10px), -50%); }
 .skeleton3d-label.far { opacity: .65; font-weight: 500; }
