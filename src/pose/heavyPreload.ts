@@ -1,6 +1,6 @@
 import { hasBuiltInHeavy, modelBytes } from './mediapipe';
-import { heavyCapacity } from './sequential';
-import { workerBinary } from './workerRuntime';
+import { heavyCapacity, loadHeavyWorker } from './sequential';
+import { preparePoseRuntime } from './workerRuntime';
 
 // Like the model cache, this is per tab. Only a button click creates a job.
 // No frames, camera, inference engines or analysis sessions belong here.
@@ -32,9 +32,11 @@ export function startHeavyPreload() {
   const update = (detail: string, amount: string) => {
     if (!signal.aborted) publish({ detail, amount });
   };
+  const background = heavyCapacity();
   const done = Promise.all([
     modelBytes(null, signal, true, 'heavy', update),
-    heavyCapacity() ? workerBinary(signal) : undefined,
+    background ? preparePoseRuntime(signal) : undefined,
+    background ? loadHeavyWorker().catch(() => undefined) : undefined,
   ]).then(() => {
     if (signal.aborted) return;
     active = undefined;

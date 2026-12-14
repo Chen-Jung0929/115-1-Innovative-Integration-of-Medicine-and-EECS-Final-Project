@@ -7,7 +7,7 @@ import { loadVideo, seekFrame, releaseVideo } from '../input/video';
 import { GRID_POLICY } from '../input/sampleGrid';
 import type { FrameRead } from '../domain/video';
 import { detectSequentially, heavyCapacity, WorkerUnavailable, type WorkerMode, type SequentialResult } from '../pose/sequential';
-import { createHeavyEngine } from '../pose/workerRuntime';
+import { createSinglePoseEngine } from '../pose/workerRuntime';
 import { createPoseEngine, modelBytes, MODEL_VERSION, type ModelVariant } from '../pose/mediapipe';
 import { sampleTimes } from './series';
 import type { SubjectSelection,TrackingState } from '../domain/tracking';
@@ -95,7 +95,10 @@ export async function analyze(url: string, filename: string, model: File | null,
     }
     if (!sequential) {
       if (options.workerMode === 'require') throw new WorkerUnavailable();
-      engine = heavyVideo ? await createHeavyEngine(asset.bytes) : await createPoseEngine(asset.bytes,pipeline.numPoses);
+      // A Full replay of a recording can reuse files prepared by the live camera.
+      const standardVideo = !model && !options.comparisonId && options.modelVariant === 'full' &&
+        pipeline.id === 'full-frame-single' && selection.correctionSource === 'controlled-single-default';
+      engine = heavyVideo || standardVideo ? await createSinglePoseEngine(asset.bytes) : await createPoseEngine(asset.bytes,pipeline.numPoses);
       signal.throwIfAborted();
       progress(0, times.length, '分析中');
     }

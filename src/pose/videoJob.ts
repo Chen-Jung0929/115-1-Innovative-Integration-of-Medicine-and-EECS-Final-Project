@@ -1,11 +1,12 @@
 import type { Landmark } from '../domain/analysis';
 import type { VideoGrid } from '../input/sequentialVideo';
+import type { PoseRuntime } from './workerRuntime';
 
 export interface VideoJob {
   grid: VideoGrid;
   model: Uint8Array;
   wasmBase: string;
-  wasm?: Blob;
+  runtime?: PoseRuntime;
 }
 
 export interface DetectionFrame {

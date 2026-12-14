@@ -133,6 +133,13 @@ test('camera downloads only on start and retries a failed model request', async 
 });
 
 test('cancelling engine startup keeps the camera off and a late engine cannot replace a retry', async ({ page }) => {
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  let wasmRequests = 0;
+  await page.route('**/mediapipe/wasm/*.wasm', async route => {
+    if (++wasmRequests === 1) await pending;
+    await route.continue();
+  });
   await page.route('**/src/pose/mediapipe.ts', route => route.fulfill({ contentType: 'application/javascript', body: `
     export const MODEL_URL='https://example.invalid/synthetic', LIVE_MODEL_URL=MODEL_URL;
     export const MODEL_VERSION='synthetic', MODEL_LOAD_ERROR='模型載入失敗，請確認網路後重試';
@@ -154,8 +161,19 @@ test('cancelling engine startup keeps the camera off and a late engine cannot re
   });
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await button('即時鏡頭').click();
+  // First cancel before the SDK arrives. This must not consume a graph or open a device.
+  try {
+    await button('開啟鏡頭').click();
+    await expect(page.getByText('準備辨識程式…', { exact:true })).toBeVisible();
+    await expect.poll(() => wasmRequests).toBe(1);
+    await expect(page.getByText('啟動姿態辨識…', { exact:true })).toHaveCount(0);
+    await button('取消準備').click();
+    expect(await opens.jsonValue()).toEqual({ calls:0 });
+  } finally { release(); }
+  // Now cancel after construction of the first graph has actually started.
   await button('開啟鏡頭').click();
   await expect(page.getByText('啟動姿態辨識…', { exact: true })).toBeVisible();
+  expect(wasmRequests).toBe(2);
   await button('取消準備').click();
   expect(await opens.jsonValue()).toEqual({ calls: 0 });
   await button('開啟鏡頭').click();
@@ -169,6 +187,7 @@ test('cancelling engine startup keeps the camera off and a late engine cannot re
   await button('停止').click();
   expect(await track.evaluate(t => t.readyState)).toBe('ended');
   await expect(page.locator('body')).toHaveAttribute('data-closed-engine', '2');
+  expect(wasmRequests).toBe(2);
 });
 
 // iPadOS reports itself as a Mac, and some tablets ignore an ideal facingMode and always return the front camera.

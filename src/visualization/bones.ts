@@ -24,11 +24,29 @@ function hingeAxis(prox: THREE.Vector3, mid: THREE.Vector3, dist: THREE.Vector3,
 
 export interface Bones { group: THREE.Group; update(P: THREE.Vector3[]): void; /** Draw one side’s limbs see-through (occluded side in side-view clips), or none. */ fade(side: 'left' | 'right' | null): void }
 
-export async function createBones(scene: THREE.Scene, baseUrl: string): Promise<Bones> {
-  const [meta, bin] = await Promise.all([
-    fetch(`${baseUrl}bones.json`).then(r => { if (!r.ok) throw new Error('bones.json'); return r.json() as Promise<Record<string, { L: number; v: [number, number]; f: [number, number] }>>; }),
+type BoneIndex = Record<string, { L: number; v: [number, number]; f: [number, number] }>;
+function fetchAssets(baseUrl: string) {
+  return Promise.all([
+    fetch(`${baseUrl}bones.json`).then(r => { if (!r.ok) throw new Error('bones.json'); return r.json() as Promise<BoneIndex>; }),
     fetch(`${baseUrl}bones.bin`).then(r => { if (!r.ok) throw new Error('bones.bin'); return r.arrayBuffer(); }),
   ]);
+}
+
+// Keep only the site's static mesh files. Each scene owns its mutable geometry.
+let cached: { baseUrl: string; assets: ReturnType<typeof fetchAssets> } | undefined;
+export async function createBones(scene: THREE.Scene, baseUrl: string): Promise<Bones> {
+  if (cached?.baseUrl !== baseUrl) cached = { baseUrl, assets:fetchAssets(baseUrl) };
+  const current = cached;
+  try {
+    const [meta, bin] = await current.assets;
+    return buildBones(scene, meta, bin.slice(0));
+  } catch (error) {
+    if (cached === current) cached = undefined;
+    throw error;
+  }
+}
+
+function buildBones(scene: THREE.Scene, meta: BoneIndex, bin: ArrayBuffer): Bones {
   const group = new THREE.Group();
   const seg: Record<string, { mesh: THREE.Mesh; L: number }> = {};
   for (const [name, m] of Object.entries(meta)) {

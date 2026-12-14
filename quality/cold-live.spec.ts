@@ -37,5 +37,16 @@ test('a fresh browser opens the camera with the packaged Full model while Google
   expect(await track.evaluate(value => value?.readyState)).toBe('live');
   await page.getByRole('button', { name: '停止', exact: true }).click();
   expect(await track.evaluate(value => value?.readyState)).toBe('ended');
+  // A take ends its own graph and device. Reopening in the same document
+  // should not depend on any second SDK or model transfer.
+  await page.context().setOffline(true);
+  try {
+    await page.getByRole('button', { name: '開啟鏡頭', exact: true }).click();
+    await expect(page.getByRole('status').filter({ hasText: '全身入鏡，站好不動 1.5 秒後自動開始。' })).toBeVisible({ timeout: 30_000 });
+    const second = await camera.evaluateHandle((video: HTMLVideoElement) => (video.srcObject as MediaStream).getVideoTracks()[0]);
+    expect(await second.evaluate((value, first) => value !== first && value?.readyState === 'live', track)).toBe(true);
+    await page.getByRole('button', { name: '停止', exact: true }).click();
+    expect(await second.evaluate(value => value?.readyState)).toBe('ended');
+  } finally { await page.context().setOffline(false); }
   expect(googleRequests).toEqual([]);
 });

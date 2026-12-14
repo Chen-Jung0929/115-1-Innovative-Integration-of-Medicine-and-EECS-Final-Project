@@ -148,14 +148,18 @@ export function compareSquatSeries(before: Selection, after: Selection, metric: 
     throw new AlignmentError('前後測的視角或動作規程不同，無法自動比較。');
   const kind = angleKind(a.definition);
   if (kind === 'other') throw new AlignmentError('自動對齊不支援此膝角定義。');
+  // For the recording guidance only. Exported interval statistics still describe the selected rep.
+  const sourceGaps = { before:0, after:0 };
   function find(selection: Selection, measurement: Descriptor, role: Role): SetSummary {
     const title = role === 'before' ? '前測' : '後測';
     const hz = selection.data.source.samplingHz;
     const full = { ...selection, interval: extent(selection.data) };
-    const result = detectSquats(describe(full,metric,measurement).samples,kind as 'interior' | 'flexion',
+    const source = describe(full,metric,measurement);
+    sourceGaps[role] = source.stats.gaps;
+    const result = detectSquats(source.samples,kind as 'interior' | 'flexion',
       typeof hz === 'number' ? hz : NaN);
     if (!result.repetitions.length) throw new AlignmentError(title + '：' + result.reason,
-      describeExclusions(result.excluded, Infinity).map(line => title + ' ' + line), role); // No export exists on failure: list all.
+      describeExclusions(result.excluded, Infinity).map(line => title + ' ' + line), role, source.stats.gaps);
     const repetitions = result.repetitions.map((rep,i)=>{
       const stats = describe({...selection,interval:{startMs:rep.startMs,endMs:rep.endMs}},metric,measurement);
       return { ...rep, index:i+1, peakFlexionDeg:kind==='interior' ? stats.flexionProxy?.maxDeg ?? null : stats.stats.maxDeg,
@@ -177,7 +181,7 @@ export function compareSquatSeries(before: Selection, after: Selection, metric: 
       event:{ name:SQUAT_ALIGNMENT_LABEL,before:mark(l),after:mark(r) } });
     return { ...result, squatSet:{ ...group,selected:{ before:beforeIndex,after:afterIndex } } };
   }
-  return { ...group, reportFor };
+  return { ...group, sourceGaps, reportFor };
 }
 
 export function compare(before: Selection, after: Selection, metric: Metric, buildRevision: string = unknown,
