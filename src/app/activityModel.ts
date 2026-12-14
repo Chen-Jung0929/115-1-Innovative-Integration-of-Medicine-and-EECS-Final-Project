@@ -130,7 +130,68 @@ export function classifyFeatures(x: readonly number[], model: ActivityModel): Ac
   return { activity: top !== 'none' && probs[best]! >= model.minProbability ? top : null, probability: probs[best]!, probabilities };
 }
 
+/** One name for a whole recording (features over all of it); the app uses recogniseSegments instead. */
 export function recogniseActivity(frames: readonly PoseFrame[], w: number, h: number, model: ActivityModel): ActivityGuess | null {
   const x = activityFeatures(frames, w, h);
   return x ? classifyFeatures(x, model) : null;
+}
+
+/** A stretch of the recording recognised as one exercise (or as none: activity null). */
+export interface ActivitySegment { startMs: number; endMs: number; activity: RecognisedActivity | null; probability: number }
+export const WINDOW_MS = 8000, STEP_MS = 2000, MIN_SEGMENT_MS = 6000;
+
+/**
+ * Recognise the exercise in overlapping 8-second windows, so a recording that changes exercise half-way is split into
+ * segments. Window probabilities are averaged with their neighbours, single odd windows are voted away (mode filter over
+ * 5 windows) and segments shorter than MIN_SEGMENT_MS are merged into a neighbour. A recording shorter than about
+ * 10 seconds is one window.
+ */
+export function recogniseSegments(frames: readonly PoseFrame[], w: number, h: number, model: ActivityModel): ActivitySegment[] {
+  const body = frames.filter(f => f.landmarks && f.landmarks.length >= 33);
+  if (body.length < 10) return [];
+  const t0 = body[0]!.sourceTimeMs, t1 = body[body.length - 1]!.sourceTimeMs;
+  const starts: number[] = [];
+  if (t1 - t0 < WINDOW_MS * 1.25) starts.push(t0);
+  else { for (let s = t0; s + WINDOW_MS <= t1; s += STEP_MS) starts.push(s); if (starts[starts.length - 1]! + WINDOW_MS < t1) starts.push(t1 - WINDOW_MS); }
+  const span = starts.length === 1 ? t1 - t0 + 1 : WINDOW_MS;
+  const probs = starts.map(s => { const x = activityFeatures(body.filter(f => f.sourceTimeMs >= s && f.sourceTimeMs < s + span), w, h); return x ? model.labels.map(l => classifyFeatures(x, model).probabilities[l] ?? 0) : null; });
+  const K = model.labels.length;
+  const labelOf = (i: number): { a: RecognisedActivity | null; p: number } => {
+    const near = [i - 1, i, i + 1].map(j => probs[j]).filter((p): p is number[] => !!p);
+    if (!near.length) return { a: null, p: 0 };
+    const avg = Array.from({ length: K }, (_, k) => near.reduce((acc, p) => acc + p[k]!, 0) / near.length);
+    let best = 0; avg.forEach((p, k) => { if (p > avg[best]!) best = k; });
+    const top = model.labels[best]!;
+    return { a: top !== 'none' && avg[best]! >= model.minProbability ? top : null, p: avg[best]! };
+  };
+  const raw = starts.map((_, i) => labelOf(i));
+  const voted = raw.map((r, i) => {
+    const near = raw.slice(Math.max(0, i - 2), i + 3), count = new Map<RecognisedActivity | null, number>();
+    near.forEach(n => count.set(n.a, (count.get(n.a) ?? 0) + 1));
+    const [a, c] = [...count.entries()].sort((x, y) => y[1] - x[1])[0]!;
+    return c > near.length / 2 || c >= 3 ? { a, p: r.a === a ? r.p : near.filter(n => n.a === a).reduce((s, n) => s + n.p, 0) / c } : r;
+  });
+  const centre = (i: number) => starts.length === 1 ? (t0 + t1) / 2 : starts[i]! + WINDOW_MS / 2;
+  let segs: (ActivitySegment & { n: number })[] = [];
+  voted.forEach((v, i) => {
+    const last = segs[segs.length - 1];
+    const start = i === 0 ? t0 : (centre(i - 1) + centre(i)) / 2;
+    if (last && last.activity === v.a) { last.probability = (last.probability * last.n + v.p) / (last.n + 1); last.n++; }
+    else { if (last) last.endMs = start; segs.push({ startMs: start, endMs: t1, activity: v.a, probability: v.p, n: 1 }); }
+  });
+  for (;;) {
+    const i = segs.findIndex(s => s.endMs - s.startMs < MIN_SEGMENT_MS);
+    if (i < 0 || segs.length === 1) break;
+    const prev = segs[i - 1], next = segs[i + 1];
+    const into = !prev ? next! : !next ? prev : (prev.endMs - prev.startMs >= next.endMs - next.startMs ? prev : next);
+    into.startMs = Math.min(into.startMs, segs[i]!.startMs); into.endMs = Math.max(into.endMs, segs[i]!.endMs);
+    segs.splice(i, 1);
+    segs = segs.reduce<typeof segs>((acc, s) => { const l = acc[acc.length - 1]; if (l && l.activity === s.activity) { l.endMs = s.endMs; l.probability = (l.probability * l.n + s.probability * s.n) / (l.n + s.n); l.n += s.n; } else acc.push(s); return acc; }, []);
+  }
+  return segs.map(({ n: _n, ...s }) => s);
+}
+
+/** The segment that covers a moment of the recording (nearest one before the first or after the last). */
+export function segmentAt(segments: readonly ActivitySegment[], timeMs: number): ActivitySegment | null {
+  return segments.find(s => timeMs >= s.startMs && timeMs < s.endMs) ?? (segments.length ? (timeMs < segments[0]!.startMs ? segments[0]! : segments[segments.length - 1]!) : null);
 }

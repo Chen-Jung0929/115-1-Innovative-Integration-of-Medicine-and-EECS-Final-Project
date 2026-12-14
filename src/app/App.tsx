@@ -45,14 +45,15 @@ import { VideoReview } from './VideoReview';
 import { VideoResultSummary } from './VideoResultSummary';
 import { videoResultSummary, videoTrackingMessage } from './videoResultStatus';
 import { ShootingTips } from './shootingTips';
-import { ACTIVITY_LABELS, recogniseActivity, type RecognisedActivity } from './activityModel';
+import { ACTIVITY_LABELS, recogniseSegments, segmentAt, type RecognisedActivity } from './activityModel';
 import { ACTIVITY_MODEL } from './activityWeights';
-import { exerciseReadings } from './exerciseAngles';
+import { clipCameraView, exerciseReadings } from './exerciseAngles';
 
 /** Which readouts are shown. Squat and sit-to-stand have their own; other exercises show skeleton and knee angles. */
 type VideoActivity = 'unspecified' | 'squat' | 'sit-to-stand' | 'push-up' | 'other';
 /** The correction menu: automatic by default, any recognisable exercise, or knee angles only. */
 type ActivityChoice = 'auto' | 'unspecified' | RecognisedActivity;
+const clock = (ms: number) => { const t = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const ACTIVITY_CHOICES: [ActivityChoice, string][] = [['auto', '自動辨識'], ...Object.entries(ACTIVITY_LABELS) as [RecognisedActivity, string][], ['unspecified', '只看膝角']];
 const SCOPE_TEXT: Record<VideoActivity, string> = {
   squat: '顯示全部角度與姿勢提示。', 'sit-to-stand': '顯示骨架、膝角與骨盆估計點。',
@@ -100,10 +101,13 @@ export function App() {
   const [sampleIndex, setSampleIndex] = useState(0);
   const [chartMetric,setChartMetric]=useState<ChartMetric>('knee');
   const [chosenActivity, setActivity] = useState<ActivityChoice>('auto');
-  // Default: decide from the analysed knee curve (a complete bend-and-return counts as a squat).
-  // Default: recognise the exercise from the analysed skeleton (display only; angles are unchanged).
-  const recognised = useMemo(() => session ? recogniseActivity(session.samples, session.metadata.sourceWidthPx || 1, session.metadata.sourceHeightPx || 1, ACTIVITY_MODEL) : null, [session]);
-  const shownExercise = chosenActivity === 'auto' ? recognised?.activity ?? null : chosenActivity === 'unspecified' ? null : chosenActivity;
+  // Default: recognise the exercise from the analysed skeleton, segment by segment, so a recording that changes exercise
+  // follows along (display only; angles are unchanged).
+  const cameraView = useMemo(() => session ? clipCameraView(session.samples, session.metadata.sourceWidthPx || 1, session.metadata.sourceHeightPx || 1) : 'unknown', [session]);
+  const segments = useMemo(() => session ? recogniseSegments(session.samples, session.metadata.sourceWidthPx || 1, session.metadata.sourceHeightPx || 1, ACTIVITY_MODEL) : [], [session]);
+  const currentSegment = segmentAt(segments, timeMs);
+  const recognisedNow = currentSegment?.activity ?? null;
+  const shownExercise = chosenActivity === 'auto' ? recognisedNow : chosenActivity === 'unspecified' ? null : chosenActivity;
   const activity: VideoActivity = recognisedView(shownExercise);
   const [frontalView,setFrontalView]=useState(true);
   const squatChecks = activity === 'squat';
@@ -258,7 +262,7 @@ export function App() {
   const sourceHeight = info?.height ?? 360;
   const showReferenceLines = frontalView && !!session && !selecting;
   const useSquatOverlay = showSquatLines && linesDrawn(frontalFrame);
-  const exerciseRows = exerciseReadings(shownExercise, sample?.landmarks, sourceWidth, sourceHeight);
+  const exerciseRows = exerciseReadings(shownExercise, sample?.landmarks, sourceWidth, sourceHeight, cameraView);
   const markerSample = showReferenceLines && (squatChecks || activity === 'sit-to-stand') && canDrawPelvis(drawn, sourceWidth, sourceHeight) ? drawn : undefined;
   const wholeFrameMarkers = session?.run?.pipeline.id !== 'roi-crop';
   const pelvisStudent = usePelvisStudent(!!markerSample && wholeFrameMarkers, pelvisModelVariant(session?.metadata.model));
@@ -342,10 +346,18 @@ export function App() {
         <p id="activity-scope" className="muted small" role="status">
           {chosenActivity === 'auto'
             ? !session ? '分析後會自動辨識動作。'
-              : !recognised?.activity ? '沒有認出特定動作，先顯示骨架與膝角。'
-              : `看起來是${ACTIVITY_LABELS[recognised.activity]}（系統自動辨識）。${SCOPE_TEXT[activity]}`
-            : chosenActivity === 'unspecified' ? SCOPE_TEXT.unspecified : `已改為${ACTIVITY_LABELS[chosenActivity]}。${SCOPE_TEXT[activity]}`}
+              : segments.length > 1 ? `這支影片有 ${segments.length} 段不同動作，畫面會跟著目前這段切換。目前這段：${recognisedNow ? ACTIVITY_LABELS[recognisedNow] : '沒有認出特定動作'}。`
+              : !recognisedNow ? '沒有認出特定動作，先顯示骨架與膝角。'
+              : `看起來是${ACTIVITY_LABELS[recognisedNow]}（系統自動辨識）。${SCOPE_TEXT[activity]}`
+            : chosenActivity === 'unspecified' ? SCOPE_TEXT.unspecified : `已改為${ACTIVITY_LABELS[chosenActivity]}（整支影片）。${SCOPE_TEXT[activity]}`}
         </p>
+        {chosenActivity === 'auto' && segments.length > 1 && <ol className="activity-segments" aria-label="各段動作">
+          {segments.map(seg => <li key={seg.startMs}>
+            <button type="button" className="segment-jump" aria-current={seg === currentSegment ? 'true' : undefined} disabled={busy}
+              onClick={() => { const i = session?.samples.findIndex(x => x.sourceTimeMs >= seg.startMs) ?? -1; if (i >= 0) jump(i); }}>
+              <span className="segment-time">{clock(seg.startMs)}–{clock(seg.endMs)}</span> {seg.activity ? ACTIVITY_LABELS[seg.activity] : '沒有認出'}
+            </button></li>)}
+        </ol>}
         {/* Correction only; the default is automatic. */}
         <details className="fold activity-fix"><summary>判斷不對？</summary>
           <label className="compact">改成

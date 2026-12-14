@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activityFeatures, classifyFeatures, FEATURE_NAMES, plausible, recogniseActivity, type ActivityModel } from './activityModel';
+import { activityFeatures, classifyFeatures, FEATURE_NAMES, plausible, recogniseActivity, recogniseSegments, segmentAt, type ActivityModel } from './activityModel';
 import { ACTIVITY_MODEL } from './activityWeights';
 
 describe('exercise recognition model', () => {
@@ -58,5 +58,39 @@ describe('body-mechanics guard', () => {
     expect(plausible(x(5, .2), 'squat')).toBe(false);
     expect(plausible(x(5, .2), 'sit-to-stand')).toBe(false);
     expect(plausible(x(5, .2), 'bicep-curl')).toBe(true);
+  });
+});
+
+
+describe('segments', () => {
+  // A person standing still; the knee is pushed forward (bent) from `bendFromMs` on.
+  const frames = (ms: number, bendFromMs = Infinity) => Array.from({ length: ms / 100 }, (_, i) => {
+    const bent = i * 100 >= bendFromMs, jitter = (i % 7) * .001;
+    const l = Array.from({ length: 33 }, () => ({ x: .5, y: .3, visibility: 1 }));
+    for (const s of [0, 1]) {
+      l[11 + s] = { x: .45 + .1 * s, y: .25 + jitter, visibility: 1 }; l[13 + s] = { x: .45 + .1 * s, y: .38, visibility: 1 };
+      l[15 + s] = { x: .45 + .1 * s, y: .5, visibility: 1 }; l[23 + s] = { x: .47 + .06 * s, y: .5, visibility: 1 };
+      l[25 + s] = { x: (bent ? .6 : .47) + .06 * s, y: .7, visibility: 1 }; l[27 + s] = { x: .47 + .06 * s, y: .9, visibility: 1 };
+    }
+    return { sourceTimeMs: i * 100, landmarks: l };
+  });
+  const k = FEATURE_NAMES.indexOf('knee.mean');
+  const model: ActivityModel = { labels: ['bicep-curl', 'push-up'], mean: FEATURE_NAMES.map(() => 0), scale: FEATURE_NAMES.map(() => 1),
+    weights: [FEATURE_NAMES.map((_, j) => j === k ? .2 : 0), FEATURE_NAMES.map(() => 0)], bias: [-30, 0], minProbability: .5 };
+  it('a short recording is one segment', () => {
+    const segs = recogniseSegments(frames(6000), 100, 100, model);
+    expect(segs).toHaveLength(1);
+    expect(segs[0]!.activity).toBe('bicep-curl');
+  });
+  it('a recording that changes exercise half-way is split near the change', () => {
+    const segs = recogniseSegments(frames(40000, 20000), 100, 100, model);
+    expect(segs.map(s => s.activity)).toEqual(['bicep-curl', 'push-up']);
+    expect(Math.abs(segs[1]!.startMs - 20000)).toBeLessThanOrEqual(4000);
+    expect(segmentAt(segs, 5000)!.activity).toBe('bicep-curl');
+    expect(segmentAt(segs, 35000)!.activity).toBe('push-up');
+    expect(segmentAt(segs, 99999)!.activity).toBe('push-up');
+  });
+  it('no body, no segments', () => {
+    expect(recogniseSegments([], 100, 100, model)).toEqual([]);
   });
 });

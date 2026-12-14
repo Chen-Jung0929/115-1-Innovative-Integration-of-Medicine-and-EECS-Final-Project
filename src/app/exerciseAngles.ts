@@ -17,10 +17,27 @@ function interior(a: P, b: P, c: P) {
   return n > 0 ? deg(Math.acos(Math.max(-1, Math.min(1, (u.x * v.x + u.y * v.y) / n)))) : null;
 }
 
+export type CameraView = 'side' | 'front' | 'unknown';
+const viewOf = (hipWidth: number | null): CameraView => hipWidth === null ? 'unknown' : hipWidth < .18 ? 'side' : hipWidth > .28 ? 'front' : 'unknown';
+function hipWidthRatio(landmarks: readonly Landmark[] | undefined | null, width: number, height: number): number | null {
+  if (!landmarks || landmarks.length < 33) return null;
+  const p = (i: number) => { const l = landmarks[i]!; return l.visibility >= MIN_VISIBILITY ? { x: l.x * width, y: l.y * height } : null; };
+  const ls = p(11), rs = p(12), lh = p(23), rh = p(24);
+  if (!ls || !rs || !lh || !rh) return null;
+  const torso = Math.hypot((ls.x + rs.x - lh.x - rh.x) / 2, (ls.y + rs.y - lh.y - rh.y) / 2);
+  return torso > 0 ? Math.hypot(lh.x - rh.x, lh.y - rh.y) / torso : null;
+}
+/** The camera angle of a whole recording (median over its frames), so that single odd frames, such as a forward bend
+ *  that spreads the hip points, do not flip the view. */
+export function clipCameraView(frames: readonly { landmarks?: readonly Landmark[] | null }[], width: number, height: number): CameraView {
+  const r = frames.map(f => hipWidthRatio(f.landmarks, width, height)).filter((v): v is number => v !== null).sort((a, b) => a - b);
+  return r.length < 5 ? 'unknown' : viewOf(r[Math.floor(r.length / 2)]!);
+}
+
 const SIDES = [['left', '左', 0], ['right', '右', 1]] as const;
 const I = { shoulder: 11, elbow: 13, wrist: 15, hip: 23, knee: 25, ankle: 27 } as const;
 
-export function exerciseReadings(activity: RecognisedActivity | null, landmarks: readonly Landmark[] | undefined, width: number, height: number): ExerciseReading[] {
+export function exerciseReadings(activity: RecognisedActivity | null, landmarks: readonly Landmark[] | undefined, width: number, height: number, clipView?: CameraView): ExerciseReading[] {
   if (!activity || activity === 'squat' || activity === 'sit-to-stand') return [];
   const ok = !!landmarks && landmarks.length >= 33;
   const pt = (i: number): P | null => {
@@ -45,9 +62,9 @@ export function exerciseReadings(activity: RecognisedActivity | null, landmarks:
   // Camera angle from the hip width seen against the trunk length (hips stay level in these exercises, unlike the
   // shoulders): on the fitness dataset the hip width is under 0.22 trunk lengths in 95% of side-view frames and over
   // 0.32 in 95% of front-view frames.
-  const lh = joint('hip', 0), rh = joint('hip', 1), torso = sh && hp ? Math.hypot(sh.x - hp.x, sh.y - hp.y) : 0;
-  const hipWidth = lh && rh && torso > 0 ? Math.hypot(lh.x - rh.x, lh.y - rh.y) / torso : null;
-  const view: 'side' | 'front' | 'unknown' = hipWidth === null ? 'unknown' : hipWidth < .18 ? 'side' : hipWidth > .28 ? 'front' : 'unknown';
+  // When the whole recording's view is known (clipCameraView) it wins over this single frame.
+  const torso = sh && hp ? Math.hypot(sh.x - hp.x, sh.y - hp.y) : 0;
+  const view: CameraView = clipView && clipView !== 'unknown' ? clipView : viewOf(hipWidthRatio(landmarks, width, height));
   // Elbow bend in the image is only trustworthy when the forearm moves across the picture, not towards the camera:
   // from the front that holds for the shoulder press only.
   const elbows = activity === 'shoulder-press' || view !== 'front' ? elbowFlex
@@ -85,7 +102,7 @@ export function exerciseReadings(activity: RecognisedActivity | null, landmarks:
       const bentOver = raw !== null && Math.abs(raw) > 60; // shoulders not above the hips: bending forward, e.g. picking up the weights
       const lean = bentOver ? null : raw;
       return [{ id: 'side-lean', name: '上身側彎', value: lean === null ? null : Math.round(Math.abs(lean)), unit: '°',
-        note: !facing ? '這個拍攝角度看不準側彎，請從正面拍' : bentOver ? '上身沒有直立（可能正在彎腰），這一格不判斷' : lean === null || Math.abs(lean) < 2 ? '0° = 上身直立' : `往畫面${lean > 0 ? '右' : '左'}邊彎`,
+        note: view !== 'front' ? '這個拍攝角度看不準側彎，請從正面拍' : !facing ? '這一格身體沒有正對鏡頭，不判斷' : bentOver ? '上身沒有直立（可能正在彎腰），這一格不判斷' : lean === null || Math.abs(lean) < 2 ? '0° = 上身直立' : `往畫面${lean > 0 ? '右' : '左'}邊彎`,
         how: '兩髖中點到兩肩中點的連線和垂直線的夾角。正面拍攝最準。' }];
     }
   }
