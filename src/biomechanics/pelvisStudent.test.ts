@@ -4,12 +4,18 @@ import { describe, expect, it } from 'vitest';
 import type { Landmark } from '../domain/analysis';
 import { parsePelvisStudent, predictStudentPoints, STUDENT_OUTPUTS } from './pelvisStudent';
 
-const model = parsePelvisStudent(JSON.parse(readFileSync(resolve(__dirname, '../../public/student/pelvis-student-v4.json'), 'utf8')));
-/** Synthetic average poses (mean over many frames of 4 people, no individual's landmarks) with the Python forward pass. */
-const vectors = JSON.parse(readFileSync(resolve(__dirname, '../test/fixtures/pelvisStudent.synthetic.json'), 'utf8')) as
-  { what: string; W: number; H: number; landmarks: Landmark[]; points: [number, number][] }[];
+const file = (variant: string) => resolve(__dirname, `../../public/student/pelvis-student-v5-${variant}.json`);
+type Vector = { what: string; W: number; H: number; landmarks: Landmark[]; points: [number, number][] };
 
-describe('pelvis/C7 point model port (ADR-107)', () => {
+// ADR-120: one file per MediaPipe variant (9 people). Each has its own synthetic average poses (mean over many frames of
+// the 9 people, no individual's landmarks) with the Python forward pass.
+describe.each(['heavy', 'full'])('pelvis/C7 point model port (ADR-107/120), %s', variant => {
+  const model = parsePelvisStudent(JSON.parse(readFileSync(file(variant), 'utf8')));
+  const vectors = JSON.parse(readFileSync(resolve(__dirname, `../test/fixtures/pelvisStudent.v5-${variant}.synthetic.json`), 'utf8')) as Vector[];
+  it('is the 9-person v5 file for this variant', () => {
+    expect(model.id).toBe(`pelvis-student-v5-${variant}`);
+    expect(model.version).toBe(5);
+  });
   it.each(vectors.map(v => [v.what, v] as const))('matches the Python forward pass: %s', (_, v) => {
     const got = predictStudentPoints(model, v.landmarks, v.W, v.H)!;
     expect(got).not.toBeNull();
@@ -30,7 +36,7 @@ describe('pelvis/C7 point model port (ADR-107)', () => {
     expect(predictStudentPoints(model, v.landmarks.slice(0, 20), v.W, v.H)).toBeNull();
   });
   it('rejects a truncated or wrong model file', () => {
-    const raw = JSON.parse(readFileSync(resolve(__dirname, '../../public/student/pelvis-student-v4.json'), 'utf8'));
+    const raw = JSON.parse(readFileSync(file(variant), 'utf8'));
     expect(() => parsePelvisStudent({ ...raw, outputs: ['C7'] })).toThrow();
     expect(() => parsePelvisStudent({ ...raw, mlp: { ...raw.mlp, layers: raw.mlp.layers.slice(1) } })).toThrow();
   });

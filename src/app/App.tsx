@@ -25,14 +25,14 @@ import { checkedRoi } from '../tracking/roi';
 import { RoiSelector } from '../visualization/RoiSelector';
 import { ReviewPanel } from '../validation/ReviewPanel';
 import { applyReview } from '../validation/targetMetrics';
-import { AngleChart, CHART_METRICS, type ChartMetric } from '../visualization/AngleChart';
+import { AngleChart, CHART_METRICS, MODEL_CHART_METRICS, type ChartMetric } from '../visualization/AngleChart';
 import { hipFlexionProxy } from '../biomechanics/posture';
 import { Metric } from './Metric';
 import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
 import { clampBody, pelvisAtTime, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
 import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
-import { angleModelVariant, loadAngleStudent, usePelvisStudent, type AngleModelVariant } from './studentAsset';
+import { angleModelVariant, loadAngleStudent, pelvisModelVariant, usePelvisStudent, type AngleModelVariant } from './studentAsset';
 import type { AngleStudentModel } from '../biomechanics/angleStudent';
 import { sessionModelFlexion } from '../motion/modelAngles';
 import { calibrationNote, liftSession, nearLegLength, poseAt, sessionFlexion } from '../motion/world3d';
@@ -247,7 +247,6 @@ export function App() {
   // Whole clip only (never frame by frame); the manual 「檢查方式」 choice wins over the automatic view.
   const clipView = viewChoice === 'side' ? 'side' : viewChoice === 'frontal' ? 'frontal' : frontal.find(f => f.clipView)?.clipView ?? null;
   const clipHas3d = !!session?.samples.some(s => s.landmarks.some(p => p.world));
-  useEffect(() => { if (session) setChartMetric(m => (m === 'knee' || m === 'knee3d') ? defaultChartMetric(clipView, clipHas3d) : m); }, [session, clipView, clipHas3d]);
   // ADR-101: experimental pelvic tilt change from standing, side view only (display/export, not persisted).
   // Which side the body hides depends on where the camera was, not on the check the user forced, so use the auto whole-clip view.
   const farSide = useMemo(() => session ? occludedSide(session.samples, frontal.find(f => f.clipView)?.clipView ?? null) : null, [session, frontal]);
@@ -269,7 +268,7 @@ export function App() {
   const useSquatOverlay = showSquatLines && linesDrawn(frontalFrame);
   const markerSample = showReferenceLines && (squatChecks || activity === 'sit-to-stand') && canDrawPelvis(drawn, sourceWidth, sourceHeight) ? drawn : undefined;
   const wholeFrameMarkers = session?.run?.pipeline.id !== 'roi-crop';
-  const pelvisStudent = usePelvisStudent(!!markerSample && wholeFrameMarkers);
+  const pelvisStudent = usePelvisStudent(!!markerSample && wholeFrameMarkers, pelvisModelVariant(session?.metadata.model));
   const pelvisDrawing = markerSample && session ? pelvisPointsForFrame(markerSample,
     pelvic ? pelvisAtTime(session.samples, pelvic, timeMs, markerSample, smoothMaxGapMs(hz)) : undefined,
     wholeFrameMarkers ? pelvisStudent : undefined, sourceWidth, sourceHeight) : null;
@@ -284,6 +283,9 @@ export function App() {
   }, [squatChecks, angleVariant, angleStudent]);
   const modelFlexMap = useMemo(() => squatChecks && session && angleStudent && angleStudent.variant === angleVariant ? sessionModelFlexion(angleStudent.model, session.samples, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx) : null, [squatChecks, session, angleStudent, angleVariant]);
   const modelForClip = !!modelFlexMap && modelFlexMap.size > 0;
+  const chartShown: ChartMetric = MODEL_CHART_METRICS.includes(visibleChartMetric) && !modelForClip ? defaultChartMetric(clipView, clipHas3d) : visibleChartMetric;
+  // ADR-113/119: the default curve follows the big number (model curve when the model gives this clip values, off side view).
+  useEffect(() => { if (session) setChartMetric(m => (m === 'knee' || m === 'knee3d' || m === 'kneeModel') ? defaultChartMetric(clipView, clipHas3d, modelForClip) : m); }, [session, clipView, clipHas3d, modelForClip]);
   const modelFlex = (joint: 'knee' | 'hip', s: 'left' | 'right') => (sample ? modelFlexMap?.get(sample.sampleIndex)?.[`${joint}_${s === 'left' ? 'L' : 'R'}`] : undefined) ?? null;
   const notices = useMemo(() => session ? trackingNotices(session.samples, 'video', session.metadata.sourceWidthPx, session.metadata.sourceHeightPx) : null, [session]);
   const trackNotice = sample ? notices?.get(sample.sampleIndex) ?? null : null;
@@ -471,8 +473,8 @@ export function App() {
     {experiments && sample?.search && <aside className="banner">全畫面搜尋：{sample.search.status}（候選不代表確認身分）。{sample.search.error && <p>全畫面搜尋不可用，請改用 Manual Keyframes 並人工確認；本次搜尋不作身分放行依據。</p>}
       {sample.search.suggestedRoi && <button className="secondary" disabled={busy||seeking} onClick={()=>{beginSelection();setDraft(sample.search!.suggestedRoi!);setDraftMode('adaptive-roi');}}>檢查搜尋建議 ROI（仍需人工 Apply）</button>}</aside>}
     <section className="card" aria-labelledby="chart-title"><div className="card-head"><h2 id="chart-title">角度曲線與匯出</h2>
-      {session && <label className="compact">曲線指標<select aria-label="曲線指標" value={visibleChartMetric} onChange={e=>setChartMetric(e.target.value as ChartMetric)}>{(squatChecks ? Object.keys(CHART_METRICS) as ChartMetric[] : KNEE_CHART_METRICS).map(k=><option key={k} value={k}>{CHART_METRICS[k].label}</option>)}</select></label>}</div>
-      {session ? <><AngleChart samples={session.samples} side={side} timeMs={timeMs} metric={visibleChartMetric} poses={poses3d} size={{ width: session.metadata.sourceWidthPx, height: session.metadata.sourceHeightPx }} pelvic={pelvic} />{visibleChartMetric==='pelvicTilt'&&!sideIndex.size&&<p>骨盆前傾變化只在正側面拍攝的影片顯示。</p>}{visibleChartMetric.endsWith('3d')&&!session.samples.some(s=>s.landmarks.some(p=>p.world))&&<p>這次分析沒有 3D 骨架點，請重新分析。</p>}{visibleChartMetric!=='knee'&&visibleChartMetric!=='knee3d'&&!session.samples.some(s=>s.posture)&&<p>此分析版本沒有姿勢指標，請重新分析。</p>}
+      {session && <label className="compact">曲線指標<select aria-label="曲線指標" value={chartShown} onChange={e=>setChartMetric(e.target.value as ChartMetric)}>{(squatChecks ? (Object.keys(CHART_METRICS) as ChartMetric[]).filter(k => modelForClip || !MODEL_CHART_METRICS.includes(k)) : KNEE_CHART_METRICS).map(k=><option key={k} value={k}>{CHART_METRICS[k].label}</option>)}</select></label>}</div>
+      {session ? <><AngleChart samples={session.samples} side={side} timeMs={timeMs} metric={chartShown} poses={poses3d} size={{ width: session.metadata.sourceWidthPx, height: session.metadata.sourceHeightPx }} pelvic={pelvic} model={modelFlexMap} />{MODEL_CHART_METRICS.includes(chartShown)&&<p className="muted small">模型曲線和卡片上的大數字是同一個值：團隊角度模型的估計，減掉這支影片站直時的值（試驗，不是臨床量測）。</p>}{chartShown==='pelvicTilt'&&!sideIndex.size&&<p>骨盆前傾變化只在正側面拍攝的影片顯示。</p>}{chartShown.endsWith('3d')&&!session.samples.some(s=>s.landmarks.some(p=>p.world))&&<p>這次分析沒有 3D 骨架點，請重新分析。</p>}{chartShown!=='knee'&&chartShown!=='knee3d'&&chartShown!=='kneeModel'&&!session.samples.some(s=>s.posture)&&<p>此分析版本沒有姿勢指標，請重新分析。</p>}
         <p className="muted small">已分析 {session.samples.length} 個取樣；每秒 {hz} 次目標取樣，不代表全部影格。可辨識的重複呈現時間已排除；無效取樣保留為曲線斷點。</p>
         <div className="actions">
         <button className="secondary" onClick={() => downloadFile(`knee-${session.metadata.sessionId}.csv`, toCsv(session, pelvic ? { pelvic, body } : undefined), 'text/csv;charset=utf-8')}>下載 CSV</button>
