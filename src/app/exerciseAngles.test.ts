@@ -31,7 +31,7 @@ describe('exercise-specific 2D readouts', () => {
   });
   it('does not report a side bend from a side view, or a forward lean from a front view', () => {
     const side = exerciseReadings('side-bend', pose({ 11: [.3, .45], 12: [.32, .45], 23: [.6, .6], 24: [.62, .6] }), 100, 100);
-    expect(side[0]).toMatchObject({ value: null, note: '側面看不出側彎，請從正面拍' });
+    expect(side[0]).toMatchObject({ value: null, note: '這個拍攝角度看不準側彎，請從正面拍' });
     const front = exerciseReadings('bent-over-row', pose({ 11: [.4, .3], 12: [.7, .3], 23: [.45, .6], 24: [.65, .6] }), 100, 100);
     expect(front[0]).toMatchObject({ value: null, note: '正面看不出前傾，請從側面拍' });
   });
@@ -43,11 +43,19 @@ describe('exercise-specific 2D readouts', () => {
 
 describe('readout guards from review', () => {
   it('side bend is not judged while bending forward', () => {
-    const rows = exerciseReadings('side-bend', pose({ 11: [.25, .62], 12: [.25, .38], 23: [.55, .58], 24: [.55, .5] }), 100, 100);
+    const rows = exerciseReadings('side-bend', pose({ 11: [.25, .62], 12: [.25, .38], 23: [.5, .6], 24: [.6, .6] }), 100, 100);
     expect(rows[0]).toMatchObject({ value: null, note: '上身沒有直立（可能正在彎腰），這一格不判斷' });
   });
   it('upper-arm drift for curls needs a side view', () => {
     const rows = exerciseReadings('bicep-curl', pose({ 11: [.4, .3], 12: [.7, .3], 13: [.38, .45], 14: [.72, .45], 15: [.38, .6], 16: [.72, .6], 23: [.45, .6], 24: [.65, .6] }), 100, 100);
     expect(rows.find(r => r.id === 'arm-left')).toMatchObject({ value: null, note: '正面看不出上臂前後擺動，請從側面拍' });
+  });
+});
+
+describe('front-view elbows', () => {
+  it('hides elbow bend from the front except for the shoulder press', () => {
+    const front = pose({ 11: [.4, .3], 12: [.7, .3], 13: [.38, .45], 14: [.72, .45], 15: [.38, .5], 16: [.72, .5], 23: [.45, .6], 24: [.65, .6] });
+    expect(exerciseReadings('bicep-curl', front, 100, 100).find(r => r.id === 'elbow-left')).toMatchObject({ value: null, note: '正面看不準手肘角度，請從側面拍' });
+    expect(exerciseReadings('shoulder-press', front, 100, 100).find(r => r.id === 'elbow-left')?.value).not.toBeNull();
   });
 });
