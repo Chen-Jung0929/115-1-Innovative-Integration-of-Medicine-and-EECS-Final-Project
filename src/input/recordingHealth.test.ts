@@ -12,6 +12,8 @@ describe('live recording health', () => {
     expect(h.stalls).toBe(1);
     expect(h.longestStallMs).toBe(1480);
     expect(h.shownFps).toBeGreaterThan(20);
+    expect(stallAdvice(h, true)).toContain('預覽有 1 次停頓');
+    expect(stallAdvice(h, true)).toContain('請先核對原片');
     expect(stallAdvice(h, true)).toContain('最長 1.5 秒');
     expect(stallAdvice(h, true)).toContain('同時錄含骨架影片');
     expect(stallAdvice(h, false)).not.toContain('骨架');

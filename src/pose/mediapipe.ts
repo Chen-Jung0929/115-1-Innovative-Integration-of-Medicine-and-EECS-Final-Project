@@ -1,6 +1,6 @@
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
 import type { Landmark } from '../domain/analysis';
-import { downloadModel, MAX_MODEL_BYTES, modelDownloadProgress } from './modelDownload';
+import { downloadModel, MAX_MODEL_BYTES, modelDownloadProgress, type ModelProgress } from './modelDownload';
 import { HEAVY_PAGE_URL, HEAVY_URL, HEAVY_SHA256, HEAVY_SIZE, modelHash, readHeavyCache, storeHeavyCache } from './heavyCache';
 import pkg from '../../package.json';
 /**
@@ -31,6 +31,9 @@ export const MODEL_LOAD_ERROR = '模型載入失敗，請確認網路後重試';
 type ModelAsset = { bytes: Uint8Array; hash: string; id: string };
 /** One cached model per variant; a user-chosen local .task file overrides every variant. */
 const cachedModels = new Map<ModelVariant, { file: File | null; asset: ModelAsset }>();
+export function hasBuiltInHeavy() {
+  return cachedModels.get('heavy')?.file === null;
+}
 let fileset: ReturnType<typeof FilesetResolver.forVisionTasks> | undefined;
 
 export interface PoseEngine { detect(frame: HTMLCanvasElement | HTMLVideoElement | VideoFrame, timeMs: number): Landmark[][]; close(): void }
@@ -56,7 +59,7 @@ export async function createPoseEngine(bytes: Uint8Array, numPoses = 1, wasmBase
     }));
   }, close: () => pose.close() };
 }
-export async function modelBytes(file: File | null, signal: AbortSignal, allowOfficialDownload = true, variant: ModelVariant = VIDEO_MODEL_VARIANT, onProgress?: (message: string) => void): Promise<ModelAsset> {
+export async function modelBytes(file: File | null, signal: AbortSignal, allowOfficialDownload = true, variant: ModelVariant = VIDEO_MODEL_VARIANT, onProgress?: ModelProgress): Promise<ModelAsset> {
   signal.throwIfAborted();
   const cached = cachedModels.get(variant);
   if (cached?.file === file && (allowOfficialDownload || cached.asset.id !== MODEL_URLS[variant])) {

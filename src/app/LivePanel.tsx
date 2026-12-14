@@ -404,7 +404,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       const prepareStart = performance.now();
       // ADR-100: the live camera uses Pose Landmarker Full (= LIVE_MODEL_VARIANT; written as a literal so the e2e
       // module mocks need not export it). A chosen local .task still wins.
-      const asset = await modelBytes(model, controller.signal, true, 'full', setPreparing);
+      const asset = await modelBytes(model, controller.signal, true, 'full', message => setPreparing(message));
       controller.signal.throwIfAborted();
       const modelPreparationMs = performance.now() - prepareStart;
       // The WASM runtime can take time to load. Keep the camera off until it is ready.
@@ -669,12 +669,13 @@ function RecordingRow({ r, latest, live, clips, captureRole, onCompare, onFullAn
   const ready = availableForComparison(r);
   const assigned = clips?.before?.recordingId === r.id ? 'before' : clips?.after?.recordingId === r.id ? 'after' : null;
   const suggested = captureRole ?? (!clips?.before ? 'before' : !clips.after ? 'after' : null);
+  const advice = r.health && stallAdvice(r.health, r.skeletonWanted !== false);
   return <div className="recording-row" role="group" aria-label={`錄影 ${clock(r.startedAt)}`}>
     <span className="recording-time">{latest && <strong>最新</strong>} {clock(r.startedAt)} 開始 · {r.endedAt === null ? '錄影中…' : durationLabel((r.endedAt - r.startedAt) / 1000)}</span>
     {r.status === 'processing' && <span role="status" className="muted small">影片處理中…</span>}
     {r.status === 'done' && !r.raw?.size && <span role="status" className="muted small">沒有可用原片，無法比較。</span>}
     {r.format && <span className="muted small">{r.format}{r.skeletonWanted === false ? ' · 只錄原始畫面' : ''}</span>}
-    {r.health && stallAdvice(r.health, r.skeletonWanted !== false) && <p role="status" className="compare-warning recording-health">{stallAdvice(r.health, r.skeletonWanted !== false)}</p>}
+    {advice && <p role="status" className="compare-warning recording-health">{advice}</p>}
     {r.raw && !ready && r.status === 'done' && r.raw.size > 0 &&
       <span className="muted small">超出比較上限，請先裁至 {MAX_DURATION_SECONDS / 60} 分鐘、500 MB 內。</span>}
     {ready && onCompare && <div className="recording-assign">

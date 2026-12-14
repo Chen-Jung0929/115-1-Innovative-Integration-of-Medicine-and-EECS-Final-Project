@@ -18,7 +18,7 @@
   https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task
 - 第 29 輪以前的預設：Lite（5,777,746 bytes，SHA-256 `59929e1d…690d574a`），只用於重現舊結果（以本機 .task 選取）。
 
-單片和即時鏡頭先採用使用者指定的本機模型。前後測固定使用內建 Heavy。啟動分析後才讀取模型。需下載時，先讀同站模型，只有 404 或回傳 HTML 代表缺檔、且允許外部下載時才會連線至 Google 固定版本。403、其他部署錯誤與 Pages 版 Heavy 內容不符都會報錯。檔案限 50 MB。分析結果記錄模型來源及 SHA-256，自選檔案請另外確認官方來源。
+單片和即時鏡頭先採用使用者指定的本機模型。前後測固定使用內建 Heavy。使用者啟動鏡頭、分析或按「預載 Heavy」後才讀取對應模型。需下載時，先讀同站模型，只有 404 或回傳 HTML 代表缺檔、且允許外部下載時才會連線至 Google 固定版本。403、其他部署錯誤與 Pages 版 Heavy 內容不符都會報錯。檔案限 50 MB。分析結果記錄模型來源及 SHA-256，自選檔案請另外確認官方來源。
 
 同一頁重用最近使用的模型內容、SHA-256 及 WASM 檔案設定。每個獨立輸入使用新的 VIDEO 追蹤實例，避免沿用前一段的人物與時間戳。模型二進位檔不入版控。
 
@@ -30,6 +30,8 @@
 Heavy 背景分析以 [Mediabunny 1.66.7](https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.7.tgz) 讀取本機檔案與呈現時間，將瀏覽器解碼的影格直接送入 MediaPipe。動態載入的 Worker 沿用網站連線限制。兩片可共用一份同站 WASM 位元組，分別建立推論實例。建置時複製套件原附的 MPL-2.0 條款，隨站提供 [來源說明](../public/licenses/NOTICE.txt) 及 `licenses/mediabunny-MPL-2.0.txt`。
 
 第 50 輪將前後測的同站 WASM 準備方式套用到單片內建 Heavy。僅選檔或切換模式不會開始下載。按下分析且瀏覽器支援背景解碼時，可一邊準備執行檔一邊核對影片與取得權重。兩項工作可能重疊，`modelPreparationMs` 僅計模型讀取，請以完整操作的實測耗時評估等待。取消或分析失敗會中止尚未完成的請求。
+
+第 52 輪增加「預載 Heavy」。在同一分頁先準備內建權重，支援背景解碼時也嘗試準備 WASM。顯示「Heavy 已載入」代表權重已在記憶體中，推論仍須等正式分析時才會啟動。切換到鏡頭不會取消預載，網路較慢時可以等下載完成再開鏡頭。預載期間開始單片內建 Heavy 或前後測分析，會沿用同一份請求。取消已接續的分析會一併停止未完成的預載。使用單片自選檔或 Full 不必等待 Heavy。
 
 ## Deployment and privacy
 

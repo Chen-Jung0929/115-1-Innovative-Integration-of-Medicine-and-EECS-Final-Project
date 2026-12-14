@@ -458,6 +458,101 @@ test('@smoke single Heavy starts the runtime alongside the pending model and can
   } finally { release?.(); }
 });
 
+for (const pair of [true, false]) test(`@smoke opt-in Heavy preload survives switching to camera and joins ${pair ? 'comparison' : 'single analysis'}`, async ({ page }) => {
+  let requests = 0, officialRequests = 0, release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route(projectHeavy, async route => {
+    const attempt = ++requests;
+    if (attempt === 2) return route.fulfill({status:403});
+    await pending;
+    if (attempt === 1) return route.abort();
+    return route.fulfill({status:404});
+  });
+  await page.route(official, route => { officialRequests++; return route.fulfill({body:'synthetic-model'}); });
+  const button = (name: string) => page.getByRole('button', {name, exact:true});
+  try {
+    await page.goto('./');
+    await mockInference(page);
+    await button('前後測比較').click();
+    await expect(button('預載 Heavy')).toBeVisible();
+    expect(requests).toBe(0);
+    await button('預載 Heavy').click();
+    await expect.poll(() => requests).toBe(1);
+    await button('取消預載').click();
+    await button('預載 Heavy').click();
+    await expect(page.getByText('Heavy 預載失敗', {exact:true})).toBeVisible();
+    expect(officialRequests).toBe(0);
+    await button('重試預載').click();
+    await expect.poll(() => requests).toBe(3);
+    await button('錄製前測').click();
+    await expect(button('開啟鏡頭')).toBeEnabled();
+    await button('前後測比較').click();
+    await expect(button('取消預載')).toBeEnabled();
+    if (pair) {
+      await page.getByLabel('前測影片',{exact:true}).setInputFiles(video);
+      await page.getByLabel('後測影片',{exact:true}).setInputFiles(resolve('quality/fixtures/compare-blue.mp4'));
+      await button('分析並比較').click();
+    } else {
+      await button('上傳影片').click();
+      await page.getByLabel('影片檔：').setInputFiles(video);
+      await page.getByLabel('分析模式', {exact:true}).selectOption('heavy');
+      await button('開始分析').click();
+    }
+    await expect(page.getByRole('region',{name:'分析時間'})).toContainText('正在預載 Heavy');
+    await expect(button('取消預載')).toHaveCount(0);
+    release();
+    if (pair) {
+      await expect(button('重新分析')).toBeVisible({timeout:30_000});
+      await expect(button('匯出比較 JSON')).toHaveCount(0); // Constant poses cannot form a squat.
+      await expect(button('重錄後測')).toHaveCount(0);
+      const previews = page.locator('.pair-stage video');
+      const sources = await previews.evaluateAll(nodes => nodes.map(node => node.getAttribute('src')));
+      await button('重錄前測').click();
+      await expect(page.getByRole('heading', {name:/即時鏡頭.*錄製前測/})).toBeVisible();
+      await expect(button('開啟鏡頭')).toBeEnabled();
+      await button('前後測比較').click();
+      await expect(button('重錄前測')).toBeVisible();
+      expect(await previews.evaluateAll(nodes => nodes.map(node => node.getAttribute('src')))).toEqual(sources);
+      await expect(button('匯出比較 JSON')).toHaveCount(0);
+      await button('清除前測影片').click();
+    } else {
+      await expect(page.getByText('分析完成；', {exact:false})).toBeVisible({timeout:25_000});
+      await button('前後測比較').click();
+    }
+    await expect(page.getByText('Heavy 已載入', {exact:true})).toBeVisible();
+    expect(requests).toBe(3);
+    expect(officialRequests).toBe(1);
+  } finally { release(); }
+});
+
+test('@smoke Heavy with cache unavailable downloads once per page and works again after reload', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'caches', {
+      configurable:true, get() { throw new DOMException('Storage unavailable', 'SecurityError'); },
+    });
+  });
+  let requests = 0;
+  await page.route(projectHeavy, route => route.fulfill({ status:404 }));
+  await page.route(official, route => { requests++; return route.fulfill({body:'synthetic-model'}); });
+  const button = (name: string) => page.getByRole('button', {name, exact:true});
+  await page.goto('./');
+  for (const run of [1, 2]) {
+    if (run === 2) await page.reload();
+    await mockInference(page);
+    await button('前後測比較').click();
+    await expect(button('預載 Heavy')).toBeEnabled();
+    expect(requests).toBe(run - 1);
+    await button('預載 Heavy').click();
+    await expect(page.getByText('Heavy 已載入', {exact:true})).toBeVisible();
+    await button('上傳影片').click();
+    await page.getByLabel('影片檔：').setInputFiles(video);
+    await page.getByLabel('分析模式', {exact:true}).selectOption('heavy');
+    await button('開始分析').click();
+    await expect(page.getByText('分析完成；', {exact:false})).toBeVisible({timeout:25_000});
+    expect(requests).toBe(run);
+  }
+});
+
 test('@official real Google Heavy download and MediaPipe inference on synthetic MP4', async ({ page }) => {
   test.setTimeout(240_000);
   await page.route(projectHeavy, route => route.fulfill({ status:404 }));
@@ -607,6 +702,10 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
   await page.getByLabel('後測查看哪一次').selectOption('2');
   await page.getByRole('button',{name:'蹲底對齊',exact:true}).click();
   await expect(scrub).toHaveValue('50');
+  // The slider moves immediately. Compare the video times only once both
+  // decoders confirm the requested frame, including on fast WebKit runs.
+  const play = page.getByRole('button',{name:'播放對照',exact:true});
+  await expect(play).toBeEnabled();
   await expect(page.getByText(/原片 .* 秒/)).toHaveCount(0);
   await expect(page.getByText('肩線／髖關節連線',{exact:true})).toBeVisible();
   await expect(page.getByLabel('前測查看哪一次').locator('option:checked')).toHaveText('第 3 次');
@@ -676,10 +775,19 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
       });
     }
   });
+  const reading = page.getByLabel('前測目前取樣角度');
+  await reading.evaluate(node => {
+    const observer = new MutationObserver(() => {
+      if (node.hasAttribute('title')) return;
+      node.dataset.pendingOverlays = String(document.querySelectorAll('.pair-stage canvas').length);
+      observer.disconnect();
+    });
+    observer.observe(node, {attributes:true, attributeFilter:['title']});
+  });
   await page.getByRole('button',{name:'開始下蹲',exact:true}).click();
   await expect(scrub).toHaveValue('0');
+  await expect(reading).toHaveAttribute('data-pending-overlays','0');
   await checkPausedSample(0);
-  const play = page.getByRole('button',{name:'播放對照',exact:true});
   await expect(play).toBeEnabled();
   await page.evaluate(() => {
     document.querySelectorAll<HTMLVideoElement>('.pair-stage video').forEach(v => {

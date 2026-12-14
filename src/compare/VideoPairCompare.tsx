@@ -8,6 +8,7 @@ import { loadVideo, seekFrame, VIDEO_ACCEPT } from '../input/video';
 import { analyze } from '../motion/analyze';
 import { sha256File } from '../motion/compare';
 import { modelBytes } from '../pose/mediapipe';
+import { cancelHeavyPreload, joinHeavyPreload, preloadStatus, startHeavyPreload, subscribePreload } from '../pose/heavyPreload';
 import { heavyCapacity, WorkerUnavailable, type WorkerMode } from '../pose/sequential';
 import { workerBinary } from '../pose/workerRuntime';
 import { replayTimeMs } from '../motion/series';
@@ -34,6 +35,22 @@ const message = (e: unknown) => e instanceof Error ? e.message : '影片無法�
 function closestObservation(report: Report[Role], phase: number) {
   return report.samples.reduce((best, s) =>
     Math.abs(s.alignedTime - phase) < Math.abs(best.alignedTime - phase) ? s : best);
+}
+
+function HeavyPreload() {
+  const state = useSyncExternalStore(subscribePreload, preloadStatus);
+  const loading = typeof state === 'object';
+  // Keep rapid byte updates separate from screen reader status announcements.
+  return <div className="compare-actions heavy-preload" data-loading={loading}>
+    <span className="muted small" role="status">{state === 'ready' ? 'Heavy 已載入' :
+      state === 'failed' ? 'Heavy 預載失敗' : loading ? '正在預載 Heavy' : ''}</span>
+    {loading && <span className="muted small" title={state.detail}>{state.amount || '準備中'}</span>}
+    {state !== 'ready' && <button type="button" className="secondary small"
+      title={loading ? '停止下載' : '先下載模型，錄影或選片時可繼續載入'}
+      onClick={loading ? cancelHeavyPreload : startHeavyPreload}>
+      {loading ? '取消預載' : state === 'failed' ? '重試預載' : '預載 Heavy'}
+    </button>}
+  </div>;
 }
 
 export function VideoPairCompare({ renderResults, visible, liveKeep, sources, onRecord }: {
@@ -75,6 +92,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   useEffect(() => () => {
     running.current?.abort();
     seeking.current?.abort();
+    cancelHeavyPreload();
   }, []);
 
   useEffect(() => {
@@ -128,11 +146,13 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       signal.throwIfAborted();
       if (beforeHash === afterHash) throw new Error('兩邊是同一支影片。請分別選擇前測和後測的原片。');
       setProgress({ detail:'正在準備姿態模型', done:0, total:0 });
+      const showDownload = (detail: string) => {
+        if (!signal.aborted) setProgress({ detail, done: 0, total: 0 });
+      };
+      await joinHeavyPreload(signal, showDownload);
       if (heavyCapacity()) void workerBinary(signal);
       // Both analyses use exactly the same downloaded/local built-in model bytes.
-      const asset = await modelBytes(null, signal, true, 'heavy', detail => {
-        if (!signal.aborted) setProgress({ detail, done: 0, total: 0 });
-      });
+      const asset = await modelBytes(null, signal, true, 'heavy', showDownload);
       signal.throwIfAborted();
       const hz = samplingHzFrom(location.search);
       const hashes = { before:beforeHash, after:afterHash };
@@ -185,17 +205,18 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       return { series: seriesFor(side), error: '', details: [] as readonly string[], otherSide: null };
     } catch (e) {
       const details = e instanceof AlignmentError ? e.details : [];
+      const failedRole = e instanceof AlignmentError ? e.failedRole : undefined;
       // Engineers can read the same list in the browser console when a field test fails.
       if (details.length) console.info('[auto-squat] excluded segments', details);
       const otherSide: AnatomicalSide = side === 'left' ? 'right' : 'left';
       try { seriesFor(otherSide); }
-      catch { return { series: null, error: message(e), details, otherSide: null }; }
-      return { series: null, error: message(e), details, otherSide };
+      catch { return { series: null, error: message(e), details, failedRole, otherSide: null }; }
+      return { series: null, error: message(e), details, failedRole, otherSide };
     }
   },[sessions,side]);
 
   const report = useMemo(() => result.series?.reportFor(reps.before,reps.after) ?? null,[result.series,reps]);
-  const { otherSide } = result;
+  const { otherSide, failedRole } = result;
   useEffect(() => {
     if (!visible || !report || !focusReview.current) return;
     focusReview.current = false;
@@ -363,8 +384,11 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
     };
   },[report,observations,playbackSamples,sessions,phase,visible,playing]);
 
+  // The slider changes before the debounced seek. Retire both old overlays
+  // with their readings immediately, then publish both new frames together.
+  const shownFrames = playing || (readyPhase === phase && !seekError) ? viewed : null;
   const postureFor = (r: Role) => {
-    const index = viewed?.[r].sample?.sampleIndex;
+    const index = shownFrames?.[r].sample?.sampleIndex;
     return index === undefined ? undefined : timelines?.[r].get(index);
   };
   const views = [...new Set(roles.map(postureFor).filter(linesDrawn).map(f=>f!.view))];
@@ -378,7 +402,10 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   if (!visible) return null;
   return <>
     <section className="pair-workflow" aria-labelledby="pair-title">
-      <h2 id="pair-title" tabIndex={-1}>比較兩次深蹲</h2>
+      <div className="card-head pair-heading">
+        <h2 id="pair-title" tabIndex={-1}>比較兩次深蹲</h2>
+        {!sessions && !progress && <HeavyPreload/>}
+      </div>
       <p className="muted small">同一人、同側面，下蹲前與站回後各留約 1 秒。
         {(clips.before?.recordingId || clips.after?.recordingId) && '原片用 Heavy 重算，有效取樣可能與即時量測不同。'}
       </p>
@@ -391,7 +418,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
           <input aria-label="共同動作進度" type="range" min={0} max={100} step={1} value={shownPhase} onChange={e=>{setPlaying(false);setPhase(Number(e.currentTarget.value));}}/>
         </label>
         <div className="compare-actions">
-          <button className="primary" disabled={!playing && (!viewed || readyPhase!==phase || !!seekError)} onClick={()=>{
+          <button className="primary" disabled={!playing && !shownFrames} onClick={()=>{
             if (playing) { setPhase(livePhaseRef.current); setPlaying(false); }
             else { setPlaybackError(false); setReadyPhase(null); setLivePhase(phase>=100?0:phase); setPlaying(true); }
           }}>{playing?'暫停對照':'播放對照'}</button>
@@ -407,9 +434,9 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         {playbackError && <p role="status">影片暫時播不動，請用進度條或三個動作按鈕對照。</p>}
       </div>}
       <div className="compare-pair">{roles.map(role => {
-        const clip = clips[role], session = sessions?.[role], frame = report ? viewed?.[role] : undefined;
+        const clip = clips[role], session = sessions?.[role], frame = report ? shownFrames?.[role] : undefined;
         // Drawn poses may be smoothed for playback. A displayed measurement always comes from the saved sample.
-        const reviewedSample = !playing && readyPhase === phase && !seekError ? frame?.sample : undefined;
+        const reviewedSample = playing ? undefined : frame?.sample;
         const knee = reviewedSample?.[side];
         const posture = postureFor(role);
         const width = session?.metadata.sourceWidthPx ?? 640, height = session?.metadata.sourceHeightPx ?? 360;
@@ -426,12 +453,12 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
             {!clip && <button className="record-source" type="button" onClick={() => onRecord(role)}>
               錄製{label[role]}
             </button>}
-            {session && <Overlay sample={frame?.drawn ?? frame?.sample} width={width} height={height} side="both" muted={showLines && linesDrawn(posture)} />}
-            {session && showLines && <FrontalOverlay sample={frame?.drawn ?? frame?.sample} frame={posture} width={width} height={height}/>}
+            {session && frame && <Overlay sample={frame.drawn ?? frame.sample} width={width} height={height} side="both" muted={showLines && linesDrawn(posture)} />}
+            {session && frame && showLines && <FrontalOverlay sample={frame.drawn ?? frame.sample} frame={posture} width={width} height={height}/>}
           </div>
           {report && <p className="pair-frame-reading small"><span>{sideLabel[side]} 2D 內角</span>
             <output aria-label={label[role]+'目前取樣角度'} title={reviewedSample ? `來源取樣 ${(reviewedSample.sourceTimeMs / 1000).toFixed(3)} 秒` : undefined}>
-              {playing ? '暫停查看' : !frame || readyPhase !== phase || seekError ? '—' : knee?.valid ? `${knee.rawAngleDeg.toFixed(1)}°` : '停判'}
+              {playing ? '暫停查看' : !frame ? '—' : knee?.valid ? `${knee.rawAngleDeg.toFixed(1)}°` : '停判'}
             </output>
           </p>}
           <div className="pair-sources">
@@ -463,7 +490,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
               setPlaying(false);setViewed(null);setReadyPhase(null);setPhase(0);setReps(prev=>({...prev,[role]:index}));
             }}>{set[role].repetitions.map(rep=><option key={rep.index} value={rep.index}>第 {rep.index} 次</option>)}</select>
           </label>}
-          {!playing && readyPhase === phase && frame && !frame.sample && <p className="small">此影格沒有可對應的骨架</p>}
+          {!playing && frame && !frame.sample && <p className="small">此影格沒有可對應的骨架</p>}
         </fieldset>;
       })}</div>
       <div className="compare-actions pair-primary">
@@ -480,18 +507,24 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       {workError && <p role="alert" className="error">{workError}</p>}
       {result.error && <div>
         <p role="alert" className="error">{sideLabel[side]}無法自動比較。{result.error}</p>
-        {!!result.details.length && <details className="fold excluded-list" open>
+        <div className="compare-actions">
+          {otherSide && <button className="secondary" onClick={()=>{focusReview.current = true; chooseSide(otherSide);}}>
+            切換比較{sideLabel[otherSide]}
+          </button>}
+          {failedRole && <button type="button" className="secondary" onClick={() => onRecord(failedRole)}>
+            重錄{label[failedRole]}
+          </button>}
+          {!otherSide && <span className="small muted">{failedRole
+            ? '也可直接換片，另一支的量測會保留。'
+            : '請換片或改用「已有量測或研究 JSON」選區間。'}</span>}
+        </div>
+        {!!result.details.length && <details className="fold excluded-list" open={result.details.length <= 3}>
           <summary>哪些片段被排除、為什麼</summary>
           <ul>{result.details.map(line => <li key={line}>{line}</li>)}</ul>
         </details>}
-        {otherSide ? <button className="secondary" onClick={()=>{focusReview.current = true; chooseSide(otherSide);}}>
-          切換比較{sideLabel[otherSide]}
-        </button> : <p className="small muted">{result.error.includes('取樣缺口')
-          ? '請重錄中斷的那一支，另一支可沿用。'
-          : '請換片或改用「已有量測或研究 JSON」選區間。'}</p>}
       </div>}
       {report && <div className="pair-notes">
-        {!playing && !viewed && !seekError && <p className="small">正在對照影格…</p>}
+        {!playing && !shownFrames && !seekError && <p className="small">正在對照影格…</p>}
         {showLines && views.map(view=><FrontalLegend key={view} view={view}/>)}
       </div>}
       </PairReviewWindow>

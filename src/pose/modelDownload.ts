@@ -1,13 +1,15 @@
 export const MAX_MODEL_BYTES = 50 * 1024 * 1024;
+export type ModelProgress = (message: string, amount: string) => void;
 
 /** Limit UI updates to one per 100 kB. Do not use compressed Content-Length as the total. */
-export function modelDownloadProgress(name: string, show: (message: string) => void) {
+export function modelDownloadProgress(name: string, show: ModelProgress) {
   let lastTenth = 0;
   return (received: number) => {
     const tenth = Math.floor(received / 100_000);
     if (tenth > lastTenth) {
       lastTenth = tenth;
-      show(`下載 ${name} 模型 · 已收到 ${(tenth / 10).toFixed(1)} MB`);
+      const amount = `${(tenth / 10).toFixed(1)} MB`;
+      show(`下載 ${name} 模型 · 已收到 ${amount}`, amount);
     }
   };
 }

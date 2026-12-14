@@ -21,6 +21,7 @@ async function mockPose(page:Page) {
     export const LIVE_MODEL_URL='https://example.invalid/synthetic-live';
     export const MODEL_VERSION='synthetic-adapter-test';
     export const MODEL_LOAD_ERROR='模型載入失敗，請確認網路後重試';
+    export const hasBuiltInHeavy=()=>false;
     export async function modelBytes(){return {bytes:new Uint8Array(),hash:'synthetic',id:'synthetic'};}
     export async function createPoseEngine(bytes,numPoses=1){
       if(numPoses===3&&new URLSearchParams(location.search).get('case')==='compare-failure')throw new Error('synthetic 3-pose unsupported');
