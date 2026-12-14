@@ -43,7 +43,7 @@ describe('exercise-specific 2D readouts', () => {
 
 describe('readout guards from review', () => {
   it('side bend is not judged while bending forward', () => {
-    const rows = exerciseReadings('side-bend', pose({ 11: [.25, .62], 12: [.25, .38], 23: [.5, .6], 24: [.6, .6] }), 100, 100);
+    const rows = exerciseReadings('side-bend', pose({ 11: [.15, .6], 12: [.35, .4], 23: [.5, .6], 24: [.6, .6] }), 100, 100);
     expect(rows[0]).toMatchObject({ value: null, note: '上身沒有直立（可能正在彎腰），這一格不判斷' });
   });
   it('upper-arm drift for curls needs a side view', () => {

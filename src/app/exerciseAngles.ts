@@ -78,11 +78,14 @@ export function exerciseReadings(activity: RecognisedActivity | null, landmarks:
         note: view === 'front' ? '正面看不出前傾，請從側面拍' : '0° = 上身直立；90° = 上身水平',
         how: '兩髖中點到兩肩中點的連線和垂直線的夾角。側面拍攝最準。' }, ...elbows];
     case 'side-bend': {
-      const raw = sh && hp && view === 'front' ? deg(Math.atan2(sh.x - hp.x, hp.y - sh.y)) : null;
+      // Also require the shoulders to spread across the picture: a forward bend seen from the side can spread the hip points.
+      const ls = joint('shoulder', 0), rs = joint('shoulder', 1);
+      const facing = view === 'front' && !!ls && !!rs && Math.abs(ls.x - rs.x) > .5 * torso;
+      const raw = sh && hp && facing ? deg(Math.atan2(sh.x - hp.x, hp.y - sh.y)) : null;
       const bentOver = raw !== null && Math.abs(raw) > 60; // shoulders not above the hips: bending forward, e.g. picking up the weights
       const lean = bentOver ? null : raw;
       return [{ id: 'side-lean', name: '上身側彎', value: lean === null ? null : Math.round(Math.abs(lean)), unit: '°',
-        note: view !== 'front' ? '這個拍攝角度看不準側彎，請從正面拍' : bentOver ? '上身沒有直立（可能正在彎腰），這一格不判斷' : lean === null || Math.abs(lean) < 2 ? '0° = 上身直立' : `往畫面${lean > 0 ? '右' : '左'}邊彎`,
+        note: !facing ? '這個拍攝角度看不準側彎，請從正面拍' : bentOver ? '上身沒有直立（可能正在彎腰），這一格不判斷' : lean === null || Math.abs(lean) < 2 ? '0° = 上身直立' : `往畫面${lean > 0 ? '右' : '左'}邊彎`,
         how: '兩髖中點到兩肩中點的連線和垂直線的夾角。正面拍攝最準。' }];
     }
   }
