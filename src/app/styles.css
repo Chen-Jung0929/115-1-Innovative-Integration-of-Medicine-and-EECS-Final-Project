@@ -213,7 +213,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .live-status.warn { background: var(--warn-soft); color: var(--warn); }
 .live-status.wait { background: var(--note-soft); color: var(--note); }
 .live-status-end { display: inline-flex; align-items: center; gap: 12px; }
-.live-stop { padding: .3rem .9rem; font-size: .9rem; }
+.live-stop { padding: .3rem .9rem; font-size: .9rem; white-space: nowrap; flex: none; }
 .recording-indicator { display: inline-flex; gap: 7px; align-items: center; white-space: nowrap; font-size: .88rem; color: var(--text); }
 .recording-indicator::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--warn); }
 .live-perf { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
