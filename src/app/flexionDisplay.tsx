@@ -10,14 +10,14 @@ const plainDeg = (v: number) => { const r = Math.round(v); return `${r < 0 ? '�
 
 export const SOURCE_SUFFIX: Record<FlexionSource, string> = { '2d': '', '3d': '（3D 估計）', model: '（模型估計）' };
 export const KNEE_NOTE: Record<FlexionSource, string> = {
-  '2d': '伸直約 0°，彎曲越多數字通常越大',
-  '3d': '站直約 0°（3D 估計站直時常多算），蹲越低數字越大',
-  model: '和站直時比：站直約 0°，蹲越低數字越大',
+  '2d': '畫面 2D · 站直約 0°',
+  '3d': '站直時可能高估',
+  model: '相對站直的變化',
 };
 export const HIP_NOTE: Record<FlexionSource, string> = {
-  '2d': '站直約 0°，身體越往前折數字越大',
-  '3d': '站直約 0°，身體越往前折數字越大（3D 估計仍可能差約 10°）',
-  model: '和站直時比：站直約 0°，身體越往前折數字越大',
+  '2d': '畫面 2D · 站直約 0°',
+  '3d': '近似值，僅供參考',
+  model: '相對站直的變化',
 };
 
 /** Big number of a knee/hip card (ADR-113/114/115). */
@@ -48,9 +48,3 @@ export function ViewSourceNote({ view, model }: { view: ViewKind | null; model: 
     : `${where}拍攝 · 可用時顯示 3D 骨架估計`;
   return <p className="muted small">{text}</p>;
 }
-
-/** "大數字用哪一個" paragraph inside 怎麼算？ */
-export const BIG_NUMBER_HELP = {
-  knee: '大數字用哪一個（ADR-113／114／115，自訂）：側面用畫面 2D；其他拍攝角度在選「深蹲」時用模型估計（和站直時比），其他動作或找不到站直畫格時，正面／斜角用 3D 骨架、看不出角度用畫面 2D。依據：同一批 9 人深蹲畫格（每秒 10 格，動捕對照，兩隻腳，預設的 Full 姿態模型）：本 App 判為正面的影片，膝誤差模型約 5.3°、3D 骨架約 7.0°；看不出角度的影片，模型約 4.7°、畫面 2D 約 10°。匯出的 CSV 仍是 2D。',
-  hip: '大數字用哪一個（ADR-113／114／115，自訂）：側面用畫面 2D；其他拍攝角度在選「深蹲」時用模型估計（和站直時比），其他動作或找不到站直畫格時，正面／斜角用 3D 骨架、看不出角度用畫面 2D。依據：同一批 9 人深蹲畫格（每秒 10 格，動捕對照，兩隻腳，預設的 Full 姿態模型）：本 App 判為正面的影片，髖誤差模型約 4.8°、3D 骨架約 11.4°；看不出角度的影片，模型約 4.9°、畫面 2D 約 14°。匯出的 CSV 仍是 2D。',
-} as const;

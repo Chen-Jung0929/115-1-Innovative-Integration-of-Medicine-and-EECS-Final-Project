@@ -40,7 +40,7 @@ test('live camera starts hands-free, ends a segment on a second person, restarts
   expect((await download).suggestedFilename()).toMatch(/^knee-live-.*\.csv$/);
   // One recording from opening to closing the camera, on this device only: raw picture and a skeleton copy.
   await expect(page.getByText(/開始 · \d+ 秒/)).toBeVisible({ timeout: 10000 });
-  for (const [name, pattern] of [['下載整段影片（原始畫面）', /^video-live-[0-9T-]+Z\.(webm|mp4)$/], ['下載整段影片（含骨架）', /^video-live-.*-skeleton\.(webm|mp4)$/]] as const) {
+  for (const [name, pattern] of [['下載原片', /^video-live-[0-9T-]+Z\.(webm|mp4)$/], ['下載含骨架', /^video-live-.*-skeleton\.(webm|mp4)$/]] as const) {
     const button = page.getByRole('button', { name, exact: true });
     await expect(button).toBeVisible({ timeout: 10000 });
     const video = page.waitForEvent('download');
@@ -66,7 +66,7 @@ test('live camera starts hands-free, ends a segment on a second person, restarts
   await page.getByLabel('選擇量測段').selectOption({ index: 0 });
   await page.getByRole('button', { name: '看原始畫面', exact: true }).click();
   await expect(page.getByRole('button', { name: '看原始畫面', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: '用完整分析畫面看整段', exact: true }).click();
+  await page.getByRole('button', { name: '單片分析', exact: true }).click();
   await expect(page.getByText('影片檔：MP4、MOV（iPhone）、M4V、WebM（最多 500 MB、10 分鐘）')).toBeVisible();
   await expect(page.getByText(/^video-live-.*\.mp4 · /)).toBeVisible({ timeout: 15000 });
   await expect(page.getByRole('status').filter({ hasText: /分析完成/ })).toBeVisible({ timeout: 60000 });
@@ -74,7 +74,7 @@ test('live camera starts hands-free, ends a segment on a second person, restarts
   // Saved live segments survive the trip to the upload view.
   await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
   await expect(page.getByLabel('選擇量測段')).toBeVisible();
-  await expect(page.getByRole('button', { name: '下載整段影片（原始畫面）', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '下載原片', exact: true })).toBeVisible();
   // Leaving the camera page in the middle of a segment saves that segment instead of dropping it.
   const before = await page.getByLabel('選擇量測段').locator('option').count();
   const beforeVideo = page.getByLabel('前測本頁錄影');
@@ -105,9 +105,9 @@ test('live camera starts hands-free, ends a segment on a second person, restarts
   await expect(page.getByText(/本次處理兩支影片共用時/)).toBeVisible();
   await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
   await expect(page.getByLabel('選擇量測段').locator('option')).toHaveCount(before + 1);
-  await expect(page.getByRole('button', { name: '下載整段影片（含骨架）', exact: true })).toHaveCount(2, { timeout: 10000 }); // a second recording, finished after the remount
+  await expect(page.getByRole('button', { name: '下載含骨架', exact: true })).toHaveCount(2, { timeout: 10000 }); // a second recording, finished after the remount
   await page.getByRole('button', { name: '前後測比較' }).click();
-  await page.getByRole('button', {name:'進階：已有量測或研究 JSON'}).click();
+  await page.getByRole('button', {name:'已有量測或研究 JSON'}).click();
   const beforeSource = page.getByLabel('前測本頁量測');
   const cameras = beforeSource.locator('option').filter({ hasText: '鏡頭片段' });
   expect(await cameras.count()).toBeGreaterThanOrEqual(2);

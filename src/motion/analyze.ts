@@ -74,7 +74,7 @@ export async function analyze(url: string, filename: string, model: File | null,
     for (const [index, time] of times.entries()) {
       signal.throwIfAborted();
       let stageStarted = performance.now();
-      const decode = await seekFrame(decoder, time, signal, OFFSCREEN_PRESENTATION_GRACE_MS);
+      const decode = await seekFrame(decoder, time, signal, { presentationGraceMs: OFFSCREEN_PRESENTATION_GRACE_MS });
       timingMs.decode += performance.now() - stageStarted;
       const sourceTimeMs = decode.sourceTimeMs;
       if (sourceTimeMs <= previous) { report(index + 1); continue; } // Low FPS/VFR may return the same frame. Never send duplicate timestamps.

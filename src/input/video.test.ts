@@ -24,6 +24,31 @@ it('supports reverse callback order and cancellation', async () => {
   v.dispatchEvent(new Event('seeked')); v.present(.2); expect((await p).sourceTimeMs).toBe(200);
   const abort=new AbortController(); const rejected=seekFrame(v,.4,abort.signal); abort.abort(); await expect(rejected).rejects.toMatchObject({name:'AbortError'});
 });
+it('ignores cached and late presentations from an earlier phase when revisiting an exact sample', async () => {
+  const v = decoder();
+  v.currentTime = 3;
+  observePresentedFrame(v, 2.48);
+  const reading = seekFrame(v, 3, new AbortController().signal, {
+    expectedFrame: { sourceTimeMs: 3000, toleranceMs: 2 },
+  });
+  v.present(2.48);
+  expect(v.requestVideoFrameCallback).toHaveBeenCalledTimes(2);
+  v.present(3);
+  expect(await reading).toMatchObject({ method: 'callback', timeBasis: 'presentation', sourceTimeMs: 3000 });
+});
+it('keeps the settled seek as an estimate when the only callback belongs to the old phase', async () => {
+  vi.useFakeTimers();
+  try {
+    const v = decoder();
+    const reading = seekFrame(v, 2.5, new AbortController().signal, {
+      expectedFrame: { sourceTimeMs: 2480, toleranceMs: 2 },
+    });
+    v.present(1.88);
+    await vi.advanceTimersByTimeAsync(175);
+    expect(await reading).toMatchObject({ method: 'ready-frame', timeBasis: 'seek-position-estimate', sourceTimeMs: 2500 });
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
 it('times out a decoder that cannot produce frames', async () => {
   vi.useFakeTimers();
   try { const v=decoder();Object.defineProperty(v,'readyState',{value:0});const p=seekFrame(v,.2,new AbortController().signal); const assertion=expect(p).rejects.toThrow('frame-unavailable'); await vi.advanceTimersByTimeAsync(15000); await assertion; } finally { vi.useRealTimers(); }

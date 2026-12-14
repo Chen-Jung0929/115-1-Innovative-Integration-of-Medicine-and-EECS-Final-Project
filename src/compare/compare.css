@@ -24,10 +24,22 @@
 .pair-slot.before { border-top: 3px solid #0071c2; }
 .pair-slot.after { border-top: 3px solid #cf5a13; }
 .pair-sources { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
+.pair-sources select { margin-bottom: 0; }
+.pair-sources .file-btn { padding-inline: 12px; }
+.pair-sources .clear-source { background: transparent; color: var(--muted); padding-inline: 6px; }
 .pair-sources label { margin: 0; }
 .pair-sources label:first-child { flex: 1 1 10rem; min-width: 0; }
 .pair-stage { position: relative; --pair-height: 42vh; width: min(100%, calc(var(--pair-height) * var(--pair-aspect))); aspect-ratio: var(--pair-aspect); margin: 0 auto 12px; background: #121820; color: #dfe6ef; border-radius: 10px; overflow: hidden; display: grid; place-items: center; }
 .pair-stage-portrait { --pair-height: 68vh; }
+.pair-stage:has(.record-source) {
+  background: var(--surface-2); border: 1px dashed var(--line); width: 100%;
+  aspect-ratio: auto; min-height: clamp(6rem, 18vh, 12rem);
+}
+.pair-stage .record-source { background: var(--surface); color: var(--accent); border: 1px solid currentColor; }
+.pair-stage .record-source:hover { background: var(--accent-soft); }
+.pair-workflow .pair-slot { display: flex; flex-direction: column; }
+.pair-slot .pair-stage:has(.record-source) { flex: 1; }
+.pair-slot .pair-sources { margin-top: auto; }
 .pair-stage video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .pair-stage video[hidden] { display: none; }
 .pair-stage .overlay { object-fit: contain; }
@@ -71,6 +83,11 @@
 body:has(.pair-review-expanded) { overflow:hidden; }
 @media (max-width: 640px) {
   .pair-review-window:not(.pair-review-expanded) .file-pick .file-btn { width:100%; }
+  .pair-sources label:first-child { flex-basis:100%; }
+  .pair-sources .file-pick { flex:1; }
+  .pair-primary label { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .pair-primary select { margin:0; }
+  .pair-primary .primary { flex:1 0 100%; }
   .pair-review-expanded .compare-pair { grid-template-columns: repeat(2,minmax(0,1fr)); gap:8px; }
   .pair-review-expanded .pair-slot { padding:6px; }
 }
