@@ -56,6 +56,22 @@ describe('live camera panel', () => {
     expect(view()).toContain('>設為前測</button>');
     expect(view()).toContain('>設為後測</button>');
   });
+  it('offers a way to review an unmeasured take only when the original is ready', () => {
+    const keep = createLiveKeep();
+    const raw = new Blob(['synthetic'], { type: 'video/webm' });
+    const take: CameraRecording = { id: 'take', startedAt: 0, endedAt: 4000, status: 'done', raw, skeleton: raw };
+    const view = () => renderToStaticMarkup(<LivePanel model={null} side="both" onSide={() => {}}
+      disabled={false} keep={keep} onFullAnalysis={() => {}} />);
+    keep.setRecordings([{ ...take, status: 'processing' }]);
+    expect(view()).not.toContain('未起測');
+    keep.setRecordings([{ ...take, raw: null }]);
+    expect(view()).not.toContain('未起測');
+    keep.links = { first: { recordingId: 'previous', offsetMs: 1600 } };
+    keep.setRecordings([take]);
+    expect(view()).toContain('未起測，這段沒有標線。按「單片分析」檢查原片。');
+    keep.links.second = { recordingId: take.id, offsetMs: 1550 };
+    expect(view()).not.toContain('未起測');
+  });
   it('releases the oldest finished recordings over the memory budget, never the newest or one still in progress', () => {
     const rec = (id: string, mb: number, status: CameraRecording['status'] = 'done'): CameraRecording =>
       ({ id, startedAt: 0, endedAt: 1, status, raw: new Blob([new Uint8Array(mb * 1024)]), skeleton: null });

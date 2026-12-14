@@ -1,9 +1,25 @@
 import type { Sample } from '../domain/analysis';
 import type { AnatomicalSide } from '../domain/measurement';
 import type { PelvisStudentModel } from '../biomechanics/pelvisStudent';
+import type { ViewKind } from '../biomechanics/lateral';
 import { drawSkeleton } from './Overlay';
 import { drawBodyReferences } from './BodyReferenceOverlay';
-import { createPelvisViewHold, drawPelvis, pelvisPointsForFrame } from './PelvisOverlay';
+import { canDrawPelvis, createPelvisViewHold, drawPelvis, pelvisPointsForFrame } from './PelvisOverlay';
+
+export interface LiveOverlayFrame {
+  sample: Sample;
+  pelvisView: ViewKind | null;
+}
+
+/** One decision per measurement, shared by React and the faster recording loop.
+ * A new segment always starts with its own camera view, even within the same file. */
+export function createLiveOverlayFrames(width: number, height: number) {
+  const hold = createPelvisViewHold();
+  return (sample: Sample): LiveOverlayFrame => ({
+    sample,
+    pelvisView: canDrawPelvis(sample, width, height) ? hold(sample, width, height) : null,
+  });
+}
 
 export interface RecordingStyle {
   side: AnatomicalSide | 'both';
@@ -18,12 +34,12 @@ export function createRecordingLayer(width: number, height: number) {
   layer.width = width; layer.height = height;
   const ctx = layer.getContext('2d');
   if (!ctx) return null;
-  let last: Sample | undefined;
-  const pelvisView = createPelvisViewHold();
+  let last: LiveOverlayFrame | undefined;
   let previous: RecordingStyle | undefined;
-  return (output: Pick<CanvasRenderingContext2D, 'drawImage'>, sample: Sample, style: RecordingStyle) => {
+  return (output: Pick<CanvasRenderingContext2D, 'drawImage'>, frame: LiveOverlayFrame, style: RecordingStyle) => {
+    const { sample, pelvisView } = frame;
     if (!sample.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return;
-    if (sample !== last || previous?.side !== style.side || previous.referenceLines !== style.referenceLines ||
+    if (sample !== last?.sample || pelvisView !== last.pelvisView || previous?.side !== style.side || previous.referenceLines !== style.referenceLines ||
         previous.student !== style.student) {
       ctx.clearRect(0, 0, width, height);
       ctx.save();
@@ -35,14 +51,14 @@ export function createRecordingLayer(width: number, height: number) {
         ctx.restore();
         // Mirror the live display only. The original and its annotated copy
         // share camera coordinates and the label text must read left to right.
-        const points = pelvisPointsForFrame(sample, undefined, style.student, width, height, pelvisView(sample, width, height));
+        const points = pelvisView && pelvisPointsForFrame(sample, undefined, style.student, width, height, pelvisView);
         if (points) {
           ctx.save();
           drawPelvis(ctx, sample, points, width, height);
           ctx.restore();
         }
       }
-      last = sample;
+      last = frame;
       previous = style;
     }
     output.drawImage(layer, 0, 0);
