@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 vi.mock('@mediapipe/tasks-vision', () => ({
   FilesetResolver: { forVisionTasks: async (base: string) => ({ wasmBinaryPath: base + '/local.wasm' }) },
 }));
+vi.mock('./mediapipe', () => ({ createPoseEngine:vi.fn() }));
 const wasm = () => new Response(new Uint8Array([0,97,115,109,1,0,0,0]), { headers:{ 'content-type':'application/wasm' } });
 beforeEach(() => {
   vi.resetModules();
@@ -39,4 +40,25 @@ it('never holds on to a cancelled, missing or malformed response', async () => {
   expect(await workerBinary(signal)).toBeUndefined();
   expect((await workerBinary(signal))?.size).toBe(8);
   expect(fetcher).toHaveBeenCalledTimes(3);
+});
+it('reuses the binary on the main thread and releases each temporary URL, even if blobs are blocked', async () => {
+  const { createHeavyEngine, workerBinary } = await import('./workerRuntime');
+  const { createPoseEngine } = await import('./mediapipe');
+  const engine = { detect:vi.fn(() => []), close:vi.fn() };
+  const create = vi.mocked(createPoseEngine).mockResolvedValue(engine);
+  const revoke = vi.spyOn(URL, 'revokeObjectURL');
+  const fetcher = vi.fn(async () => wasm());
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await workerBinary(new AbortController().signal);
+    const model = new Uint8Array();
+    expect(await createHeavyEngine(model)).toBe(engine);
+    expect(create.mock.calls[0]?.[3]).toMatch(/^blob:/);
+    expect(revoke).toHaveBeenCalledWith(create.mock.calls[0]?.[3]);
+    create.mockRejectedValueOnce(new Error('blocked'));
+    expect(await createHeavyEngine(model)).toBe(engine);
+    expect(revoke).toHaveBeenCalledWith(create.mock.calls[1]?.[3]);
+    expect(create.mock.calls[2]).toEqual([model, 1, undefined]);
+    expect(fetcher).toHaveBeenCalledOnce();
+  } finally { revoke.mockRestore(); }
 });

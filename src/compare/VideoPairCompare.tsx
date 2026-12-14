@@ -150,9 +150,9 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
           return await analyze(picked[role].url, picked[role].file.name, null, true, fullFrameSelection(width,height), signal,
             (done,total,detail)=> {
               if (signal.aborted) return;
-              if (mode === 'require') {
+              if (mode !== 'auto') {
                 if (total) doneByRole[role] = done;
-                setProgress({ detail:'同時分析前測與後測',done:doneByRole.before+doneByRole.after,total:planned });
+                setProgress({ detail:'正在分析前測與後測',done:doneByRole.before+doneByRole.after,total:planned });
               } else setProgress({ detail:label[role]+'：'+detail,done,total });
             },
             {asset,sourceSha256:hashes[role],samplingHz:hz,sourceFile:picked[role].file,workerMode:mode});

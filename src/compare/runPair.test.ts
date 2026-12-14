@@ -28,6 +28,22 @@ it('only retries the unsupported file, once, in the video element', async () => 
   expect((await runPair(run, true, signal(), {})).before).toBe(result.before);
   expect(run.mock.calls).toEqual([['before', 'require'], ['after', 'require'], ['after', 'off']]);
 });
+it('starts a single element fallback while the independent worker is still busy', async () => {
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  const log: string[] = [];
+  const run = async (role: Role, mode: WorkerMode) => {
+    if (role === 'before' && mode === 'require') throw new WorkerUnavailable();
+    if (role === 'after') await gate;
+    log.push(role);
+    return result[role];
+  };
+  const complete = runPair(run, true, signal(), {});
+  try { await vi.waitFor(() => expect(log).toEqual(['before'])); }
+  finally { finish(); }
+  await complete;
+  expect(log).toEqual(['before', 'after']);
+});
 it('serializes both fallbacks and does not re-run or merge failed measurements', async () => {
   const log: string[] = [];
   const run = async (role: Role, mode: WorkerMode) => {

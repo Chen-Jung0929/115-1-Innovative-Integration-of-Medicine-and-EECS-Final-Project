@@ -1,9 +1,24 @@
 import { FilesetResolver } from '@mediapipe/tasks-vision';
+import { createPoseEngine } from './mediapipe';
 
 let binary: Blob | undefined;
 const pending = new WeakMap<AbortSignal, Promise<Blob | undefined>>();
 export function workerWasmBase() {
   return new URL(`${import.meta.env.BASE_URL}mediapipe/wasm`, location.href).href;
+}
+
+/** An incompatible track can use the same downloaded binary on the main thread.
+ * A browser that rejects blob URLs still has the original same-origin SDK path. */
+export async function createHeavyEngine(model: Uint8Array, base?: string, shared = binary) {
+  if (shared) {
+    let url: string | undefined;
+    try {
+      url = URL.createObjectURL(shared);
+      return await createPoseEngine(model, 1, base, url);
+    } catch { /* Retry the original loader below. */ }
+    finally { if (url) URL.revokeObjectURL(url); }
+  }
+  return createPoseEngine(model, 1, base);
 }
 
 /** Fetch the same local WASM once per tab, even when two fresh workers start together.

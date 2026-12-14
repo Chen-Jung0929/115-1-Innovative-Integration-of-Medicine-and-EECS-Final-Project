@@ -7,6 +7,7 @@ import { loadVideo, seekFrame, releaseVideo } from '../input/video';
 import { GRID_POLICY } from '../input/sampleGrid';
 import type { FrameRead } from '../domain/video';
 import { detectSequentially, heavyCapacity, WorkerUnavailable, type WorkerMode, type SequentialResult } from '../pose/sequential';
+import { createHeavyEngine } from '../pose/workerRuntime';
 import { createPoseEngine, modelBytes, MODEL_VERSION, type ModelVariant } from '../pose/mediapipe';
 import { sampleTimes } from './series';
 import type { SubjectSelection,TrackingState } from '../domain/tracking';
@@ -75,9 +76,9 @@ export async function analyze(url: string, filename: string, model: File | null,
       }
     };
     let sequential: SequentialResult | undefined;
-    if (options.workerMode !== 'off' && options.sourceFile && !options.comparisonId &&
-        pipeline.id === 'full-frame-single' && selection.correctionSource === 'controlled-single-default' &&
-        heavyCapacity(asset.hash)) {
+    const heavyVideo = options.sourceFile && !options.comparisonId && pipeline.id === 'full-frame-single' &&
+      selection.correctionSource === 'controlled-single-default' && heavyCapacity(asset.hash);
+    if (options.workerMode !== 'off' && options.sourceFile && heavyVideo) {
       progress(0, times.length, '分析中');
       try {
         sequential = await detectSequentially({
@@ -94,7 +95,7 @@ export async function analyze(url: string, filename: string, model: File | null,
     }
     if (!sequential) {
       if (options.workerMode === 'require') throw new WorkerUnavailable();
-      engine = await createPoseEngine(asset.bytes,pipeline.numPoses);
+      engine = heavyVideo ? await createHeavyEngine(asset.bytes) : await createPoseEngine(asset.bytes,pipeline.numPoses);
       signal.throwIfAborted();
       progress(0, times.length, '分析中');
     }

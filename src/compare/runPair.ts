@@ -27,14 +27,21 @@ export async function runPair(
   }
   // Full-frame workers are independent. If a codec is not supported, only restart its
   // own file. Legacy HTML media/MediaPipe setup must stay serial on the main thread.
+  let fallback: Promise<Session> | undefined;
   const attempt = async (role: Role) => {
     try { return await run(role, 'require'); }
-    catch (e) { if (!(e instanceof WorkerUnavailable)) throw e; return null; }
+    catch (e) {
+      if (!(e instanceof WorkerUnavailable)) throw e;
+      const previous = fallback;
+      fallback = (async () => {
+        if (previous) await previous;
+        signal.throwIfAborted();
+        return run(role, 'off');
+      })();
+      return fallback;
+    }
   };
-  const [a,b] = await Promise.all([attempt('before'), attempt('after')]);
+  const [before,after] = await Promise.all([attempt('before'), attempt('after')]);
   signal.throwIfAborted();
-  const before = a ?? await run('before', 'off');
-  signal.throwIfAborted();
-  const after = b ?? await run('after', 'off');
   return { before, after };
 }
