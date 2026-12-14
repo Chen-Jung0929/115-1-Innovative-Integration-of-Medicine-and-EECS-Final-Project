@@ -1,6 +1,20 @@
 # Pelvis/C7 point model (team-trained, experimental)
 
-`pelvis-student-v4.json` is a small fully connected network (2 hidden layers × 64) trained by the team
+**Current files (ADR-120, 2026-12-14): `pelvis-student-v5-full.json` and `pelvis-student-v5-heavy.json`.** Same recipe,
+network size, sources and licences as v4 below, but the mocap-labelled part now has **9 LabValidation people**
+(subject2/3/4/5/7/8/9/10/11) instead of 4, and there is one file per MediaPipe variant: the `-full` file was trained with
+the LabValidation frames' Full landmarks (the fitness-dataset teacher frames keep their Heavy landmarks), the `-heavy`
+file with Heavy landmarks. The app picks the file by the session's pose model (Heavy research rerun → `-heavy`,
+everything else → `-full`). Export: off-repo `body-model-try/distill2/export_pelvis9.py`, seed 0. Leave-one-person-out
+(9 people, 2 seeds, squat, Full landmarks, `pelvis_full_eval.md`): median 2D distance to the mocap markers about
+1.8–2.9 cm (side and front); on the 5 people v4 never saw, side C7 2.5 → 1.6 cm and side ASIS 3.9 → 2.3 cm, PSIS about
+the same, front ASIS 1.9 → 2.2 cm. The pelvic angle computed from these points was not better on those 5 people
+(3.3° → 4.7°), and for 2 people (subject5/9) the mocap pelvis moves only ~10–11° in a squat; the app's pelvic-tilt number
+does not come from this model. Not a clinical measurement; non-commercial research/education only (below).
+
+## Earlier version (v4, replaced)
+
+`pelvis-student-v4.json` was a small fully connected network (2 hidden layers × 64) trained by the team
 (off-repo scripts: `body-model-try/distill2/train_eval2.py` recipe `v4`, export `export_v4.py`, seed 0). It maps one
 frame of MediaPipe Pose Landmarker Heavy landmarks to estimated skin-marker positions C7, PSIS L/R and ASIS L/R in
 video pixels. The file contains only network weights and input/output normalisation constants (means/standard

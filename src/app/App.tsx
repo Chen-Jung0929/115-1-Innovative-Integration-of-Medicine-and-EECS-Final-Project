@@ -1,47 +1,44 @@
+import { useRegressionTools } from '../validation/useRegressionTools';
+import { useVideoSources } from '../compare/useVideoSources';
+import type { Role } from '../compare/alignment';
 import { AnalysisProgress } from './AnalysisProgress';
 import { durationLabel } from './analysisTiming';
 import { ComparePanel } from '../compare/ComparePanel';
 import { useRecentMeasurements } from '../compare/useRecentMeasurements';
 import {fullFrameSelection} from '../input/singleSubject';
-import {DEFAULT_PIPELINE,PIPELINE_NAMES,type PipelineId} from '../domain/pipeline';
-import {comparePipelines,sha256File} from '../motion/compare';
-import type {ComparisonBundle} from '../validation/comparison';
-import {ComparisonPanel} from '../validation/ComparisonPanel';
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import {DEFAULT_PIPELINE} from '../domain/pipeline';
+import {sha256File} from '../motion/compare';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { SAMPLING_HZ, samplingHzFrom, type Session } from '../domain/analysis';
 import { MODEL_URL, LIVE_MODEL_URL, MODEL_VERSION, MODEL_LOAD_ERROR } from '../pose/mediapipe';
+import { heavyCapacity } from '../pose/sequential';
+import { workerBinary } from '../pose/workerRuntime';
 import { checkFile, loadVideo, seekFrame, observePresentedFrame, VIDEO_ACCEPT, DECODE_HELP, SEEK_POSITION_TOLERANCE_SECONDS } from '../input/video';
 import { analyze } from '../motion/analyze';
-import { coverage, matchingSample, displayedRoi, nearestSample, smoothedSample } from '../motion/series';
+import { coverage, matchingSample, nearestSample, replayTimeMs, smoothedSample } from '../motion/series';
 import { flexionProxy } from '../biomechanics/knee';
 import { clinicalFlexion, type FlexionJoint } from '../biomechanics/clinicalFlexion';
 import type { AngleValue } from '../domain/measurement';
 import { downloadFile, toCsv } from '../export/csv';
 import { Overlay } from '../visualization/Overlay';
-import type { Roi, SubjectSelection } from '../domain/tracking';
-import { roiAt } from '../tracking/keyframes';
-import { fitRoi } from '../tracking/editRoi';
-import { checkedRoi } from '../tracking/roi';
-import { RoiSelector } from '../visualization/RoiSelector';
-import { ReviewPanel } from '../validation/ReviewPanel';
-import { applyReview } from '../validation/targetMetrics';
-import { AngleChart, CHART_METRICS, type ChartMetric } from '../visualization/AngleChart';
+import type { SubjectSelection } from '../domain/tracking';
+import { AngleChart, CHART_METRICS, MODEL_CHART_METRICS, type ChartMetric } from '../visualization/AngleChart';
 import { hipFlexionProxy } from '../biomechanics/posture';
 import { Metric } from './Metric';
 import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
 import { clampBody, pelvisAtTime, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
 import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
-import { angleModelVariant, loadAngleStudent, usePelvisStudent, type AngleModelVariant } from './studentAsset';
+import { angleModelVariant, loadAngleStudent, pelvisModelVariant, usePelvisStudent, type AngleModelVariant } from './studentAsset';
 import type { AngleStudentModel } from '../biomechanics/angleStudent';
 import { sessionModelFlexion } from '../motion/modelAngles';
 import { calibrationNote, liftSession, nearLegLength, poseAt, sessionFlexion } from '../motion/world3d';
 import { MANUAL_PITCH_RANGE, manualPitch, pitchLabel } from '../motion/devicePitch';
 import { Skeleton3D } from '../visualization/Skeleton3D';
-import { clinicalFlexionDetail, MODEL_FLEX_HELP, kneeToeNote, kneeToeValue, plainReason, qcStatus, showAngle, SIGNED_FLEXION_HELP, SIGNED_KNEE_HELP, trackingNotices, UNSIGNED_FLEXION_HELP } from './plain';
+import { clinicalFlexionDetail, kneeToeNote, kneeToeValue, plainReason, qcStatus, showAngle, SIGNED_FLEXION_HELP, SIGNED_KNEE_HELP, trackingNotices, UNSIGNED_FLEXION_HELP } from './plain';
 import { frontalTimeline, occludedSide, type BaselineSource, type ViewChoice } from '../motion/frontalTimeline';
 import { defaultChartMetric, flexionSource } from '../motion/primaryAngle';
-import { BIG_NUMBER_HELP, cardAlt, cardValue, HIP_NOTE, KNEE_NOTE, signedDeg, SOURCE_SUFFIX, ViewSourceNote } from './flexionDisplay';
+import { cardAlt, cardValue, HIP_NOTE, KNEE_NOTE, signedDeg, SOURCE_SUFFIX, ViewSourceNote } from './flexionDisplay';
 import { flexion3D } from '../biomechanics/lift3d';
 import { FrontalOverlay, FrontalCuePanel, FrontalLegend, linesDrawn } from '../visualization/FrontalOverlay';
 import { CUE_POLICY } from '../motion/frontalCues';
@@ -61,11 +58,12 @@ const VIDEO_ACTIVITIES = {
 type VideoActivity = keyof typeof VIDEO_ACTIVITIES;
 const KNEE_CHART_METRICS = ['knee', 'knee3d'] as const;
 
+// Fixed at build time. The public bundle has no research controls or runtime switch.
+const regression = import.meta.env.DEV && import.meta.env.MODE === 'regression';
+if (regression) void import('../validation/regression.css');
+const useWorkspace = regression ? useRegressionTools : () => null;
+
 export function App() {
-  const [pipeline,setPipeline]=useState<PipelineId>(DEFAULT_PIPELINE.id);
-  const [experiments,setExperiments]=useState(false);
-  const [multiPoses,setMultiPoses]=useState<2|3>(2);
-  const [comparison,setComparison]=useState<ComparisonBundle|null>(null);
   const sourceFile=useRef<File|null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const url = useRef<string | null>(null);
@@ -81,11 +79,6 @@ export function App() {
   const [storedSession, setSession] = useState<Session | null>(null);
   const [stale,setStale]=useState(false);
   const [history,setHistory]=useState<Session[]>([]);
-  const [draftMode,setDraftMode]=useState<SubjectSelection['method']>('manual-fixed-roi');
-  const [editTimeMs,setEditTimeMs]=useState(0);
-  const [navigation,setNavigation]=useState(0);
-  const previousDraft=useRef<Roi>({x:0,y:0,width:640,height:360});
-  const [drawNew,setDrawNew]=useState(true);
   const [busy, setBusy] = useState(false);
   const session=stale||busy?null:storedSession;
   const [loading, setLoading] = useState(false);
@@ -98,9 +91,6 @@ export function App() {
   const [speed, setSpeed] = useState<number>(DEFAULT_SPEED);
   useEffect(() => { const v = video.current; if (v) { v.defaultPlaybackRate = speed; v.playbackRate = speed; } }, [speed]);
   const [selection,setSelection]=useState<SubjectSelection|null>(null);
-  const [selecting,setSelecting]=useState(false);
-  const [draft,setDraft]=useState<Roi>({x:0,y:0,width:640,height:360});
-  const [diagnostic,setDiagnostic]=useState(false);
   const [sampleIndex, setSampleIndex] = useState(0);
   const [chartMetric,setChartMetric]=useState<ChartMetric>('knee');
   const [activity, setActivity] = useState<VideoActivity>('unspecified');
@@ -113,7 +103,24 @@ export function App() {
   const [viewChoice,setViewChoice]=useState<ViewChoice>('auto');
   /** Optional body size for the experimental pelvic tilt change (ADR-101); shared by video and camera. */
   const [body, setBody] = useState<BodySize>(() => clampBody({}));
-  const [mode, setMode] = useState<'video' | 'camera' | 'compare'>('video');
+  const [mode, setMode] = useState<'video' | 'camera' | 'compare' | 'measurements'>('video');
+  const comparing = mode === 'compare' || mode === 'measurements';
+  const sources = useVideoSources();
+  const [captureRole, setCaptureRole] = useState<Role | null>(null);
+  const showCamera = useCallback((role: Role | null) => {
+    video.current?.pause();
+    setCaptureRole(role);
+    setMode('camera');
+  }, []);
+  const switchCompare = useCallback(() => {
+    setMode(current => current === 'measurements' ? 'compare' : 'measurements');
+  }, []);
+  useEffect(() => {
+    if (mode === 'camera' || mode === 'compare') {
+      document.getElementById(mode === 'camera' ? 'live-title' : 'pair-title')?.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+  }, [mode]);
   const { recent, notice: comparisonNotice, remember } = useRecentMeasurements();
   useEffect(() => { if (storedSession) remember(storedSession); }, [storedSession, remember]);
   // A recorded live segment sent to the upload view (ADR-092) is analyzed as soon as it has loaded.
@@ -141,9 +148,9 @@ export function App() {
     task.current?.abort(); uiSeek.current?.abort();
     const controller = new AbortController(); task.current = controller;
     video.current.pause();
-    sourceFile.current=file;setComparison(null);
+    sourceFile.current=file; workspace?.reset();
     setActivity('unspecified');setChartMetric('knee');
-    setSelection(null); setSelecting(false); setSession(null); setStale(false); setInfo(null); setError(''); setNotice(''); setBusy(false); setLoading(true); setTimeMs(0); setSeeking(true);
+    setSelection(null); setSession(null); setStale(false); setInfo(null); setError(''); setNotice(''); setBusy(false); setLoading(true); setTimeMs(0); setSeeking(true);
     if (url.current) URL.revokeObjectURL(url.current);
     url.current = null;
     try {
@@ -152,7 +159,7 @@ export function App() {
       controller.signal.throwIfAborted();
       const defaultSelection=fullFrameSelection(video.current.videoWidth,video.current.videoHeight);
       setInfo({ name: file.name, duration: video.current.duration, width: video.current.videoWidth, height: video.current.videoHeight });
-      setPipeline(DEFAULT_PIPELINE.id);setSelection(defaultSelection);
+      setSelection(defaultSelection);
     } catch (e) {
       if (!controller.signal.aborted) { setError(message(e)); video.current.removeAttribute('src'); video.current.load(); if (url.current) URL.revokeObjectURL(url.current); url.current = null; }
     } finally { if (!controller.signal.aborted) {setLoading(false);setSeeking(false);} }
@@ -165,69 +172,43 @@ export function App() {
     const started = performance.now();
     video.current?.pause(); setError(''); setNotice(''); setBusy(true); setProgress({ done: 0, total: 0, phase: '正在準備姿態辨識功能' }); setSampleIndex(0);
     try {
+      const heavyFile = modelVariant === 'heavy' && !workspace ? sourceFile.current : null;
+      // Start the same-site runtime only on explicit analysis. The worker still
+      // waits for the actual model digest before it can use the shared bytes.
+      if (heavyFile && !model && selection.correctionSource === 'controlled-single-default' && heavyCapacity()) {
+        void workerBinary(controller.signal);
+      }
       const sourceSha256=sourceFile.current?await sha256File(sourceFile.current):undefined;controller.signal.throwIfAborted();
       const result = await analyze(url.current, info.name, model, true, structuredClone(selection), controller.signal, (done, total, phase) => {
         if (!controller.signal.aborted) setProgress({ done, total, phase });
-      },{pipeline:{id:pipeline,numPoses:pipeline==='full-frame-multi'?multiPoses:1},samplingHz,modelVariant,...(sourceSha256?{sourceSha256}:{})});
+      },{pipeline:workspace?.config ?? DEFAULT_PIPELINE,samplingHz,modelVariant,...(sourceSha256?{sourceSha256}:{}),
+        ...(heavyFile ? {sourceFile:heavyFile} : {})});
       controller.signal.throwIfAborted(); if(storedSession)setHistory(h=>[...h,storedSession]);setSession({...result,analysisRevision:{...result.analysisRevision,parentSessionId:storedSession?.metadata.sessionId??null}});setStale(false);
-      if (video.current && result.samples[0]) video.current.currentTime = result.samples[0].requestedTimeMs / 1000;
-      setNotice(`分析完成；本次用時 ${durationLabel((performance.now()-started)/1000)}。播放不會再次推論。可用取樣滑桿檢查每個已分析影格。`);
-    } catch (e) { if (!controller.signal.aborted) setError(message(e)); }
-    finally { if (!controller.signal.aborted) setBusy(false); }
+      if (video.current && result.samples[0]) video.current.currentTime = replayTimeMs(result.samples[0]) / 1000;
+      setNotice(`分析完成；本次用時 ${durationLabel((performance.now()-started)/1000)}。`);
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        controller.abort(); // Also stop a pending runtime fetch if the model failed.
+        setError(message(e));
+      }
+    } finally { if (task.current === controller) setBusy(false); }
   }
-  async function runComparison(){
-    if(!url.current||!sourceFile.current||!selection)return;
-    task.current?.abort();uiSeek.current?.abort();const controller=new AbortController();task.current=controller;
-    video.current?.pause();setBusy(true);setError('');setNotice('');setProgress({done:0,total:0,phase:'準備管線比較'});
-    try{
-      const bundle=await comparePipelines(url.current,sourceFile.current,model,true,selection,multiPoses,controller.signal,(done,total,phase)=>{if(!controller.signal.aborted)setProgress({done,total,phase});},undefined,samplingHz,modelVariant);
-      controller.signal.throwIfAborted();setComparison(bundle);
-      const first=bundle.entries.find(e=>e.session)?.session;
-      if(first){if(storedSession)setHistory(h=>[...h,storedSession]);setSession(first);setPipeline(first.run!.pipeline.id);setStale(false);setSampleIndex(0);void seekPlayback(0);}
-      setNotice('同源比較完成。請依序檢查三種方法並分別人工標註；失敗方法保留錯誤，不填造結果。');
-    }catch(e){if(!controller.signal.aborted)setError(message(e));}
-    finally{if(!controller.signal.aborted)setBusy(false);}
-  }
-  function selectComparison(id:string){
-    const selected=comparison?.entries.find(e=>e.session?.metadata.sessionId===id)?.session;
-    if(selected){setSession(selected);setSelection(structuredClone(selected.subjectSelection));setPipeline(selected.run!.pipeline.id);if(selected.run!.pipeline.numPoses>1)setMultiPoses(selected.run!.pipeline.numPoses as 2|3);setStale(false);setSampleIndex(0);void seekPlayback(0);}
-  }
-  function restoreMainMode(){
-    if(!info)return;
-    setPipeline(DEFAULT_PIPELINE.id);setSelection(fullFrameSelection(info.width,info.height));setSelecting(false);
-    if(storedSession)setStale(true);
-    setNotice('已回到單人完整影格模式，請重新分析；原始完成結果仍可下載。');
-  }
-  function cancel() { task.current?.abort(); setBusy(false); setNotice('已取消分析；不保存部分結果，先前完成版本仍保留。'); }
-  async function seekPlayback(seconds:number) {
+  function cancel() { task.current?.abort(); setBusy(false); setNotice('已取消分析，保留先前的完整結果。'); }
+  async function seekPlayback(seconds:number, expectedMs?:number) {
     if(!video.current)return;
     uiSeek.current?.abort();const controller=new AbortController();uiSeek.current=controller;
     video.current.pause();setSeeking(true);
-    try { const frame=await seekFrame(video.current,seconds,controller.signal);if(!controller.signal.aborted)setTimeMs(frame.sourceTimeMs); }
+    try {
+      const frame=await seekFrame(video.current,seconds,controller.signal, expectedMs === undefined ? {} :
+        {expectedFrame:{sourceTimeMs:expectedMs,toleranceMs:1}});
+      if(!controller.signal.aborted)setTimeMs(frame.sourceTimeMs);
+    }
     catch(e){if(!controller.signal.aborted)setError(message(e));}
     finally{if(!controller.signal.aborted)setSeeking(false);}
   }
   function jump(index:number) {
-    setSampleIndex(index);const sample=session?.samples[index];if(sample)void seekPlayback(sample.requestedTimeMs/1000);
-  }
-  function beginSelection() {
-    if (!info || !video.current) return;
-    const time=selection?Math.min(video.current.currentTime,info.duration-.001):0;setEditTimeMs(time*1000);void seekPlayback(time);setDraftMode(selection?.method??'manual-fixed-roi');
-    setSelecting(true);setError('');setDrawNew(!selection||selection.correctionSource==='controlled-single-default');
-    const applied=selection?((pipeline==='roi-crop'?displayedRoi(session?.samples??[],time*1000):null)??roiAt(selection,time*1000,info.width,info.height).roi):{x:0,y:0,width:info.width,height:info.height};previousDraft.current={...applied};setDraft({...applied});
-    setNotice('編輯只變更草稿；Apply 前保留既有分析。請保留完整髖、膝、踝與活動空間。');
-  }
-  function confirmSelection() {
-    if (!info) return;
-    try {const roi=checkedRoi(draft,info.width,info.height);
-      const time=draftMode==='manual-fixed-roi'?0:editTimeMs;
-      const key={id:crypto.randomUUID(),timeMs:time,roi,source:'manual-target-confirmation' as const};
-      const initial=selection?.keyframes.length?selection.keyframes:[{...key,timeMs:0,roi:selection?.roi??roi}];
-      const keyframes=draftMode==='manual-fixed-roi'?[{...key,timeMs:0}]:[...initial.filter(k=>Math.abs(k.timeMs-time)>.001),key].sort((a,b)=>a.timeMs-b.timeMs);
-      setSelection({id:crypto.randomUUID(),roi:{...keyframes[0]!.roi},method:draftMode,referenceTimeMs:0,keyframes:structuredClone(keyframes),interpolation:'linear-source-pixels-v1',revision:(selection?.revision??0)+1,parentSelectionId:selection?.id??null,correctionSource:!selection?'initial-selection':selection.method!==draftMode?'mode-change':draftMode!=='manual-fixed-roi'?'manual-keyframe':'manual-roi-edit'});
-      if(storedSession)setStale(true);
-      setSelecting(false);setError('');
-    }catch(e){setError(message(e));}
+    setSampleIndex(index);const sample=session?.samples[index];
+    if(sample)void seekPlayback(replayTimeMs(sample)/1000, sample.decode.method === 'webcodecs' ? sample.sourceTimeMs : undefined);
   }
   const exact = session && !seeking ? (matchingSample(session.samples, timeMs) ?? (video.current?.paused ? session.samples.find(s=>s.decode.timeBasis==='seek-position-estimate' && Math.abs(s.requestedTimeMs/1000-video.current!.currentTime)<=SEEK_POSITION_TOLERANCE_SECONDS):undefined)) : undefined;
   // Between samples (playing or paused): show the closest analyzed frame (at most half an interval away) and say so.
@@ -235,6 +216,12 @@ export function App() {
   const hz = session?.samplingHz && session.samplingHz > 0 ? session.samplingHz : SAMPLING_HZ;
   const held = !exact && session && !seeking ? nearestSample(session.samples, timeMs, nearestMs(hz)) : undefined;
   const sample = exact ?? held;
+  const workspace = useWorkspace({
+    info, video, url, sourceFile, task, uiSeek, model, modelVariant, samplingHz, selection,
+    session, storedSession, sample, busy, loading, seeking, timeMs, seekPlayback, setSelection,
+    setSession, setHistory, setSampleIndex, setStale, setBusy, setError, setNotice, setProgress,
+  });
+  const selecting = workspace?.selecting ?? false;
   // Drawing only: skeleton and check lines glide between samples; every number still comes from `sample`.
   const drawn = held && session ? smoothedSample(session.samples, timeMs, held, smoothMaxGapMs(hz)) : sample;
   const lift3d = useMemo(() => session ? liftSession(session.samples, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx, session.cameraPitch?.deg) : null, [session]);
@@ -247,7 +234,6 @@ export function App() {
   // Whole clip only (never frame by frame); the manual 「檢查方式」 choice wins over the automatic view.
   const clipView = viewChoice === 'side' ? 'side' : viewChoice === 'frontal' ? 'frontal' : frontal.find(f => f.clipView)?.clipView ?? null;
   const clipHas3d = !!session?.samples.some(s => s.landmarks.some(p => p.world));
-  useEffect(() => { if (session) setChartMetric(m => (m === 'knee' || m === 'knee3d') ? defaultChartMetric(clipView, clipHas3d) : m); }, [session, clipView, clipHas3d]);
   // ADR-101: experimental pelvic tilt change from standing, side view only (display/export, not persisted).
   // Which side the body hides depends on where the camera was, not on the check the user forced, so use the auto whole-clip view.
   const farSide = useMemo(() => session ? occludedSide(session.samples, frontal.find(f => f.clipView)?.clipView ?? null) : null, [session, frontal]);
@@ -269,7 +255,7 @@ export function App() {
   const useSquatOverlay = showSquatLines && linesDrawn(frontalFrame);
   const markerSample = showReferenceLines && (squatChecks || activity === 'sit-to-stand') && canDrawPelvis(drawn, sourceWidth, sourceHeight) ? drawn : undefined;
   const wholeFrameMarkers = session?.run?.pipeline.id !== 'roi-crop';
-  const pelvisStudent = usePelvisStudent(!!markerSample && wholeFrameMarkers);
+  const pelvisStudent = usePelvisStudent(!!markerSample && wholeFrameMarkers, pelvisModelVariant(session?.metadata.model));
   const pelvisDrawing = markerSample && session ? pelvisPointsForFrame(markerSample,
     pelvic ? pelvisAtTime(session.samples, pelvic, timeMs, markerSample, smoothMaxGapMs(hz)) : undefined,
     wholeFrameMarkers ? pelvisStudent : undefined, sourceWidth, sourceHeight) : null;
@@ -284,6 +270,9 @@ export function App() {
   }, [squatChecks, angleVariant, angleStudent]);
   const modelFlexMap = useMemo(() => squatChecks && session && angleStudent && angleStudent.variant === angleVariant ? sessionModelFlexion(angleStudent.model, session.samples, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx) : null, [squatChecks, session, angleStudent, angleVariant]);
   const modelForClip = !!modelFlexMap && modelFlexMap.size > 0;
+  const chartShown: ChartMetric = MODEL_CHART_METRICS.includes(visibleChartMetric) && !modelForClip ? defaultChartMetric(clipView, clipHas3d) : visibleChartMetric;
+  // ADR-113/119: the default curve follows the big number (model curve when the model gives this clip values, off side view).
+  useEffect(() => { if (session) setChartMetric(m => (m === 'knee' || m === 'knee3d' || m === 'kneeModel') ? defaultChartMetric(clipView, clipHas3d, modelForClip) : m); }, [session, clipView, clipHas3d, modelForClip]);
   const modelFlex = (joint: 'knee' | 'hip', s: 'left' | 'right') => (sample ? modelFlexMap?.get(sample.sampleIndex)?.[`${joint}_${s === 'left' ? 'L' : 'R'}`] : undefined) ?? null;
   const notices = useMemo(() => session ? trackingNotices(session.samples, 'video', session.metadata.sourceWidthPx, session.metadata.sourceHeightPx) : null, [session]);
   const trackNotice = sample ? notices?.get(sample.sampleIndex) ?? null : null;
@@ -312,19 +301,23 @@ export function App() {
     <header className="topbar"><div className="brand"><p className="eyebrow">臺大 115-1 醫學電資創意整合專題</p><h1>關節動作分析研究工作台</h1><p>影像只在這台裝置上處理，不會上傳</p></div>
       <div className="segmented" role="group" aria-label="工作模式">
         <button aria-pressed={mode==='video'} onClick={()=>setMode('video')}>上傳影片</button>
-        <button aria-pressed={mode==='camera'} disabled={busy||loading||selecting} onClick={()=>{video.current?.pause();setMode('camera');}}>即時鏡頭</button>
-        <button aria-pressed={mode==='compare'} disabled={busy||loading||selecting} onClick={() => {
+        <button aria-pressed={mode==='camera'} disabled={busy||loading||selecting} onClick={()=>showCamera(null)}>即時鏡頭</button>
+        <button aria-pressed={comparing} disabled={busy||loading||selecting} onClick={() => {
           video.current?.pause(); setMode('compare');
         }}>前後測比較</button>
       </div>
     </header>
     <main>
-    {mode==='camera' && <LivePanel onSaveSession={remember} body={body} onBody={setBody} keep={liveKeep} model={model} side={side} onSide={setSide} disabled={busy||loading} onFullAnalysis={file=>{setMode('video');autoRun.current=true;void choose(file);}} />}
-    <ComparePanel active={mode === 'compare'} recent={recent} notice={comparisonNotice} liveKeep={liveKeep}/>
+    {mode==='camera' && <LivePanel captureRole={captureRole} clips={sources.clips}
+      onCompare={(role, recording) => { sources.assign(role, recording); setMode('compare'); }}
+      onSaveSession={remember} body={body} onBody={setBody} keep={liveKeep} model={model} side={side} onSide={setSide} disabled={busy||loading} onFullAnalysis={file=>{setMode('video');autoRun.current=true;void choose(file);}} />}
+    <ComparePanel active={comparing} recent={recent} notice={comparisonNotice} liveKeep={liveKeep}
+      sources={sources} onRecord={showCamera} advanced={mode === 'measurements'}
+      onSwitch={switchCompare}/>
     <div hidden={mode!=='video'}>
-    <section className="card setup" aria-labelledby="input-title"><h2 id="input-title">選擇影片</h2>
+    <section className="card setup" aria-label="選擇影片">
       <div className="setup-row">
-        <label className="file-pick"><span className="file-btn">選擇影片</span><span className="hint">影片檔：MP4、MOV（iPhone）、M4V、WebM（最多 500 MB、10 分鐘）</span><input type="file" accept={VIDEO_ACCEPT} disabled={busy || loading} onChange={e => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void choose(f); }} /></label>
+        <label className="file-pick"><span className="file-btn">{info ? '更換影片' : '選擇影片'}</span><span className="hint">影片檔：MP4、MOV（iPhone）、M4V、WebM（最多 500 MB、10 分鐘）</span><input type="file" accept={VIDEO_ACCEPT} disabled={busy || loading} onChange={e => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void choose(f); }} /></label>
         <div className="actions">{busy ? <button className="secondary" onClick={cancel}>取消分析</button> : <button className="primary" disabled={!info || !selection || selecting || loading} onClick={() => void run()}>{error === MODEL_LOAD_ERROR ? '重試分析' : session ? '重新分析' : '開始分析'}</button>}</div>
       </div>
       {loading && <p role="status">讀取影片中…</p>}
@@ -339,8 +332,7 @@ export function App() {
           </select>
         </label>
         <p id="analysis-mode-help" className="muted small" hidden={!fastAnalysis}>快速模式可能略過短暫動作。</p>
-      </div>}
-      {info && <div className="activity-scope">
+
         <label className="compact">影片動作
           <select aria-label="影片動作" aria-describedby="activity-scope" value={activity} disabled={busy} onChange={event => setActivity(event.target.value as VideoActivity)}>
             {Object.entries(VIDEO_ACTIVITIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -355,10 +347,9 @@ export function App() {
       {busy && <AnalysisProgress phase={progress.phase} done={progress.done} total={progress.total}/>}
       {error && <p role="alert" className="error">{error}</p>}{notice && <p role="status" className="notice">{notice}</p>}
       {videoResult && <VideoResultSummary result={videoResult} />}
-      <p className="muted small">單人、固定鏡頭、全身入鏡。</p>
-      {info&&(pipeline!==DEFAULT_PIPELINE.id||selection?.correctionSource!=='controlled-single-default')&&<button className="secondary" disabled={busy||loading} onClick={restoreMainMode}>回到單人主要模式</button>}
-      <details className="fold"><summary>進階設定：辨識模型</summary>
-        <p>影片與鏡頭共用此設定。影像與分析結果只在此瀏覽器處理。</p>
+      {!info && <p className="muted small">單人、固定鏡頭、全身入鏡。</p>}
+      {workspace?.restore}
+      <details className="fold"><summary>辨識模型設定</summary>
         <p>上傳影片的標準、快速模式與即時鏡頭使用 <a href={LIVE_MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Full</a>。研究重跑可選 <a href={MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Heavy</a>。選了本機 .task 時，影片與鏡頭都用這個檔案。辨識套件版本 {MODEL_VERSION}。</p>
         <label>本機 .task 模型<input type="file" accept=".task" disabled={busy} onChange={e => { setModel(e.target.files?.[0] ?? null); e.target.value = ''; if(storedSession)setStale(true); }} /></label>
         {model && <p>{model.name} <button className="secondary" disabled={busy} onClick={() => { setModel(null); if(storedSession)setStale(true); }}>恢復預設模型</button></p>}
@@ -366,10 +357,10 @@ export function App() {
         {storedSession && <p>上次影片分析來源：{storedSession.metadata.model.assetId}<br />SHA-256：{storedSession.metadata.model.assetSha256}</p>}
       </details>
     </section>
-    {stale && storedSession && <aside className="banner" role="status">舊分析已過期（stale），請重新分析。舊設定的角度、圖表及一般匯出已隱藏。
+    {stale && storedSession && <aside className="banner" role="status">舊分析已過期，請重新分析。
       <button className="secondary" onClick={()=>downloadFile(`archived-${storedSession.metadata.sessionId}.json`,JSON.stringify(storedSession,null,2),'application/json')}>下載舊分析 JSON（原設定）</button></aside>}
-    {history.length>0 && <details className="fold"><summary>先前分析存檔（不修改原始 session）</summary>{history.map(s=><p key={s.metadata.sessionId}><button className="secondary" onClick={()=>downloadFile(`archived-${s.metadata.sessionId}.json`,JSON.stringify(s,null,2),'application/json')}>下載 {s.metadata.sessionId}</button></p>)}</details>}
-    <section className="card" aria-labelledby="review-title">
+    {history.length>0 && <details className="fold"><summary>先前分析存檔</summary>{history.map(s=><p key={s.metadata.sessionId}><button className="secondary" onClick={()=>downloadFile(`archived-${s.metadata.sessionId}.json`,JSON.stringify(s,null,2),'application/json')}>下載 {s.metadata.sessionId}</button></p>)}</details>}
+    <section className="card" aria-labelledby="review-title" hidden={!info && !loading}>
       <div className="card-head"><h2 id="review-title">動作檢查</h2>
         <div className="toolbar">
           {info && <label className="switch"><input type="checkbox" role="switch" checked={frontalView} onChange={e=>setFrontalView(e.target.checked)} /><span>{squatChecks ? '姿勢檢查線' : '參考線'}</span></label>}
@@ -379,7 +370,7 @@ export function App() {
           <label className="compact">顯示側別<select value={side} onChange={e => setSide(e.target.value as typeof side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
         </div>
       </div>
-      <div className="workspace"><div className="stage-col">
+      <div className={session ? "workspace" : "workspace preview-only"}><div className="stage-col">
         <VideoReview video={video} duration={info?.duration} time={timeMs / 1000}
           disabled={selecting || busy || loading || mode !== 'video'}
           onSeek={seconds => void seekPlayback(seconds)}
@@ -406,31 +397,28 @@ export function App() {
                 if (!v) return;
                 // Paused/off-screen videos may throttle rVFC. The same completed seek target
                 // maps to the decoded frame recorded by the analysis decoder.
-                const known = session?.samples.find(s => Math.abs(s.requestedTimeMs - v.currentTime * 1000) <= 1);
+                const known = session?.samples.find(s => Math.abs(replayTimeMs(s) - v.currentTime * 1000) <= 1);
                 setTimeMs(known?.sourceTimeMs ?? v.currentTime * 1000); setSeeking(false);
               }}
               onError={() => { if (info) { setError(`影片播放解碼失敗：${DECODE_HELP}`); setSession(null); } }} />
-            <Overlay sample={drawn} width={sourceWidth} height={sourceHeight} side={side} diagnostic={diagnostic} muted={showReferenceLines} />
+            <Overlay sample={drawn} width={sourceWidth} height={sourceHeight} side={side} diagnostic={workspace?.diagnostic ?? false} muted={showReferenceLines} />
             {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawn} frame={frontalFrame} width={sourceWidth} height={sourceHeight} shoulderLabelForward={!!pelvisDrawing?.c7} />}
             {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} width={sourceWidth} height={sourceHeight} />}
             {markerSample && pelvisDrawing && <PelvisOverlay sample={markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} />}
-            {selecting && info && !seeking && <RoiSelector width={info.width} height={info.height} roi={draft} onChange={setDraft} drawNew={drawNew} onDrawEnd={()=>setDrawNew(false)} />}
-            {experiments && selection && info && !selecting && <svg className="roi-border" viewBox={`0 0 ${info.width} ${info.height}`} aria-label="受測者 ROI 範圍"><rect {...(pipeline==='roi-crop'?(sample?.roi??displayedRoi(session?.samples??[],timeMs)??roiAt(selection,timeMs,info.width,info.height).roi):(sample?.targetReferenceRoi??selection.roi))} fill="none" stroke="#ffda57" strokeWidth={Math.max(2,info.width/250)} /></svg>}
-            {!info && !loading && <p className="stage-empty">選擇影片後，畫面會出現在這裡</p>}
+            {workspace?.overlay}
           </div>}
         </VideoReview>
-        {showSquatLines && session && !selecting && <FrontalCuePanel {...cue} />}
+        {showSquatLines && session && !selecting && !playbackStatus?.warning && <FrontalCuePanel {...cue} />}
         {showSquatLines && session && !selecting && linesDrawn(frontalFrame) && <FrontalLegend view={frontalFrame?.view} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={!!pelvisDrawing} />}
-        {pelvisDrawing && <p className="small muted">紫色虛線是{pelvisDrawing.source === 'student' ? '團隊模型估計的骨盆前後連線與可用標記點' : '備用估計的骨盆前後連線'}。</p>}
-        {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">這段影片裡沒有「站直不動 1 秒」的片段，基準線改用整段影片中站得最直的幾格來定。</p>}
+        {pelvisDrawing && <p className="small muted">紫線 · {pelvisDrawing.source === 'student' ? '團隊模型估計骨盆位置' : '備用骨盆估計'}</p>}
+        {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">無穩定站姿，基準線採用最直立的幾格。</p>}
+        <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>
+        {session && <p className="muted small">來源影格時間：{(timeMs/1000).toFixed(3)} 秒。{held ? `顯示最近的分析影格（取樣 #${held.sampleIndex}，相差 ${heldGapS.toFixed(2)} 秒）` : sample ? `對應取樣 #${sample.sampleIndex}` : '無對應取樣。'}</p>}
         {session && !selecting && <Skeleton3D sample={drawn} points={pose3d} note={calibrationNote(lift3d?.context)} pitchText={pitchLabel(session.cameraPitch)} uprightDeg={lift3d?.uprightDeg ?? null} supportDeg={lift3d?.supportDeg ?? null} farSide={farSide} farLegLength={farLegLength}>
           <label className="compact pitch-input">拍攝時手機俯角（°）<input type="number" inputMode="decimal" min={MANUAL_PITCH_RANGE.min} max={MANUAL_PITCH_RANGE.max} step={1} placeholder="未提供" disabled={session.cameraPitch?.source === 'device-orientation'}
             value={session.cameraPitch ? String(Math.round(session.cameraPitch.deg)) : ''} onChange={e => { if (!storedSession) return; const p = manualPitch(e.target.value); const { cameraPitch: _old, ...rest } = storedSession; setSession(p ? { ...rest, cameraPitch: p } : rest); }} /></label>
-          <p className="muted small">影片檔沒有手機感測器資料。可在拍攝前用手機的水平儀 App 量俯角（鏡頭往下為正，0–30°）填在這裡，或改用「即時鏡頭」模式自動讀取；不填就照原本方式估計。</p>
         </Skeleton3D>}
-        <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>
-        <p className="muted small">來源影格時間：{(timeMs/1000).toFixed(3)} 秒。{held ? `顯示最近的分析影格（取樣 #${held.sampleIndex}，相差 ${heldGapS.toFixed(2)} 秒；影片每秒分析 ${hz} 次）` : sample ? `對應取樣 #${sample.sampleIndex}` : '這附近沒有分析結果（可能在分析範圍外），骨架與角度不顯示。'}</p>
-      </div><div className="readout">
+      </div><div className="readout" hidden={!session}>
         <div className="group"><h3 className="group-title">膝蓋</h3>{sample && <ViewSourceNote view={clipView} model={modelForClip} />}{sample && sides.some(s => knee(s)?.valid) && flexionSource(clipView, modelForClip, null) !== 'model' && <p className="muted small">{sides.some(s => flexOf('knee', s, knee(s))?.signed) ? (squatChecks ? SIGNED_FLEXION_HELP : SIGNED_KNEE_HELP) : UNSIGNED_FLEXION_HELP}</p>}<div className="measurements">
         {sides.map(s => {
           const angle = knee(s);
@@ -439,10 +427,14 @@ export function App() {
           const m = angle?.valid ? modelFlex('knee', s) : null;
           const src = flexionSource(clipView, modelForClip, w);
           return <Metric key={s} name={`${sideName(s)}膝彎曲${SOURCE_SUFFIX[src]}`} value={cardValue(src, f, m, w)} alt={cardAlt(src, f, m, w)} note={angle?.valid ? KNEE_NOTE[src] : plainReason(angle, !!sample, trackNotice)}>
-            <p>膝彎曲（臨床習慣：站直 0°、彎曲為正、過伸為負）= 小腿偏離「大腿延長線」的角度；側面拍攝時依個案面向分正負（踝在延長線後方 = 彎曲），其他拍攝角度不分正負（= 180° − 膝角）。數值：{clinicalFlexionDetail(f)}。膝角 = 髖–膝–踝在膝蓋的夾角（影像平面，0–180°），內角：{showAngle(angle)}（研究資料仍存內角）。</p><p>暫定屈曲 proxy：{angle?.valid ? `${flexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角，不是已確認的臨床屈曲角）</p><p>Tracking Status：{qcStatus(angle, !!sample)}</p><p>有效取樣比例：{pct(s)}</p><p>模型估計，和站直時比（試驗）：{m === null ? (squatChecks ? 'N/A（模型還沒載入、這次分析沒有 3D 點，或影片裡找不到站直的畫格）' : 'N/A（只在選「深蹲」時計算）') : signedDeg(m)}。{MODEL_FLEX_HELP}</p><p>3D 骨架（試驗）：{w === null ? 'N/A（這次分析沒有 3D 點，請重新分析）' : `${w.toFixed(1)}°`}。用混合式 3D 骨架（左右上下取自影片的 2D 點、前後深度取自 MediaPipe 3D 點；只有確認站直時才做站直校正）算同一個角度，比較不受拍攝角度影響。整支影片的大腿、小腿長度固定，用來補回正面拍時大腿朝鏡頭伸出的深度（只會加彎、不會拉直）。與 4 人動捕資料比對：正面、斜前方平均差約 7°；站直時常多算 10–30°（為了不蓋掉真的膝蓋彎曲，站直校正最多只扣 10°）（自訂）。</p><p>{BIG_NUMBER_HELP.knee}</p></Metric>;
+            <p>2D 膝彎曲 {clinicalFlexionDetail(f)}。髖、膝、踝的內角 {showAngle(angle)}。</p>
+            <p>暫定屈曲 proxy {angle?.valid ? `${flexionProxy(angle)!.toFixed(1)}°` : 'N/A'}。本側有效取樣 {pct(s)}。</p>
+            <p>{qcStatus(angle, !!sample)}</p>
+            {squatChecks && <p>相對站姿的模型估計 {m === null ? 'N/A' : signedDeg(m)}</p>}
+            <p>3D 骨架估計 {w === null ? 'N/A' : `${w.toFixed(1)}°`}</p></Metric>;
         })}
         </div></div>
-        {squatChecks && <div className="group"><h3 className="group-title">深蹲姿勢（暫定，待物理治療師確認）</h3><div className="posture-measurements">
+        {squatChecks && <div className="group"><h3 className="group-title">深蹲姿勢（暫定）</h3><div className="posture-measurements">
         {sides.map(s => {
           const angle = sample?.posture?.final.hip[s];
           const f = flexOf('hip', s, angle);
@@ -450,7 +442,9 @@ export function App() {
           const m = angle?.valid ? modelFlex('hip', s) : null;
           const src = flexionSource(clipView, modelForClip, w);
           return <Metric key={s} name={`${sideName(s)}髖彎曲${SOURCE_SUFFIX[src]}`} value={cardValue(src, f, m, w)} alt={cardAlt(src, f, m, w)} note={angle?.valid ? HIP_NOTE[src] : plainReason(angle, !!sample, trackNotice)}>
-            <p>髖彎曲（站直 0°、彎曲為正、伸展為負）= 大腿偏離「肩→髖延長線」的角度；側面拍攝時依面向分正負（膝在延長線前方 = 彎曲），其他拍攝角度不分正負（= 180° − 髖角）。數值：{clinicalFlexionDetail(f)}。髖角 = 肩–髖–膝在髖的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定髖屈曲 proxy：{angle?.valid ? `${hipFlexionProxy(angle)!.toFixed(1)}°` : 'N/A'}（= 180° − 內角）。</p><p>{qcStatus(angle, !!sample)}</p><p>模型估計，和站直時比（試驗）：{m === null ? (squatChecks ? 'N/A（模型還沒載入、這次分析沒有 3D 點，或影片裡找不到站直的畫格）' : 'N/A（只在選「深蹲」時計算）') : signedDeg(m)}。{MODEL_FLEX_HELP}</p><p>3D 骨架（試驗）：{w === null ? 'N/A' : `${w.toFixed(1)}°`}（同一個肩–髖–膝角度改用 3D 骨架點計算，自訂）。3D 髖角只是近似值：MediaPipe 的髖點不是真正的髖關節中心，與 OpenCap 比對時不同受試者的偏差方向甚至相反（−14° 到 +25°），請勿當作臨床髖屈曲角。與 4 人動捕資料比對正面、斜前方 3 個鏡頭的平均差：畫面 2D 約 35°、本 App 的 3D 骨架約 11°、MediaPipe 原始 3D 約 9°（3D 雖然比 2D 好很多，但仍有約 10° 的誤差）。</p><p>{BIG_NUMBER_HELP.hip}</p></Metric>;
+            <p>2D 髖彎曲 {clinicalFlexionDetail(f)}。肩、髖、膝的內角 {showAngle(angle)}。</p>
+            <p>暫定髖屈曲 proxy {angle?.valid ? `${hipFlexionProxy(angle)!.toFixed(1)}°` : 'N/A'}。{qcStatus(angle, !!sample)}</p>
+            <p>相對站姿的模型估計 {m === null ? 'N/A' : signedDeg(m)}，3D 骨架估計 {w === null ? 'N/A' : `${w.toFixed(1)}°`}。</p></Metric>;
         })}
         {frameSide && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} />}
         {session && <Metric name="小腿前傾（側面估計）"
@@ -468,56 +462,36 @@ export function App() {
         </div></div>}
       </div></div>
     </section>
-    {experiments && sample?.search && <aside className="banner">全畫面搜尋：{sample.search.status}（候選不代表確認身分）。{sample.search.error && <p>全畫面搜尋不可用，請改用 Manual Keyframes 並人工確認；本次搜尋不作身分放行依據。</p>}
-      {sample.search.suggestedRoi && <button className="secondary" disabled={busy||seeking} onClick={()=>{beginSelection();setDraft(sample.search!.suggestedRoi!);setDraftMode('adaptive-roi');}}>檢查搜尋建議 ROI（仍需人工 Apply）</button>}</aside>}
-    <section className="card" aria-labelledby="chart-title"><div className="card-head"><h2 id="chart-title">角度曲線與匯出</h2>
-      {session && <label className="compact">曲線指標<select aria-label="曲線指標" value={visibleChartMetric} onChange={e=>setChartMetric(e.target.value as ChartMetric)}>{(squatChecks ? Object.keys(CHART_METRICS) as ChartMetric[] : KNEE_CHART_METRICS).map(k=><option key={k} value={k}>{CHART_METRICS[k].label}</option>)}</select></label>}</div>
-      {session ? <><AngleChart samples={session.samples} side={side} timeMs={timeMs} metric={visibleChartMetric} poses={poses3d} size={{ width: session.metadata.sourceWidthPx, height: session.metadata.sourceHeightPx }} pelvic={pelvic} />{visibleChartMetric==='pelvicTilt'&&!sideIndex.size&&<p>骨盆前傾變化只在正側面拍攝的影片顯示。</p>}{visibleChartMetric.endsWith('3d')&&!session.samples.some(s=>s.landmarks.some(p=>p.world))&&<p>這次分析沒有 3D 骨架點，請重新分析。</p>}{visibleChartMetric!=='knee'&&visibleChartMetric!=='knee3d'&&!session.samples.some(s=>s.posture)&&<p>此分析版本沒有姿勢指標，請重新分析。</p>}
-        <p className="muted small">已分析 {session.samples.length} 個取樣；每秒 {hz} 次目標取樣，不代表全部影格。可辨識的重複呈現時間已排除；無效取樣保留為曲線斷點。</p>
+    {workspace?.hint}
+    <section className="card" aria-labelledby="chart-title" hidden={!session}><div className="card-head"><h2 id="chart-title">角度曲線與匯出</h2>
+      {session && <label className="compact">曲線指標<select aria-label="曲線指標" value={chartShown} onChange={e=>setChartMetric(e.target.value as ChartMetric)}>{(squatChecks ? (Object.keys(CHART_METRICS) as ChartMetric[]).filter(k => modelForClip || !MODEL_CHART_METRICS.includes(k)) : KNEE_CHART_METRICS).map(k=><option key={k} value={k}>{CHART_METRICS[k].label}</option>)}</select></label>}</div>
+      {session ? <><AngleChart samples={session.samples} side={side} timeMs={timeMs} metric={chartShown} poses={poses3d} size={{ width: session.metadata.sourceWidthPx, height: session.metadata.sourceHeightPx }} pelvic={pelvic} model={modelFlexMap} />{MODEL_CHART_METRICS.includes(chartShown)&&<p className="muted small">模型估計相對站姿的變化，CSV 保留 2D 角度。</p>}{chartShown==='pelvicTilt'&&!sideIndex.size&&<p>骨盆前傾變化只在正側面拍攝的影片顯示。</p>}{chartShown.endsWith('3d')&&!session.samples.some(s=>s.landmarks.some(p=>p.world))&&<p>這次分析沒有 3D 骨架點，請重新分析。</p>}{chartShown!=='knee'&&chartShown!=='knee3d'&&chartShown!=='kneeModel'&&!session.samples.some(s=>s.posture)&&<p>此分析版本沒有姿勢指標，請重新分析。</p>}
+        <p className="muted small">已分析 {session.samples.length} 個取樣 · 每秒 {hz} 次目標取樣 · 缺值處斷線</p>
         <div className="actions">
         <button className="secondary" onClick={() => downloadFile(`knee-${session.metadata.sessionId}.csv`, toCsv(session, pelvic ? { pelvic, body } : undefined), 'text/csv;charset=utf-8')}>下載 CSV</button>
-        <button className="secondary" onClick={() => downloadFile(`research-${session.metadata.sessionId}.json`, JSON.stringify(session, null, 2), 'application/json')}>下載研究 JSON（含 landmarks）</button>
-      </div><p className="muted small">輸出含來源檔名、角度及人體特徵，請保存於受限空間，不要提交到 Public GitHub。{!squatChecks && '匯出保留原始研究欄位。深蹲欄位只適用於深蹲影片。'}</p></> : <p className="muted">完成分析後顯示曲線與匯出按鈕；目前沒有分析結果。</p>}
+        <button className="secondary" onClick={() => downloadFile(`research-${session.metadata.sessionId}.json`, JSON.stringify(session, null, 2), 'application/json')}>下載研究 JSON</button>
+      </div><p className="muted small">輸出含人體資料，請妥善保管。{!squatChecks && ' 深蹲欄位不適用。'}</p></> : <p className="muted">目前沒有分析結果。</p>}
     </section>
-    <h2 className="section-label">進階（研究用）</h2>
-    <details className="experimental" open={experiments} onToggle={e=>{setExperiments(e.currentTarget.open);if(!e.currentTarget.open)setSelecting(false);}}>
-      <summary>實驗性功能（ROI／多人／A/B/C 比較）</summary>
-      <p>以下保留供研究查核，未列為單人 Dataset Demo 的主要操作。多人身分與裁切追蹤尚未驗證；開啟或收合此區不會改變結果。</p>
-      <label>分析管線<select aria-label="分析管線" disabled={busy||selecting} value={pipeline} onChange={e=>{setPipeline(e.target.value as PipelineId);if(storedSession)setStale(true);}}>{Object.entries(PIPELINE_NAMES).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
-      <details><summary>A/B/C 比較設定</summary><label>C 的候選數<select aria-label="C 的候選數" disabled={busy} value={multiPoses} onChange={e=>{setMultiPoses(Number(e.target.value) as 2|3);if(storedSession)setStale(true);}}><option value={2}>2</option><option value={3}>3</option></select></label><p>A/C 模型輸入始終是完整影格；框只作選人參考。依序比較固定為 A、B Adaptive、C，使用同一影片與模型內容。</p></details>
-      <button disabled={!info||!selection||selecting||busy||loading} onClick={()=>void runComparison()}>依序比較 A / B / C</button>
-    {comparison && <ComparisonPanel bundle={comparison} activeId={session?.metadata.sessionId} busy={busy||selecting} onSelect={selectComparison} />}
-    {info && <section><h2>受測者選擇與 ROI 時間校正</h2><p>首次請在片頭選取單一受測者；之後可在目前暫停時間微調或新增 keyframe。ROI 只能降低其他人物干擾，無法保證分開重疊人物。高 visibility 不是身分正確的證據。A/C 的框只用於選人，可圈指定人的軀幹中心附近，不裁切模型輸入。B 的裁切框則需要完整人體與活動空間。</p>
-      <label>前往影片時間（秒）<input type="number" min={0} max={info.duration} step={0.2} value={navigation} disabled={busy||selecting} onChange={e=>setNavigation(Number(e.target.value))} /></label><button disabled={busy||selecting} onClick={()=>void seekPlayback(Math.max(0,Math.min(info.duration-.001,navigation)))}>跳轉影片時間</button>
-      <button disabled={busy||seeking} onClick={beginSelection}>{selection&&selection.correctionSource!=='controlled-single-default'?'重新選擇受測者／微調 ROI':'框選受測者'}</button>
-      {selecting && <><label>ROI 方法<select aria-label="ROI 方法" value={draftMode} onChange={e=>setDraftMode(e.target.value as SubjectSelection['method'])}><option value="manual-fixed-roi">Fixed ROI（固定框）</option><option value="manual-keyframes">Manual Keyframes（手動時間框）</option><option value="adaptive-roi">Adaptive ROI（保守自動跟隨）</option></select></label><p>編輯位置：{(editTimeMs/1000).toFixed(3)} 秒。選用 Keyframes 或 Adaptive 時，Apply 代表在此時間人工重新確認受測者；相鄰框以原圖像素線性插值，只插值 ROI，不插值角度。</p><p>可拖曳矩形內部移動、四角／四邊縮放，或輸入來源像素座標（至少 32 × 32）。Fixed 模式不會自動移動；Adaptive 只依先前通過 QC 的姿態更新，仍需保留活動空間。</p>
-      <div className="roi-fields">{(['x','y','width','height'] as const).map(key=><label key={key}>ROI {key}<input type="number" value={draft[key]} onChange={e=>setDraft(fitRoi({...draft,[key]:Number(e.target.value)},info.width,info.height))} /></label>)}</div>
-      <button disabled={seeking} onClick={confirmSelection}>確認 ROI（Apply）</button>
-      <button onClick={()=>setDraft({...previousDraft.current})}>Restore Previous</button>
-      <button onClick={()=>setDraft({x:0,y:0,width:info.width,height:info.height})}>Reset</button>
-      <button onClick={()=>setDrawNew(true)}>重新畫框</button>
-      <button onClick={()=>setSelecting(false)}>取消編輯</button></>}
-      {selection && <p>ROI：x={selection.roi.x}, y={selection.roi.y}, w={selection.roi.width}, h={selection.roi.height}。失去目標時可在該時間加入人工 Keyframe，再重新分析。</p>}
-      {selection && <p>模式：{selection.method} · 設定版本 {selection.revision} · Keyframes：{selection.keyframes.map(k=>`${(k.timeMs/1000).toFixed(3)} s`).join(", ")}</p>}
-    </section>}
+    {workspace?.panel}
+    <details className="fold usage-guide"><summary>使用說明</summary>
+      <ShootingTips {...(squatChecks || !info ? {} : { ids: activity === 'sit-to-stand' ? ['side', 'oblique', 'clothing', 'frame'] : ['clothing', 'frame'] })} />
+      <h3>分析與回放</h3>
+      <p>先選動作再分析。長片可用快速模式預覽。回放不會重新分析，用「逐格檢查」核對來源時間與角度，停判區間請看「分析完成摘要」。N/A 代表該筆無有效量測。</p>
+      <p>左右以個案身體為準。畫面 2D 彎曲在站直時約為 0°，側面可辨認方向時，負值表示朝伸展方向。接近 0° 的偏差可能來自模型。暫定屈曲 proxy 為 180° 減 2D 內角。</p>
+      {(!info || squatChecks || activity === 'sit-to-stand') && <p>紫色骨盆線與 C7、ASIS、PSIS 是模型估計位置，供深蹲與坐到站觀察。骨盆前傾只看相對站姿的變化。</p>}
+      {squatChecks && <>
+        <h3>深蹲姿勢與角度</h3>
+        <p>請先站穩約 1 秒。正面紅線是站姿中線，側面紅線通過近側腳踝。淡色虛線代表基準已移動，請重新站穩。斜角的姿勢提示僅供參考。</p>
+        <p>側面以畫面 2D 為主。其他視角優先顯示團隊模型估計的站姿變化。無法建立站姿基準時，正面與斜角改用 3D 骨架估計，缺少 3D 資料時使用 2D。</p>
+        <p>團隊依 Full 或 Heavy 選用對應的角度模型。模型以實驗室 9 人的深蹲資料驗證，日常手機拍攝仍待確認。不同來源的角度不宜直接相減。提示依據 2D，門檻仍待治療師確認。</p>
+      </>}
+      <h3>3D 骨架與匯出</h3>
+      <p>拖曳可旋轉骨架。藍色為個案左側、橘色為右側，半透明側受遮擋。深度為模型估計，腳部對齊格線。骨骼外形取自 OpenSim，僅用於顯示。已知拍攝俯角時可輸入 0–30°，鏡頭朝下為正。</p>
+      <p>CSV 保留 2D 角度及有效狀態。研究 JSON 含來源檔名、人體點位、取樣時間與模型版本。請於關閉或重整分頁前下載，限授權人員存取。</p>
     </details>
-    <details className="research"><summary>研究診斷與人工檢查</summary>
-      <label><input type="checkbox" checked={diagnostic} onChange={e=>setDiagnostic(e.target.checked)} />顯示被拒絕骨架供人工檢查（紅色，不代表有效量測）</label>
-      {session?.run && <p>結果管線：{PIPELINE_NAMES[session.run.pipeline.id]} · 模型 hash：{session.metadata.model.assetSha256.slice(0,16)} · session：{session.metadata.sessionId}</p>}
-      {sample?.subjectDecision && <p>本影格選中候選：{sample.subjectDecision.selectedIndex===null?'N/A':sample.subjectDecision.selectedIndex+1}；候選編號僅限此影格，不是人物 ID。</p>}
-      {sample && <p role="status">影格時間來源：{sample.decode.timeBasis} · 人工判斷：{sample.review?.label??'尚未標註'} · 追蹤狀態：{sample.tracking.state} · 人物一致性：{sample.tracking.identity}（未經人工確認） · 點位信心：{sample.tracking.landmarkConfidence} · 幾何：{sample.tracking.plausibility} · 連續性：{sample.tracking.continuity} · 原因：{sample.tracking.reasons.join(', ')||'未觸發篩檢警示；仍可能選錯或混合人物'}</p>}
-    {session && <ReviewPanel session={session} sample={sample} onReview={(index,review)=>{if(!storedSession)return;const next={...storedSession,samples:storedSession.samples.map(s=>s.sampleIndex===index?applyReview(s,review):s)};setSession(next);setComparison(previous=>previous?{...previous,entries:previous.entries.map(e=>e.session?.metadata.sessionId===next.metadata.sessionId?{...e,session:next}:e)}:null);}} />}
-    </details>
-      <details className="fold"><summary>使用說明</summary>
-        <ShootingTips {...(squatChecks || !info ? {} : { ids: activity === 'sit-to-stand' ? ['side', 'oblique', 'clothing', 'frame'] : ['clothing', 'frame'] })} />
-        <p>預設使用完整影格，可直接分析單人影片。深蹲影片可在「動作檢查」開啟姿勢檢查線。深蹲與坐到站的紫色骨盆線、C7、ASIS、PSIS 是團隊模型的估計點。長片可先選 5 Hz 快速模式瀏覽。{info && pipeline !== DEFAULT_PIPELINE.id && `目前使用實驗設定「${PIPELINE_NAMES[pipeline]}」。`}</p>
-        <p>膝彎曲（大數字與曲線）採屈曲角顯示：伸直約 0°，彎曲越多數字通常越大；側面拍攝時伸直超過 0°（過伸）為負值，其他拍攝角度不分正負（= 180° − 內角）。膝角定義：髖–膝–踝於膝點的影像平面內角（0–180°）。暫定屈曲 proxy = 180° − 內角；不是已確認的臨床屈曲角。左右為人體解剖側，影片不鏡像。</p>
-        {showSquatLines && <p className="frontal-note">正面檢查說明：紅色直線是基準線。個案先站直、不動約 1 秒，系統以這段時間的軀幹中線（兩肩中點與兩髖中點）定出位置並固定；之後身體怎麼動線都不動，腳跟明顯移動才重新定位。也可切換成「兩腳跟中點」。斜角拍攝時也會判斷：比較接近正面就用正面檢查、比較接近側面就用側面檢查，但 2D 投影誤差大、僅供參考；可關掉「斜角也判斷（僅供參考）」。側面拍攝時，紅線改為過腳踝點的垂直線（腳踝點約在外踝前方（正側面約 2 公分），不是外踝本身），同樣在個案站直不動約 1 秒時鎖定，用來看蹲下時肩膀往前超過多少（暫定 {CUE_POLICY.sideShoulderForwardShank} 個小腿長）。「膝超過腳尖」量的是膝關節點（膝蓋中間），不是髕骨最前緣；髕骨前緣更靠前，所以實際超過得比顯示的多。黃線為目前的兩肩線、髖關節連線（兩個髖關節點，不是骨盆前上棘），白色虛線是「站直時」的肩線／髖關節連線，兩條線張開代表變歪了；藍色虛線為軀幹，綠色虛線為過腳尖的鉛垂線；偏離時變紅並出現提示。綠色骨架在此模式下會淡化。左右指個案本身的左右。提示門檻為暫定值（頭 {CUE_POLICY.headHipWidths} 個髖寬、肩 {CUE_POLICY.shoulderDeg}°、軀幹 {CUE_POLICY.trunkDeg}°、髖關節連線 {CUE_POLICY.pelvisDeg}°、膝 {CUE_POLICY.kneeToeHipWidths} 個髖寬），待治療師確認；以上正面門檻只用於正面拍攝，皆為 2D 影像平面幾何。</p>}
-        {squatChecks && <p>姿勢指標定義：髖角 = 肩–髖–膝於髖點的影像平面內角（0–180°），暫定髖屈曲 proxy = 180° − 內角。上身（軀幹）前傾 = 兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。膝蓋對腳尖線 = 膝蓋離「過腳尖的鉛垂線」多遠，以髖寬（兩個髖關節點的距離）為單位；+ = 膝在內側（膝蓋內夾），標準是在線上或微外側，且左右對稱；只適用正面拍攝。三者都是 2D 影像平面幾何，不是經驗證的臨床角度；點位不可靠時顯示 N/A，不補值。</p>}
-      </details>
     </div>
     </main>
-    <footer className="disclaimer">本系統為學術概念驗證，不提供醫療診斷或治療建議。2D 影像平面幾何角不是經驗證的臨床角度；側面視角較適合觀察，遮蔽與透視會影響結果。</footer>
+    <footer className="disclaimer">學術概念驗證。量測未經臨床驗證，不提供醫療診斷或治療建議。</footer>
   </div>;
 }
 /** Half a sampling interval plus decoder jitter: every frame maps to its closest analyzed sample (5 Hz → 120 ms, 10 Hz → 70 ms). */

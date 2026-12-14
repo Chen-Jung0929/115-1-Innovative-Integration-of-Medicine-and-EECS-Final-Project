@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import type { Role } from '../compare/alignment';
+import { availableForComparison, type VideoSources } from '../compare/useVideoSources';
 import { MAX_DURATION_SECONDS, type Sample, type Session } from '../domain/analysis';
 import { canRecord, downloadBlob, pickRecorderMime, recordingFile, recordingFilename, startRecorder, type SegmentRecorder } from '../input/recorder';
 import { FEET_HINT } from '../biomechanics/feet';
@@ -19,7 +21,8 @@ import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame } from '../visualiza
 import { AngleChart } from '../visualization/AngleChart';
 import pkg from '../../package.json';
 import { Metric } from './Metric';
-import { clinicalFlexionDetail, UNSIGNED_FLEXION_HELP, createNoticeHold, noticeText, showAngle, showClinicalFlexion, SIGNED_KNEE_HELP, trackingCause, TRACKING_TEXT, type TrackingNotice } from './plain';
+import { durationLabel } from './analysisTiming';
+import { clinicalFlexionDetail, plainReason, createNoticeHold, noticeText, showAngle, showClinicalFlexion, trackingCause, TRACKING_TEXT, type TrackingNotice } from './plain';
 import { createPitchRecorder, pitchFromOrientation, pitchLabel, requestOrientationPermission } from '../motion/devicePitch';
 import { calibrationNote, liftSession, nearLegLength } from '../motion/world3d';
 import { Skeleton3D } from '../visualization/Skeleton3D';
@@ -29,7 +32,7 @@ import { LIVE_TIP_IDS, ShootingTips } from './shootingTips';
 import { classifyView } from '../biomechanics/lateral';
 import { clampBody, createLiveBaseline, createPelvicTracker, nearKneeFlexion, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
-import { usePelvisStudent } from './studentAsset';
+import { pelvisModelVariant, usePelvisStudent } from './studentAsset';
 
 type Side = 'left' | 'right' | 'both';
 type Analyzer = ReturnType<typeof createLiveAnalyzer>;
@@ -46,9 +49,9 @@ export function perfText(p: LivePerformance): string {
 /** What the person should do while the app waits to start a segment by itself. */
 export function waitStatus(ready: Ready | null): string {
   const hold = (READY_POLICY.holdMs / 1000).toFixed(1);
-  if (!ready || ready.reason === 'no-person') return `請走到畫面中，頭到腳都入鏡，站好不動約 ${hold} 秒就會自動開始。`;
+  if (!ready || ready.reason === 'no-person') return `全身入鏡，站好不動 ${hold} 秒後自動開始。`;
   if (ready.reason === 'multiple-people') return '畫面中不只一人，請只留下受測者，才會開始量測。';
-  if (ready.reason === 'not-full-body') return '還沒拍到全身：請再退後一點，讓頭到腳（至少一側膝蓋和腳踝）都入鏡。';
+  if (ready.reason === 'not-full-body') return '還沒拍到全身，請讓頭和腳都入鏡。';
   if (ready.reason === 'feet-not-visible') return `${FEET_HINT}（腳尖要清楚看得到），才會開始量測。`;
   return `站好了，請保持不動… ${(ready.heldMs / 1000).toFixed(1)} / ${hold} 秒`;
 }
@@ -62,7 +65,7 @@ export function liveStatus(sample: Sample | undefined, notice?: TrackingNotice |
   // Reasons come from src/app/plain.ts and are held ≥ 0.5 s there, so the line does not flicker.
   if (notice) return notice.text;
   if (cause) return noticeText(cause, false, 'live');
-  if (!sample.left.valid && !sample.right.valid) return '偵測到人，但看不清膝蓋：請側身面向鏡頭，避免遮住腿部。';
+  if (!sample.left.valid && !sample.right.valid) return '看不清膝蓋，請側身並避免遮住雙腿。';
   return '量測中';
 }
 
@@ -104,6 +107,7 @@ export type CameraRecording = { id: string; startedAt: number; endedAt: number |
 export type SegmentLink = { recordingId: string; offsetMs: number };
 /** Saved live results kept by the parent while the camera page is closed (ADR-092). Mutated in place. */
 export type LiveKeep = {
+  preferences: { facing: Facing; mirrored: boolean; record: boolean; referenceLines: boolean };
   results: Session[];
   links: Record<string, SegmentLink>;
   getRecordings: () => CameraRecording[];
@@ -114,6 +118,7 @@ export function createLiveKeep(): LiveKeep {
   const listeners = new Set<() => void>();
   let recordings: CameraRecording[] = [];
   return {
+    preferences: { facing: 'user', mirrored: true, record: true, referenceLines: true },
     results: [], links: {},
     getRecordings: () => recordings,
     setRecordings: next => { recordings = next; for (const listener of listeners) listener(); },
@@ -121,8 +126,30 @@ export function createLiveKeep(): LiveKeep {
   };
 }
 
-export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis, body = clampBody({}), onBody = () => {}, onSaveSession }: { keep?: LiveKeep; model: File | null; side: Side; onSide: (side: Side) => void; disabled: boolean; onFullAnalysis?: (file: File) => void; body?: BodySize; onBody?: (b: BodySize) => void; onSaveSession?: (session: Session) => void }) {
-  const [referenceLines, setReferenceLines] = useState(true);
+interface RecordingActions {
+  clips?: VideoSources['clips'] | undefined;
+  captureRole?: Role | null | undefined;
+  onCompare?: VideoSources['assign'] | undefined;
+  onFullAnalysis?: ((file: File) => void) | undefined;
+}
+
+interface LivePanelProps extends RecordingActions {
+  keep?: LiveKeep;
+  model: File | null;
+  side: Side;
+  onSide: (side: Side) => void;
+  disabled: boolean;
+  body?: BodySize;
+  onBody?: (b: BodySize) => void;
+  onSaveSession?: (session: Session) => void;
+}
+
+export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis, clips, captureRole, onCompare,
+  body = clampBody({}), onBody = () => {}, onSaveSession }: LivePanelProps) {
+  // Keep the same camera and recording choices when returning for the second take.
+  const fallbackKeep = useRef<LiveKeep | null>(null);
+  const store = keep ?? (fallbackKeep.current ??= createLiveKeep());
+  const [referenceLines, setReferenceLines] = useState(store.preferences.referenceLines);
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const engine = useRef<PoseEngine | null>(null);
@@ -143,15 +170,13 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const facingRef = useRef<Facing>('user');
   const [sensor, setSensor] = useState<'off' | 'on' | 'denied' | 'unsupported'>('off');
   const [livePitch, setLivePitch] = useState<number | null>(null);
-  const [facing, setFacing] = useState<Facing>('user');
-  const [mirrored, setMirrored] = useState(true);
+  const [facing, setFacing] = useState(store.preferences.facing);
+  const [mirrored, setMirrored] = useState(store.preferences.mirrored);
   const [cameraCount, setCameraCount] = useState(0);
   const [canSwitch, setCanSwitch] = useState(true);
   // Recordings (ADR-091, ADR-095): kept in memory on this device only, downloaded on request, never uploaded.
-  const fallbackKeep = useRef<LiveKeep | null>(null);
-  const store = keep ?? (fallbackKeep.current ??= createLiveKeep());
   const recordings = useSyncExternalStore(store.subscribe, store.getRecordings, store.getRecordings);
-  const [record, setRecord] = useState(true);
+  const [record, setRecord] = useState(store.preferences.record);
   // The skeleton copy costs a full-frame canvas draw and a second encoder on every camera frame.
   const [recordSkeleton, setRecordSkeleton] = useState(true);
   // Start cue (field report 2026-12-14): a large check mark and an optional short beep, so a person
@@ -159,12 +184,16 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const [beep, setBeep] = useState(true);
   const beepRef = useRef(beep); beepRef.current = beep;
   const [startCue, setStartCue] = useState(0);
+  useEffect(() => {
+    store.preferences = { facing, mirrored, record, referenceLines };
+  }, [store, facing, mirrored, record, referenceLines]);
   const rec = useRef<{ id: string; raw: SegmentRecorder | null; skel: SegmentRecorder | null; mediaStartMs: number | null; timer: ReturnType<typeof setTimeout>; stalls: ReturnType<typeof createStallMonitor> } | null>(null);
   const pendingLink = useRef<SegmentLink | null>(null);
   const composite = useRef<HTMLCanvasElement | null>(null);
   const stage = useRef<HTMLDivElement>(null);
   const latest = useRef<Sample | undefined>(undefined);
-  const [state, setState] = useState<'off' | 'starting' | 'live'>('off');
+  const [state, setState] = useState<'off' | 'starting' | 'requesting' | 'live'>('off');
+  const [preparing, setPreparing] = useState('');
   const [size, setSize] = useState({ width: 640, height: 360 });
   const [sample, setSample] = useState<Sample | undefined>();
   // ADR-101: experimental pelvic tilt change, side view only. Weights load when the camera first opens.
@@ -192,7 +221,11 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   // Leaving the camera page mid-segment saves that segment into the parent's keep instead of dropping it.
   useEffect(() => () => { opening.current?.abort(); endSegment(true); halt(); }, []);
   useEffect(() => {
-    const hidden = () => { if (document.visibilityState === 'hidden' && stream.current) stop('切換到其他分頁或 App 時，鏡頭已自動關閉並結束這一段量測。'); };
+    const hidden = () => {
+      if (document.visibilityState !== 'hidden') return;
+      if (stream.current) stop('切換到其他分頁或 App 時，鏡頭已自動關閉並結束這一段量測。');
+      else if (opening.current && !opening.current.signal.aborted) stop('已取消開啟鏡頭。');
+    };
     document.addEventListener('visibilitychange', hidden);
     return () => document.removeEventListener('visibilitychange', hidden);
   });
@@ -319,7 +352,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       const r = gate.current?.observe(candidates, t) ?? null;
       setReady(r);
       if (!r?.ready) return;
-      beginSegment(c.width, c.height, t); setNotice('已自動開始量測。');
+      beginSegment(c.width, c.height, t); setNotice('');
       setStartCue(n => n + 1); if (beepRef.current) playStartBeep();
       perf.current?.frame(t, meta.presentedFrames);
       current = analyzer.current!;
@@ -364,19 +397,31 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     if (reason) { setError(reason); return false; }
     opening.current?.abort();
     const controller = new AbortController(); opening.current = controller;
-    setState('starting'); setPelvicWanted(true);
+    setState('starting');
     if (beepRef.current) primeBeep(); // Browsers allow sound only after a click; this click counts.
+    setPreparing(model ? '讀取本機模型…' : '準備 Full 模型…');
     try {
       const prepareStart = performance.now();
       // ADR-100: the live camera uses Pose Landmarker Full (= LIVE_MODEL_VARIANT; written as a literal so the e2e
       // module mocks need not export it). A chosen local .task still wins.
-      const asset = await modelBytes(model, controller.signal, true, 'full');
+      const asset = await modelBytes(model, controller.signal, true, 'full', setPreparing);
+      controller.signal.throwIfAborted();
       const modelPreparationMs = performance.now() - prepareStart;
-      stream.current = await openCamera(v, useFacing, controller.signal);
+      // The WASM runtime can take time to load. Keep the camera off until it is ready.
+      setPreparing('啟動姿態辨識…');
+      const prepared = await createPoseEngine(asset.bytes, 1);
+      if (controller.signal.aborted) { prepared.close(); return false; }
+      engine.current = prepared;
+      setState('requesting');
+      const opened = await openCamera(v, useFacing, controller.signal);
+      if (controller.signal.aborted) {
+        stopCamera(opened, v.srcObject === opened ? v : null);
+        return false;
+      }
+      stream.current = opened;
+      setPelvicWanted(true);
       // Count cameras after permission (labels and ids are filled then). Any device with 2+ cameras may switch.
       void listCameras().then(c => setCameraCount(c.length)).catch(() => undefined);
-      engine.current = await createPoseEngine(asset.bytes, 1);
-      controller.signal.throwIfAborted();
       warmUpMs.current = performance.now() - prepareStart;
       const width = v.videoWidth, height = v.videoHeight;
       const c = document.createElement('canvas'); c.width = width; c.height = height; canvas.current = c;
@@ -388,9 +433,14 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       setState('live');
       return true;
     } catch (e) {
+      // A cancelled attempt may finish after the next one has already opened.
+      if (controller.signal.aborted) return false;
       halt();
-      if (!controller.signal.aborted) { setState('off'); setError(e instanceof DOMException ? cameraErrorMessage(e) : e instanceof Error ? e.message : String(e)); }
+      setState('off');
+      setError(e instanceof DOMException ? cameraErrorMessage(e) : e instanceof Error ? e.message : String(e));
       return false;
+    } finally {
+      if (opening.current === controller) opening.current = null;
     }
   }
 
@@ -412,7 +462,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     setNotice(`已切換到${next === 'user' ? '前' : '後'}鏡頭。前一段（如果有）已保存在下方。`);
   }
 
-  function stop(message = '已停止鏡頭。這一段的曲線與匯出在下方。') {
+  function stop(message = '已停止鏡頭。') {
     opening.current?.abort();
     endSegment(); halt(); setState('off'); setSample(undefined); setReady(null); setNotice(message);
   }
@@ -441,7 +491,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const showReferenceLines = live && measuring && referenceLines;
   const markerSample = showReferenceLines && canDrawPelvis(sample, size.width, size.height)
     && classifyView(sample.landmarks, size.width, size.height) === 'side' ? sample : undefined;
-  const pelvisStudent = usePelvisStudent(!!markerSample);
+  const pelvisStudent = usePelvisStudent(!!markerSample, pelvisModelVariant(runInfo.current?.model));
   const pelvisDrawing = useMemo(() => markerSample ? pelvisPointsForFrame(markerSample, undefined, pelvisStudent, size.width, size.height) : null,
     [markerSample, pelvisStudent, size.width, size.height]);
   const pct = (s: 'left' | 'right') => { const value = analyzer.current ? coverage(analyzer.current.samples, s) : null; return value === null ? 'N/A' : `${(value * 100).toFixed(0)}%`; };
@@ -462,7 +512,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   }, [result, live, pelvicWeights, body]);
   const resultLink = result ? store.links[result.metadata.sessionId] : undefined;
   const resultRec = resultLink ? recordings.find(r => r.id === resultLink.recordingId) : undefined;
-  const hasVideo = recordings.some(r => r.raw || r.skeleton);
+
   const resultLift = useMemo(() => result ? liftSession(result.samples, result.metadata.sourceWidthPx, result.metadata.sourceHeightPx, result.cameraPitch?.deg) : null, [result]);
   // ADR-113: a saved segment filmed from the front or obliquely shows the 3D-skeleton knee curve (same rule as uploads).
   const resultView = useMemo(() => result ? wholeVideoView(result.samples, result.metadata.sourceWidthPx, result.metadata.sourceHeightPx) : null, [result]);
@@ -494,32 +544,47 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     : nearestSample(result.samples.filter(s => resultLift.poses.has(s.sampleIndex)), playMs, Infinity)) : undefined;
 
   return <>
-    <section className="card" aria-labelledby="live-title">
-      <div className="card-head"><h2 id="live-title">即時鏡頭</h2>
+    <section className="card camera-setup" aria-labelledby="live-title">
+      <div className="card-head"><h2 id="live-title" tabIndex={-1}>
+        即時鏡頭{captureRole && (captureRole === 'before' ? ' · 錄製前測' : ' · 錄製後測')}
+      </h2>
         <div className="actions">
-          {!live && <button className="primary" disabled={disabled || state === 'starting'} onClick={() => void start()}>{state === 'starting' ? '正在準備姿態辨識功能…' : error === MODEL_LOAD_ERROR ? '重試開啟鏡頭' : '開啟鏡頭'}</button>}
+          {state === 'off' && <button className="primary" disabled={disabled} onClick={() => void start()}>{error === MODEL_LOAD_ERROR ? '重試開啟鏡頭' : '開啟鏡頭'}</button>}
+          {(state === 'starting' || state === 'requesting') && <>
+            <span className="small" role="status">{state === 'requesting' ? '等待鏡頭授權與畫面…' : preparing}</span>
+            <button className="secondary" onClick={() => stop('已取消開啟鏡頭。')}>取消準備</button>
+          </>}
           {live && measuring && <button className="secondary" onClick={restart}>結束這一段</button>}
-          {live && <button className="secondary" onClick={() => stop()}>停止</button>}
+          {live && <button className="primary" onClick={() => stop()}>停止</button>}
         </div>
       </div>
       <div className="live-options">
-        <label className="compact">鏡頭方向<select value={facing} disabled={state !== 'off'} onChange={e => { const f = e.target.value as Facing; setFacing(f); setMirrored(f === 'user'); }}><option value="user">前鏡頭（自拍）</option><option value="environment">後鏡頭（手機或平板架在旁邊）</option></select></label>
+        <label className="compact">鏡頭方向<select value={facing} disabled={state !== 'off'} onChange={e => { const f = e.target.value as Facing; setFacing(f); setMirrored(f === 'user'); }}><option value="user">前鏡頭</option><option value="environment">後鏡頭</option></select></label>
         {live && cameraCount > 1 && canSwitch && <button className="secondary" onClick={() => void switchCamera()}>切換到{facing === 'user' ? '後' : '前'}鏡頭</button>}
-        <label className="switch"><input type="checkbox" role="switch" checked={record} disabled={state !== 'off'} onChange={e => setRecord(e.target.checked)} /><span>錄下整段影片（開鏡頭到關鏡頭）</span></label>
+        <label className="switch"><input type="checkbox" role="switch" checked={record} disabled={state !== 'off'} onChange={e => setRecord(e.target.checked)} /><span>錄下整段影片</span></label>
         {record && <label className="switch"><input type="checkbox" role="switch" checked={recordSkeleton} disabled={state !== 'off'} onChange={e => setRecordSkeleton(e.target.checked)} /><span>同時錄含骨架影片（較耗電腦效能）</span></label>}
         <label className="switch"><input type="checkbox" role="switch" checked={beep} onChange={e => { setBeep(e.target.checked); if (e.target.checked) primeBeep(); }} /><span>開始時提示音</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={mirrored} disabled={state !== 'off'} onChange={e => setMirrored(e.target.checked)} /><span>畫面像照鏡子</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={referenceLines} onChange={e => setReferenceLines(e.target.checked)} /><span>參考線</span></label>
-        {sensor === 'off' && <button className="secondary" onClick={() => void enableSensor()}>使用手機／平板傾斜感測器（鏡頭俯角）</button>}
+        {sensor === 'off' && <button className="secondary" onClick={() => void enableSensor()}>讀取手機俯角</button>}
         {sensor === 'on' && <span className="muted small">{livePitch === null ? '等待手機傾斜感測器…（筆電通常沒有）' : `鏡頭俯角 ${livePitch.toFixed(0)}°（手機感測器）`}</span>}
         {sensor === 'denied' && <span className="muted small">未取得傾斜感測器權限（iPhone 需在 https 網址按按鈕允許）。</span>}
         {sensor === 'unsupported' && <span className="muted small">這個瀏覽器沒有傾斜感測器。</span>}
         <label className="compact">顯示側別<select value={side} onChange={e => onSide(e.target.value as Side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
       </div>
-      {error === MODEL_LOAD_ERROR && <p>如需選用本機模型，可到「上傳影片」的進階設定。</p>}{error && <p role="alert" className="error">{error}</p>}{notice && <p role="status" className="notice">{notice}</p>}
+      {state === 'off' && !error && !notice && <p className="muted small">
+        單人側面，全身入鏡。站穩 {(READY_POLICY.holdMs / 1000).toFixed(1)} 秒後開始量測。
+      </p>}
+      {record && !canRecord() && <p role="status" className="notice">瀏覽器不支援錄影，僅能保存量測。</p>}
+      {!record && <p role="status" className="notice">本次只量測，沒有原片可供比較。</p>}
+      {live && record && canRecord() && !rec.current && <p role="status">目前未錄影，量測仍在進行。</p>}
+      {error === MODEL_LOAD_ERROR && <p>可到「上傳影片」選擇本機模型。</p>}{error && <p role="alert" className="error">{error}</p>}{notice && <p role="status" className="notice">{notice}</p>}
     </section>
-    <section className="card" aria-labelledby="live-view-title"><h2 id="live-view-title">即時畫面與角度</h2>
-      {live && <p role="status" className={measuring ? 'live-status' : 'live-status wait'}>{measuring ? liveStatus(sample, liveNotice) : waitStatus(ready)}</p>}
+    <section className="card" aria-labelledby="live-view-title" hidden={!live && state !== 'requesting'}><h2 id="live-view-title">即時畫面與角度</h2>
+      {live && <p role="status" className={measuring && sample?.tracking.accepted && (sample.left.valid || sample.right.valid) && !liveNotice ? 'live-status' : 'live-status wait'}>
+        <span>{measuring ? liveStatus(sample, liveNotice) : waitStatus(ready)}</span>
+        {rec.current && <span className="recording-indicator">錄影中</span>}
+      </p>}
       <div className="workspace"><div className="stage-col">
         <div ref={stage} className={mirrored ? 'video-stage mirrored' : 'video-stage'}
           style={{ '--source-ratio': size.width / size.height } as CSSProperties} hidden={state === 'off'}>
@@ -529,26 +594,38 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           {live && measuring && startCue > 0 && <StartCue key={startCue} />}
           {markerSample && pelvisDrawing && <PelvisOverlay sample={markerSample} points={pelvisDrawing} width={size.width} height={size.height} mirrored={mirrored} />}
         </div>
-        {pelvisDrawing && <p className="small muted">團隊模型的紫色估計點與骨盆連線供側面深蹲或坐到站觀察。</p>}
-        {state === 'off' && <p className="live-placeholder">鏡頭尚未開啟。</p>}
-        {live && measuring && livePerf && <p className="live-perf">{perfText(livePerf)}</p>}
-      </div><div className="readout"><div className="group"><h3 className="group-title">膝蓋</h3><p className="muted small">{sample && (['left', 'right'] as const).some(s => sample[s].valid) && !(['left', 'right'] as const).some(s => clinicalFlexion(sample.landmarks, size.width, size.height, 'knee', s, sample[s])?.signed) ? UNSIGNED_FLEXION_HELP : SIGNED_KNEE_HELP}</p><div className="measurements">
+        {pelvisDrawing && <p className="small muted">紫線 · 骨盆估計位置</p>}
+        {live && measuring && livePerf && <PerformanceDetails perf={livePerf} />}
+      </div><div className="readout"><div className="group"><h3 className="group-title">
+        2D 膝彎曲 · 站直約 0°
+      </h3><div className="measurements">
         {(['left', 'right'] as const).filter(s => side === 'both' || side === s).map(s => {
           const angle = sample?.[s];
           const f = sample ? clinicalFlexion(sample.landmarks, size.width, size.height, 'knee', s, angle) : null;
-          return <Metric key={s} name={`${s === 'left' ? '左' : '右'}膝彎曲`} value={showClinicalFlexion(f)} note={angle?.valid ? '站直約 0°，蹲越低數字越大' : '尚未量到'}>
+          return <Metric key={s} name={`${s === 'left' ? '左' : '右'}膝彎曲`} value={showClinicalFlexion(f)} note={angle?.valid ? (f?.signed ? '' : '此視角不分正負') : sample ? plainReason(angle, true, liveNotice) : '尚未量到'}>
             <p>膝彎曲（臨床習慣：站直 0°、彎曲為正、過伸為負）：側面拍攝時依個案面向分正負，其他拍攝角度不分正負（= 180° − 膝角）。數值：{clinicalFlexionDetail(f)}。膝角 = 髖–膝–踝在膝蓋的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定屈曲 proxy：{angle?.valid ? `${flexionProxy(angle)!.toFixed(1)}°` : 'N/A'}</p><p>本段有效比例：{pct(s)}</p></Metric>;
         })}
       </div>{live && livePelvic?.side && <div className="measurements"><PelvicMetric point={livePelvic.point} state={pelvicWeights === 'error' ? 'error' : 'ready'} body={body} onBody={onBody} /></div>}</div></div></div>
-      {live && recent.length > 1 && <><p className="muted small">最近 15 秒膝彎曲曲線（看不清楚的時間點會斷開，不補線）。</p><AngleChart samples={recent} side={side} timeMs={recent.at(-1)!.sourceTimeMs} size={size} /></>}
+      {live && recent.length > 1 && <><p className="muted small">最近 15 秒 · 2D 膝彎曲</p><AngleChart samples={recent} side={side} timeMs={recent.at(-1)!.sourceTimeMs} size={size} /></>}
     </section>
-    <section className="card" aria-labelledby="live-saved-title"><div className="card-head"><h2 id="live-saved-title">已保存的量測段與匯出</h2>
+    {recordings.length > 0 && <section className="card recordings" aria-labelledby="recordings-title">
+      <div className="card-head">
+        <h2 id="recordings-title">整段錄影</h2>
+        <span className="small muted">僅存本分頁，重整前請下載。</span>
+      </div>
+      {recordings.map((r, i) => <RecordingRow key={r.id} r={r} latest={i === 0} live={state !== 'off'}
+        clips={clips} captureRole={captureRole} onCompare={onCompare} onFullAnalysis={onFullAnalysis} />)}
+    </section>}
+    {result && <section className="card" aria-labelledby="live-saved-title"><div className="card-head"><h2 id="live-saved-title">已保存的量測段與匯出</h2>
       {results.length > 1 && <label className="compact">選擇量測段<select value={shown} onChange={e => setShown(Number(e.target.value))}>{results.map((r, i) => <option key={r.metadata.sessionId} value={i}>{i === 0 ? '最新一段' : `前 ${i} 段`} · {(r.durationMs / 1000).toFixed(1)} 秒 · {r.samples.length} 個取樣</option>)}</select></label>}</div>
-      {recordings.length > 0 && <div className="recordings"><h3 className="group-title">整段錄影（開鏡頭到關鏡頭）</h3>
-        {recordings.map(r => <RecordingRow key={r.id} r={r} live={live || state === 'starting'} onFullAnalysis={onFullAnalysis} />)}
-        <p className="muted small">原片可在「前後測比較」選取。關閉或重新整理前請先下載。</p></div>}
-      {result ? <><p>這一段共 {result.samples.length} 個取樣、{(result.durationMs / 1000).toFixed(1)} 秒。</p>
-        {result.livePerformance && <p className="live-perf">效能：{perfText(result.livePerformance)}（詳細數字在研究 JSON 的 livePerformance）</p>}
+      <div className="segment-summary">
+        <p>這一段共 {result.samples.length} 個取樣、{(result.durationMs / 1000).toFixed(1)} 秒。</p>
+        <div className="actions">
+          <button className="secondary" onClick={() => downloadFile(`knee-live-${result.metadata.sessionId}.csv`, toCsv(result, resultPelvic ? { pelvic: resultPelvic, body } : undefined), 'text/csv;charset=utf-8')}>下載 CSV</button>
+          <button className="secondary" onClick={() => downloadFile(`research-live-${result.metadata.sessionId}.json`, JSON.stringify(result, null, 2), 'application/json')}>下載研究 JSON</button>
+        {live && <p className="muted small">停止鏡頭後才會計算骨盆前傾變化。</p>}</div>
+      </div>
+      {result.livePerformance && <PerformanceDetails perf={result.livePerformance} />}
         {playUrl && <div className="segment-playback">
           {resultRec?.raw && resultRec.skeleton && <div className="actions" role="group" aria-label="播放哪一支影片">
             <button className={playKind === 'skeleton' ? 'primary' : 'secondary'} aria-pressed={playKind === 'skeleton'} onClick={() => setPlayKind('skeleton')}>看含骨架</button>
@@ -556,49 +633,64 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           <video ref={player} key={playUrl} src={playUrl} controls playsInline muted aria-label="這一段的錄影"
             onLoadedMetadata={e => seekRecording(e.currentTarget, offsetS)}
             onTimeUpdate={e => onPlayTime(e.currentTarget)} onSeeked={e => onPlayTime(e.currentTarget)} />
-          {outside && <p className="muted small">目前播放的位置不在這一段內（等待或其他段的時間），曲線與 3D 骨架停在最接近的取樣。</p>}
+          {outside && <p className="muted small">目前在量測段外，曲線與骨架停在最近取樣。</p>}
           <p className="muted small">已跳到這一段開始的位置（第 {offsetS.toFixed(1)} 秒）。</p>
         </div>}
         {resultMetric === 'knee3d' && <p className="muted small">{resultView === 'frontal' ? '正面' : '斜角'}錄影 · 曲線顯示 3D 估計膝彎曲</p>}
         <AngleChart samples={result.samples} side={side} metric={resultMetric} poses={resultLift?.poses ?? null} size={{ width: result.metadata.sourceWidthPx, height: result.metadata.sourceHeightPx }} timeMs={playMs === null ? (result.samples.at(-1)?.sourceTimeMs ?? 0) : Math.min(Math.max(playMs, 0), result.samples.at(-1)?.sourceTimeMs ?? 0)} />
         {resultLift && resultLast && <Skeleton3D sample={resultLast} points={resultLift.poses.get(resultLast.sampleIndex)} note={calibrationNote(resultLift.context)} pitchText={pitchLabel(result.cameraPitch)} uprightDeg={resultLift.uprightDeg} supportDeg={resultLift.supportDeg ?? null} farSide={resultFar} farLegLength={resultFarLen} />}
-        <div className="actions">
-          <button className="secondary" onClick={() => downloadFile(`knee-live-${result.metadata.sessionId}.csv`, toCsv(result, resultPelvic ? { pelvic: resultPelvic, body } : undefined), 'text/csv;charset=utf-8')}>下載 CSV</button>
-          <button className="secondary" onClick={() => downloadFile(`research-live-${result.metadata.sessionId}.json`, JSON.stringify(result, null, 2), 'application/json')}>下載研究 JSON（含 landmarks）</button>
-        {live && <p className="muted small">鏡頭開著時下載的 CSV 不含骨盆前傾變化（停止鏡頭後才計算，避免拖慢即時量測）。</p>}</div>
-        {resultLink && !resultRec && <p className="muted small">這一段所屬的錄影已釋放（只保留最近 {MAX_RECORDINGS} 次開鏡頭的錄影），角度資料仍可下載。</p>}
+        {resultLink && !resultRec && <p className="muted small">原片已釋放，角度仍可下載。</p>}
         {resultRec?.status === 'recording' && <p className="muted small">鏡頭還在錄影，按「停止」關閉鏡頭後就能播放這一段。</p>}
         {resultRec?.status === 'processing' && <p className="muted small">影片處理中…</p>}
-        {record && !canRecord() && <p className="muted small">這個瀏覽器不支援錄影，只能下載角度資料。</p>}
-        <p className="muted small">輸出含人體特徵點{hasVideo ? '與影像' : ''}，請保存於受限空間，不要上傳或提交到 Public GitHub。</p></>
-        : <p className="muted">量測結束後可在此查看曲線與下載。</p>}
-    </section>
-    <details className="fold"><summary>使用說明</summary>
+      <p className="small muted">影片和人體資料請妥善保管。</p>
+    </section>}
+    <details className="fold usage-guide"><summary>使用說明</summary>
       <ShootingTips ids={LIVE_TIP_IDS} />
-      <p>全身入鏡後站穩約 {(READY_POLICY.holdMs / 1000).toFixed(1)} 秒就會開始。離開畫面或追蹤到其他人時，這段會保存，重新站穩可開始下一段。最多保留最近 {MAX_KEPT_SEGMENTS} 段量測。</p>
-      <p>錄影從開鏡頭到關鏡頭，影像只在此裝置處理，不會上傳。原始畫面可直接選入前後測，含骨架影片可下載。分頁暫存最近 {MAX_RECORDINGS} 次錄影，單次最多 {MAX_RECORDING_MS / 60000} 分鐘。超過約 {RECORDING_BUDGET_BYTES / 1024 / 1024} MB 時會先釋放舊錄影。</p>
-      <p>即時畫面使用 2D 膝角，目標每秒更新 {LIVE_SAMPLING_HZ} 次。鏡像設定只影響顯示，左右以個案身體為準。回放中的曲線和 3D 骨架依錄影時間對齊，無效取樣保留為曲線斷點。</p>
+      <p>全身入鏡，站穩 {(READY_POLICY.holdMs / 1000).toFixed(1)} 秒後自動量測。追蹤中斷時留意畫面提示。若一段已結束，重新站穩後會開始新的一段。</p>
+      <p>錄影從開啟到關閉鏡頭。按「停止」後，在原片旁按「設為前測」或「設為後測」。同一分頁也可直接選「本頁錄影」。比較限 {MAX_DURATION_SECONDS / 60} 分鐘、500 MB 以內的原片。</p>
+      <p>影像只在本機處理，不會上傳。分頁暫存最近 {MAX_KEPT_SEGMENTS} 段量測與 {MAX_RECORDINGS} 次錄影。每次最多錄 {MAX_RECORDING_MS / 60000} 分鐘，超過約 {RECORDING_BUDGET_BYTES / 1024 / 1024} MB 會先釋放舊錄影。請在關閉或重整前下載。</p>
+      <p>即時顯示 2D 膝彎曲，目標每秒 {LIVE_SAMPLING_HZ} 次。側面可辨別方向時，過伸顯示負值。左右依個案身體，鏡像只改變畫面。N/A 代表無有效量測，曲線斷開。</p>
+      <p>紫色點與骨盆線為模型估計。3D 骨架可拖曳旋轉，藍色為左側、橘色為右側。骨骼外形取自 OpenSim，僅用於顯示。手機俯角可協助修正顯示方向。研究 JSON 含原始點位和效能紀錄。</p>
     </details>
   </>;
 }
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString('zh-TW', { hour12: false });
-const minutes = (ms: number) => { const sec = Math.round(ms / 1000); return sec >= 60 ? `${Math.floor(sec / 60)} 分 ${sec % 60} 秒` : `${sec} 秒`; };
 
-/** One camera session's recording: status, downloads and the full analysis view (upload page limit: 10 minutes). */
-function RecordingRow({ r, live, onFullAnalysis }: { r: CameraRecording; live: boolean; onFullAnalysis?: ((file: File) => void) | undefined }) {
-  const tooLong = r.endedAt !== null && r.endedAt - r.startedAt > MAX_DURATION_SECONDS * 1000;
-  return <div className="recording-row">
-    <span>{clock(r.startedAt)} 開始 · {r.endedAt === null ? '錄影中…' : minutes(r.endedAt - r.startedAt)}</span>
-    {r.status === 'processing' && <span className="muted small">影片處理中…</span>}
-    {r.status === 'done' && !r.raw && !r.skeleton && <span className="muted small">沒有錄到影片。</span>}
+function PerformanceDetails({ perf }: { perf: LivePerformance }) {
+  return <details className="live-perf">
+    <summary>每秒處理 {perf.processedFps?.toFixed(1) ?? 'N/A'} 次 · 延遲中位數 {perf.latencyMs.p50?.toFixed(0) ?? 'N/A'} ms{perf.latencyMs.basis === 'presentation-callback' && '（估計）'}</summary>
+    <p>{perfText(perf)}</p>
+  </details>;
+}
+
+function RecordingRow({ r, latest, live, clips, captureRole, onCompare, onFullAnalysis }:
+  RecordingActions & { r: CameraRecording; latest: boolean; live: boolean }) {
+  const ready = availableForComparison(r);
+  const assigned = clips?.before?.recordingId === r.id ? 'before' : clips?.after?.recordingId === r.id ? 'after' : null;
+  const suggested = captureRole ?? (!clips?.before ? 'before' : !clips.after ? 'after' : null);
+  return <div className="recording-row" role="group" aria-label={`錄影 ${clock(r.startedAt)}`}>
+    <span className="recording-time">{latest && <strong>最新</strong>} {clock(r.startedAt)} 開始 · {r.endedAt === null ? '錄影中…' : durationLabel((r.endedAt - r.startedAt) / 1000)}</span>
+    {r.status === 'processing' && <span role="status" className="muted small">影片處理中…</span>}
+    {r.status === 'done' && !r.raw?.size && <span role="status" className="muted small">沒有可用原片，無法比較。</span>}
     {r.format && <span className="muted small">{r.format}{r.skeletonWanted === false ? ' · 只錄原始畫面' : ''}</span>}
     {r.health && stallAdvice(r.health, r.skeletonWanted !== false) && <p role="status" className="compare-warning recording-health">{stallAdvice(r.health, r.skeletonWanted !== false)}</p>}
-    {r.raw && <button className="secondary" onClick={() => downloadBlob(recordingFilename(r.startedAt, r.raw!.type), r.raw!)}>下載整段影片（原始畫面）</button>}
-    {r.skeleton && <button className="secondary" onClick={() => downloadBlob(recordingFilename(r.startedAt, r.skeleton!.type, true), r.skeleton!)}>下載整段影片（含骨架）</button>}
-    {r.raw && onFullAnalysis && (tooLong ? <span className="muted small">超過 10 分鐘，請下載後剪短再到「上傳影片」分析。</span>
-      : <><button className="primary" disabled={live} onClick={() => onFullAnalysis(recordingFile(r.raw!, r.startedAt))}>用完整分析畫面看整段</button>
-        {live && <span className="muted small">請先按「停止」關閉鏡頭。</span>}</>)}
+    {r.raw && !ready && r.status === 'done' && r.raw.size > 0 &&
+      <span className="muted small">超出比較上限，請先裁至 {MAX_DURATION_SECONDS / 60} 分鐘、500 MB 內。</span>}
+    {ready && onCompare && <div className="recording-assign">
+      {assigned ? <span className="assigned-source">已設為{assigned === 'before' ? '前測' : '後測'}</span> :
+        (['before', 'after'] as const).map(role => <button key={role} type="button"
+          className={suggested === role ? 'primary' : 'secondary'}
+          disabled={live} onClick={() => onCompare(role, r)}>
+          {clips?.[role] ? '取代' : '設為'}{role === 'before' ? '前測' : '後測'}
+        </button>)}
+    </div>}
+    {ready && onFullAnalysis && <button className="secondary" disabled={live} title="用完整分析畫面看整段"
+      onClick={() => onFullAnalysis(recordingFile(r.raw, r.startedAt))}>單片分析</button>}
+    <div className="recording-downloads">
+      {r.raw && <button title="下載整段影片（原始畫面）" onClick={() => downloadBlob(recordingFilename(r.startedAt, r.raw!.type), r.raw!)}>下載原片</button>}
+      {r.skeleton && <button title="下載整段影片（含骨架）" onClick={() => downloadBlob(recordingFilename(r.startedAt, r.skeleton!.type, true), r.skeleton!)}>下載含骨架</button>}
+    </div>
   </div>;
 }
 

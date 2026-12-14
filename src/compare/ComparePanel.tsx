@@ -5,6 +5,8 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, ReferenceLine, XAx
 import type { AnatomicalSide } from '../domain/measurement';
 import { downloadFile } from '../export/csv';
 import type { LiveKeep } from '../app/LivePanel';
+import type { VideoSources } from './useVideoSources';
+import { MAX_DURATION_SECONDS } from '../domain/analysis';
 import { chartPoints, compare, comparisonCsv, extent, type Report, type Selection } from './report';
 import { importResearch, joints, metricKey, type ComparisonInput, type Joint } from './session';
 import { VideoPairCompare } from './VideoPairCompare';
@@ -107,7 +109,7 @@ function Results({ report, preview }: { report: Report; preview: boolean }) {
   return <>
     <section><div className="card-head"><h2>角度曲線</h2><div className="compare-legend"><span>前測</span><span>後測</span></div></div>
       <p className="small muted">{preview && '對齊前預覽 · '}{axisNames[alignment.method]} · {angleLabel}</p>
-      <div role="img" aria-label="前測與後測角度曲線，缺失處斷線">
+      <div className="chart" role="img" aria-label="前測與後測角度曲線，缺失處斷線">
         <ResponsiveContainer width="100%" height={230}><LineChart margin={{ top: 12, right: 24, bottom: 4, left: 0 }}>
           <CartesianGrid vertical={false}/><XAxis type="number" dataKey="x" domain={[start, end === start ? start + 0.001 : end]} {...(percent ? { ticks: [0,25,50,75,100], unit: '%' } : {})} allowDataOverflow tickFormatter={v => String(Number(Number(v).toFixed(3)))}/>
           {alignment.event && (alignment.method === 'event' || alignment.method === 'auto-squat') && <ReferenceLine x={50} stroke="var(--muted)" strokeDasharray="2 3" label={{ value: alignment.event!.name, position: 'insideTopRight' }}/>}
@@ -124,7 +126,7 @@ function Results({ report, preview }: { report: Report; preview: boolean }) {
     </div>}</div>
       <table><thead><tr>{['指標','前測','後測','後測 − 前測'].map(h => <th key={h}>{h}</th>)}</tr></thead>
         <tbody>{rows.map(([title, left, right, delta]) => <tr key={title}><th scope="row">{title}</th><td>{left}</td><td>{right}</td><td>{delta}</td></tr>)}</tbody></table>
-      <p className="small muted">{interior ? '膝、髖為關節內角：伸直約 180°，角度越小代表彎得越深；最小角度變化為負值表示後測彎得更深。' : kind === 'flexion' ? '屈曲角越大代表彎曲程度越大。' : ''}ROM 為有效角度的最大值減最小值。預定覆蓋率以有紀錄的取樣時槽除以所選區間的預定時槽；分母無法確認時顯示 unknown。</p>
+      {interior && <p className="small muted">內角越小，彎曲越深。</p>}
       {[...report.warnings,...report.before.warnings.map(w => '前測：' + w),...report.after.warnings.map(w => '後測：' + w)].map(w => <p className="compare-warning" key={w}>{w}</p>)}
       <details className="fold"><summary>量測方法與來源</summary>{(['before','after'] as const).map(role => {
         const { source: s, measurement: m } = report[role];
@@ -134,9 +136,11 @@ function Results({ report, preview }: { report: Report; preview: boolean }) {
   </>;
 }
 
-export const ComparePanel = memo(function ComparePanel({ active, recent, notice, liveKeep }: { active: boolean; recent: ComparisonInput[]; notice: string; liveKeep: LiveKeep }) {
+export const ComparePanel = memo(function ComparePanel({ active, recent, notice, liveKeep, sources, onRecord, advanced, onSwitch }: {
+  active: boolean; recent: ComparisonInput[]; notice: string; liveKeep: LiveKeep; sources: VideoSources;
+  onRecord: (role: Role) => void; advanced: boolean; onSwitch: () => void;
+}) {
   const [repetitions,setRepetitions] = useState({before:1,after:1});
-  const [advanced, setAdvanced] = useState(false);
   const [slots, setSlots] = useState({ before: empty, after: empty });
   const [joint, setJoint] = useState<Joint>('knee'), [side, setSide] = useState<AnatomicalSide>('left');
   const [method, setMethod] = useState<AxisMethod>('relative');
@@ -163,13 +167,13 @@ export const ComparePanel = memo(function ComparePanel({ active, recent, notice,
     }
   }
   return <div className="pre-post" hidden={!active}>
-    <div hidden={advanced}><VideoPairCompare visible={active && !advanced} liveKeep={liveKeep} renderResults={report => <Results report={report} preview={false} />} /></div>
-    <button className="secondary compare-workflow-switch" onClick={()=>setAdvanced(v=>!v)}>
-      {advanced ? '返回影片比較' : '進階：已有量測或研究 JSON'}
+    <div hidden={advanced}><VideoPairCompare visible={active && !advanced} liveKeep={liveKeep} sources={sources} onRecord={onRecord} renderResults={report => <Results report={report} preview={false} />} /></div>
+    <button className="secondary compare-workflow-switch" onClick={onSwitch}>
+      {advanced ? '返回影片比較' : '已有量測或研究 JSON'}
     </button>
     {active && advanced && <><section><div className="card-head"><h2>前後測比較</h2>
       <button disabled={slots.before.loading || slots.after.loading || (!before && !after)} onClick={() => setSlots({ before: slots.after, after: slots.before })}>交換前後測</button></div>
-      <p className="muted">選擇本頁已完成的兩次量測，或分別匯入研究 JSON。可為每次量測指定動作起點與終點。</p>
+      <p className="muted">選取兩段量測或匯入研究 JSON。</p>
       {notice && <p className="compare-warning" role="status">{notice}</p>}
       <div className="compare-pair">{(['before','after'] as const).map(role =>
         <Picker key={role} role={role} slot={slots[role]} recent={recent} automatic={automatic} choice={role === 'before' ? before : after}
@@ -181,7 +185,7 @@ export const ComparePanel = memo(function ComparePanel({ active, recent, notice,
         <label>比較時間軸<select value={method} onChange={e => { const next = e.target.value as AxisMethod; setMethod(next); if (next === 'auto-squat') setJoint('knee'); }}>
           {(Object.keys(axisNames) as AxisMethod[]).map(m => <option key={m} value={m}>{axisNames[m]}</option>)}</select></label>
       </div>
-      {automatic && <p className="small muted">選擇同一人、同側視角的兩次單人深蹲。每片可連續深蹲多次，每次蹲完回站。程式從同側膝角自動找出下降起點、最大屈曲時點與站回；不需手動標記。角度為 2D 觀察值，不代表臨床改善。</p>}
+      {automatic && <p className="small muted">同一人、同側面深蹲，依 2D 膝角對齊。</p>}
       {automatic && report?.squatSet && <div className="compare-measure">{(['before','after'] as const).map(role => <label key={role}>{names[role]}查看哪一次
         <select value={report!.squatSet!.selected[role]} onChange={e=>{const index=Number(e.currentTarget.value);setRepetitions(p=>({...p,[role]:index}));}}>
           {report!.squatSet![role].repetitions.map(r=><option key={r.index} value={r.index}>第 {r.index} 次</option>)}
@@ -199,5 +203,16 @@ export const ComparePanel = memo(function ComparePanel({ active, recent, notice,
       {error && <p role="alert" className="error">{error}</p>}
     </section>
     {report && <Results report={report} preview={preview}/>}</>}
+    {active && <details className="fold usage-guide" key={advanced ? 'data' : 'video'}><summary>使用說明</summary>
+      {advanced ? <p>前、後測可分別使用本頁量測或下載過的單次研究 JSON。請確認側別與角度定義相同，再指定各段的起訖時間。</p> : <>
+        <p>按「錄製前測」或「錄製後測」進入即時鏡頭。開啟整段錄影，站穩等量測開始，完成深蹲後按「停止」。在原片旁指定前測或後測，也可用「本頁錄影」選片。</p>
+        <p>同一分頁可選 {MAX_DURATION_SECONDS / 60} 分鐘、500 MB 內的原片。重整或關閉前，先下載要保留的錄影。</p>
+        <p>首次比較需下載 Heavy。換一支原片時可沿用另一支的量測。「重新分析」會重算兩支。若深蹲途中缺少畫面，請重錄那一支，蹲下前和起身後各站穩片刻。</p>
+        <p>「蹲底對齊」會停在蹲底區間的中間，方便比較同一階段。要找單次最小膝內角，請看表格的「最小角度」。</p>
+        <p>暫停時顯示取樣的 2D 膝內角，站直約 180°。即時鏡頭顯示膝彎曲，站直約 0°。骨架可平滑顯示，匯出與角度讀值使用原取樣。停判時不補值。</p>
+      </>}
+      <p>整組結果比較各自的中位數。區間統計與匯出以所選動作為準，後測減前測為差值。活動範圍（ROM）為有效角度的最大值減最小值。</p>
+      <p>取樣覆蓋率是有紀錄的時槽占預定時槽的比例。無法確定分母時顯示 unknown。</p>
+    </details>}
   </div>;
 });

@@ -37,7 +37,7 @@ export const PELVIC_TIP = '先站直約 1 秒再開始動作；數字是和站�
 /** Experimental card: pelvic tilt change relative to standing (side view, squat). */
 export function PelvicMetric({ point, state, body, onBody }: { point: PelvicPoint | undefined; state: 'ready' | 'loading' | 'error'; body: BodySize; onBody: (b: BodySize) => void }) {
   const value = state === 'ready' ? showTiltChange(point?.changeDeg) : 'N/A';
-  const note = state !== 'ready' ? REASON[state] : point?.changeDeg !== null && point?.changeDeg !== undefined ? '+ = 比站直時更往前傾，− = 往後捲（試驗，僅供參考）' : REASON[point?.reason ?? 'missing-landmark'];
+  const note = state !== 'ready' ? REASON[state] : point?.changeDeg !== null && point?.changeDeg !== undefined ? '＋前傾、− 後捲，僅供參考' : REASON[point?.reason ?? 'missing-landmark'];
   return <Metric name="骨盆前傾變化（相對站直，試驗）" value={value} note={note}>
     <p>{PELVIC_TIP}</p>
     <p>怎麼算：由身體的肩、髖、膝、踝、腳點推估骨盆前方（髂前上棘）與後方（髂後上棘）的位置，算出骨盆前後傾的角度，再減去這段影片中站直時（靠鏡頭側膝彎曲 ≤ 20°）的中位數。只在正側面拍攝時顯示。</p>

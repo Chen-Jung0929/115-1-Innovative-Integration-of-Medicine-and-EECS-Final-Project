@@ -82,6 +82,17 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
   const detected: SquatEvents[] = [];
   let skipped = 0;
   let skippedCompound = false;
+  let firstIssue: string | undefined;
+  // Explain only the observed edge of the continuous run. A gap does not establish
+  // why tracking stopped, or whether the person actually finished the movement.
+  function boundaryIssue(t: number, edge: 'start' | 'end') {
+    const start = edge === 'start';
+    const interrupted = start ? t > samples[0]!.sourceTimeMs : t < samples[samples.length - 1]!.sourceTimeMs;
+    const i = samples.findIndex(point => point.sourceTimeMs === t);
+    const gap = interrupted && samples[start ? i : i + 1]?.gapBefore;
+    const where = interrupted ? `${(t / 1000).toFixed(2)} 秒附近量測中斷${gap ? '（取樣缺口）' : ''}，` : '';
+    return where + (start ? '未確認下蹲前的站姿。' : '未確認起身後站穩。');
+  }
   for (const points of curves) {
     // Each contiguous interval above the top band is a potential squat excursion.
     for (let i = 0; i < points.length;) {
@@ -111,6 +122,7 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
       const start = from - 1, end = i;
       if (compound) { skippedCompound = true; skip('no-return', '兩次下蹲之間沒有看到站直，無法分開計次'); continue; }
       if (start < 0 || end >= points.length) {
+        firstIssue ??= start < 0 ? boundaryIssue(points[0]!.t, 'start') : boundaryIssue(points[points.length - 1]!.t, 'end');
         skip('cut-off', start < 0 ? '下蹲開始前追蹤中斷或影片剛開始，看不到起始站姿' : '站回之前追蹤中斷或影片結束，看不到站回');
         continue;
       }
@@ -119,9 +131,11 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
       while (after+1 < points.length && points[after+1]!.flex <= top) after++;
       // Boundary holds establish a visible start/return. Between reps an observed top
       // turnaround is enough; do not require a pause after every rep.
-      if ((before === 0 && points[start]!.t - points[before]!.t < p.minStandMs) ||
-          (after === points.length-1 && points[after]!.t - points[end]!.t < p.minStandMs)) {
-        skip('short-stand', `${before === 0 && points[start]!.t - points[before]!.t < p.minStandMs ? '開始前' : '站回後'}站直不到 ${p.minStandMs / 1000} 秒就中斷，無法確認是完整一次`);
+      const shortStart = before === 0 && points[start]!.t - points[before]!.t < p.minStandMs;
+      const shortEnd = after === points.length-1 && points[after]!.t - points[end]!.t < p.minStandMs;
+      if (shortStart || shortEnd) {
+        firstIssue ??= shortStart ? boundaryIssue(points[before]!.t, 'start') : boundaryIssue(points[after]!.t, 'end');
+        skip('short-stand', `${shortStart ? '開始前' : '站回後'}站直不到 ${p.minStandMs / 1000} 秒就中斷，無法確認是完整一次`);
         continue;
       }
       // Center one contiguous near-maximum plateau, never bridge a later separate peak.
@@ -130,6 +144,7 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
       while (lo > from && points[lo-1]!.flex >= cut) lo--;
       while (hi+1 < end && points[hi+1]!.flex >= cut) hi++;
       if (points.slice(from, lo).some(v => v.flex >= cut) || points.slice(hi+1, end).some(v => v.flex >= cut)) {
+        firstIssue ??= `${(points[peak]!.t / 1000).toFixed(2)} 秒附近有多個蹲底候選，無法對齊。`;
         skip('unclear-bottom', '蹲到最低時膝角有兩個接近的最低點，無法決定哪一個是最低點'); continue;
       }
       const mid = (points[lo]!.t + points[hi]!.t) / 2;
@@ -138,6 +153,7 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
       const startMs = points[start]!.t, bottomMs = points[center]!.t, endMs = points[end]!.t;
       const down = bottomMs - startMs, up = endMs - bottomMs;
       if ([down, up].some(d => d < p.minPhaseMs || d > p.maxPhaseMs)) {
+        firstIssue ??= `${(bottomMs / 1000).toFixed(2)} 秒附近的下蹲或起身時間超出對齊範圍。`;
         skip('phase-duration', `下蹲 ${sec(down)} 秒、起身 ${sec(up)} 秒，需介於 ${p.minPhaseMs / 1000}–${p.maxPhaseMs / 1000} 秒`); continue;
       }
       detected.push({ startMs, bottomMs, endMs });
@@ -146,6 +162,6 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
   excluded.sort((a, b) => a.startMs - b.startMs);
   if (detected.length) return { repetitions:detected, skippedSegments:skipped, excluded };
   if (skippedCompound) return no('深蹲之間未確認站回，無法分開計次。', skipped, excluded);
-  if (skipped) return no('有追蹤缺口、起訖站姿不足、最低點不明確或下蹲／起身時間不在範圍內，無法辨識出完整深蹲。', skipped, excluded);
-  return no('未從膝角找到完整的下降與站回；請確認取景、側別與影片範圍。', 0, excluded);
+  if (firstIssue) return no(firstIssue, skipped, excluded);
+  return no('未找到完整下蹲與站回，請確認取景和側別。', 0, excluded);
 }

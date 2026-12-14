@@ -3,6 +3,8 @@ import { durationLabel, remainingSeconds } from './analysisTiming';
 
 it('uses observed per-frame speed for this sampling phase only', () => {
   expect(remainingSeconds([{at:20000,done:10},{at:22000,done:20}],60,22500)).toBe(8);
+  expect(durationLabel(0)).toBe('0 秒');
+  expect(durationLabel(.2)).toBe('不到 1 秒');
   expect(durationLabel(70.8)).toBe('1 分 10 秒');
 });
 

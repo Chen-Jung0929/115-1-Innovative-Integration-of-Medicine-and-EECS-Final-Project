@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { keepWithinBudget, LivePanel, liveStatus, perfText, waitStatus, type CameraRecording } from './LivePanel';
+import { createLiveKeep, keepWithinBudget, LivePanel, liveStatus, perfText, waitStatus, type CameraRecording } from './LivePanel';
 import { createPerformanceRecorder } from '../motion/livePerformance';
+import { availableForComparison } from '../compare/useVideoSources';
+import { MAX_VIDEO_BYTES } from '../input/video';
+import { MAX_DURATION_SECONDS } from '../domain/analysis';
 import { makeSample } from '../test/fixtures';
 describe('live camera panel', () => {
   it('starts with the camera off and states that frames stay on the device', () => {
@@ -30,6 +33,28 @@ describe('live camera panel', () => {
     r.frame(0, 1); r.frame(1000, 31); r.sample(0, 25, 50, 'presentation-callback');
     const text = perfText(r.summary());
     expect(text).toContain('（估計）'); expect(text).toContain('掉幀 29'); expect(text).toContain('推論中位數 25 ms');
+  });
+  it('offers only finished originals within both comparison limits, never a skeleton substitute', () => {
+    const blob = new Blob(['synthetic'], { type: 'video/webm' });
+    const full: CameraRecording = { id: 'first', startedAt: 10, endedAt: 10 + MAX_DURATION_SECONDS * 1000,
+      raw: blob, skeleton: blob, status: 'done' };
+    expect(availableForComparison(full)).toBe(true);
+    const oversized = new Blob(['test']);
+    Object.defineProperty(oversized, 'size', { value: MAX_VIDEO_BYTES + 1 });
+    const excluded: Partial<CameraRecording>[] = [
+      { status: 'recording' }, { status: 'processing' }, { raw: null }, { raw: new Blob() },
+      { endedAt: null }, { endedAt: full.endedAt! + 1 }, { raw: oversized },
+    ];
+    for (const patch of excluded) expect(availableForComparison({ ...full, ...patch })).toBe(false);
+    const keep = createLiveKeep();
+    const view = () => renderToStaticMarkup(<LivePanel model={null} side="both" onSide={() => {}}
+      disabled={false} keep={keep} onCompare={() => {}} />);
+    keep.setRecordings([{ ...full, raw: null }]);
+    expect(view()).toContain('沒有可用原片');
+    expect(view()).not.toContain('>設為前測</button>');
+    keep.setRecordings([full]);
+    expect(view()).toContain('>設為前測</button>');
+    expect(view()).toContain('>設為後測</button>');
   });
   it('releases the oldest finished recordings over the memory budget, never the newest or one still in progress', () => {
     const rec = (id: string, mb: number, status: CameraRecording['status'] = 'done'): CameraRecording =>

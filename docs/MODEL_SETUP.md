@@ -18,13 +18,18 @@
   https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task
 - 第 29 輪以前的預設：Lite（5,777,746 bytes，SHA-256 `59929e1d…690d574a`），只用於重現舊結果（以本機 .task 選取）。
 
-順序（每種模型各自快取）：明確選取本機 File（兩種輸入都用它）→ 本站 BASE_URL + models/pose_landmarker_{heavy|full}.task →
-固定版本的 Google 官方 URL。啟動分析才讀取模型，影片與鏡頭皆預設允許下載。
-404 或 SPA 的 HTML fallback 判為不存在；403／其他部署錯誤不偷偷 fallback。
-檔案限 50 MB；讀取內容計算 SHA-256 並記錄於每次 session。hash 表示內容識別，
-不是預先簽署的可信驗證。取得與使用者自行提供模型時須自行核對官方來源。
+單片和即時鏡頭先採用使用者指定的本機模型。前後測固定使用內建 Heavy。啟動分析後才讀取模型。需下載時，先讀同站模型，只有 404 或回傳 HTML 代表缺檔、且允許外部下載時才會連線至 Google 固定版本。403、其他部署錯誤與 Pages 版 Heavy 內容不符都會報錯。檔案限 50 MB。分析結果記錄模型來源及 SHA-256，自選檔案請另外確認官方來源。
 
 同一頁重用最近使用的模型內容、SHA-256 及 WASM 檔案設定。每個獨立輸入使用新的 VIDEO 追蹤實例，避免沿用前一段的人物與時間戳。模型二進位檔不入版控。
+
+瀏覽器的 Cache Storage 僅保存完整的官方 Heavy v1。每次存入及取出都核對 30,664,242 bytes 和 SHA-256 `64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b`。不存自選檔、影片、點位或量測資料。沒有儲存權限或快取損壞時可重新下載。
+
+- GitHub Pages 在正式建置設定 `VITE_PAGES_HEAVY=1`。啟動時先查版本化的同站模型網址。允許外部模型時也會查先前以 Google 官方網址保存的同版權重，命中後保留原本來源資訊，無須再下載。若兩者均未命中，才由同站下載。
+- 一般自架建置不設定這個變數，仍先讀本站檔案。只有本站缺檔且允許外部下載才會查 Google 版本的快取。
+
+Heavy 背景分析以 [Mediabunny 1.66.7](https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.7.tgz) 讀取本機檔案與呈現時間，將瀏覽器解碼的影格直接送入 MediaPipe。動態載入的 Worker 沿用網站連線限制。兩片可共用一份同站 WASM 位元組，分別建立推論實例。建置時複製套件原附的 MPL-2.0 條款，隨站提供 [來源說明](../public/licenses/NOTICE.txt) 及 `licenses/mediabunny-MPL-2.0.txt`。
+
+第 50 輪將前後測的同站 WASM 準備方式套用到單片內建 Heavy。僅選檔或切換模式不會開始下載。按下分析且瀏覽器支援背景解碼時，可一邊準備執行檔一邊核對影片與取得權重。兩項工作可能重疊，`modelPreparationMs` 僅計模型讀取，請以完整操作的實測耗時評估等待。取消或分析失敗會中止尚未完成的請求。
 
 ## Deployment and privacy
 
@@ -32,9 +37,11 @@
 模型與 WASM 同站點時不需外部連線。未啟用 service worker，不保證關閉伺服器後仍能開啟網站。
 「離線」是本地檔案分析，非 PWA 離線安裝承諾。自動下載只傳模型 GET，
 不傳影片、landmarks 或量測值。頁面的 connect-src 限制外部連線至固定的三個模型網址（Heavy、Full、Lite），阻擋套件內建的紀錄端點。
-GitHub Pages 的建置流程下載固定版本 Full，核對 SHA-256 後加入 `dist/models`。瀏覽器首次開鏡頭時直接向同一個站點取得 Full 和 WASM。同站 Full 最多等待 60 秒，模型網址帶版本查詢值以避開之前缺檔的快取。第一次開鏡頭仍需要連上 GitHub Pages。
+GitHub Pages 建置時取得指定版本的 Full 和 Heavy，逐一核對 SHA-256 後加入 `dist/models`，兩者皆使用版本化網址。第一次開啟鏡頭或分析影片仍需要能連線到 GitHub Pages。部署前後各用新瀏覽器環境封鎖 Google，核對 Full 可開啟模擬鏡頭、Heavy 可完成單片及再次讀取快取。
 
-隨站提供未修改的 Full 模型，依據 [MediaPipe 維護者對該版本 Apache-2.0 授權的確認](https://github.com/google-ai-edge/mediapipe/issues/6306)。模型資產只進部署產物。授權與來源資訊隨網站發布在 [models 目錄](../public/models/NOTICE-Full.md)。其他模型如需隨自架站發布，先確認該檔案的再分發條款。
+Full、Pages 內建 Heavy 與 Google 官方下載的逾時條件為連續 60 秒無回應。自架站的 Heavy／Lite 探測維持 15 秒。回應開始及每次收到非空資料都重設等待時間。畫面顯示實收容量。中途取消、逾時或大小超限均不快取片段。WASM 與模型分別計時。
+
+模型二進位檔只進部署產物。Full 的來源與授權見 [Full 公告](../public/models/NOTICE-Full.md)。[Google AI Edge](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker) 連結的 [Heavy 模型卡](https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Heavy) 明列 Apache-2.0 及第 1 版檔案來源。[Heavy 公告](../public/models/NOTICE-Heavy.md) 附固定版本、檔案雜湊及授權文字。
 
 ## 0.3.0 follow-up（2026-11-17）
 

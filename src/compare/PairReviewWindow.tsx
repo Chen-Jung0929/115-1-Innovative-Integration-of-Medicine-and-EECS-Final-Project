@@ -22,7 +22,7 @@ export function PairReviewWindow({ ready, visible, children }: {ready:boolean;vi
     }}>
     {ready && <div className="pair-window-toolbar">
       <button ref={toggle} className="secondary" onClick={()=>setExpanded(v=>!v)} aria-expanded={active}>{active?'退出放大':'放大對照'}</button>
-      <span className="small muted">{active?'保留骨架與共同進度；可按 Esc 退出。':'放大時會保留兩邊骨架。'}</span>
+      {active && <span className="small muted">Esc 退出</span>}
     </div>}
     {children}
   </div>;

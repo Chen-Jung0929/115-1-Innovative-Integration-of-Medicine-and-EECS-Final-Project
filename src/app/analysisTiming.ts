@@ -12,6 +12,7 @@ export function remainingSeconds(marks: readonly ProgressMark[], total: number, 
 }
 
 export function durationLabel(seconds: number): string {
+  if (seconds > 0 && seconds < 1) return '不到 1 秒';
   const s = Math.max(0, Math.floor(seconds));
   const m = Math.floor(s / 60);
   return m ? `${m} 分 ${s % 60} 秒` : `${s} 秒`;

@@ -40,7 +40,7 @@ test('live camera starts hands-free, ends a segment on a second person, restarts
   expect((await download).suggestedFilename()).toMatch(/^knee-live-.*\.csv$/);
   // One recording from opening to closing the camera, on this device only: raw picture and a skeleton copy.
   await expect(page.getByText(/開始 · \d+ 秒/)).toBeVisible({ timeout: 10000 });
-  for (const [name, pattern] of [['下載整段影片（原始畫面）', /^video-live-[0-9T-]+Z\.(webm|mp4)$/], ['下載整段影片（含骨架）', /^video-live-.*-skeleton\.(webm|mp4)$/]] as const) {
+  for (const [name, pattern] of [['下載原片', /^video-live-[0-9T-]+Z\.(webm|mp4)$/], ['下載含骨架', /^video-live-.*-skeleton\.(webm|mp4)$/]] as const) {
     const button = page.getByRole('button', { name, exact: true });
     await expect(button).toBeVisible({ timeout: 10000 });
     const video = page.waitForEvent('download');
@@ -66,7 +66,7 @@ test('live camera starts hands-free, ends a segment on a second person, restarts
   await page.getByLabel('選擇量測段').selectOption({ index: 0 });
   await page.getByRole('button', { name: '看原始畫面', exact: true }).click();
   await expect(page.getByRole('button', { name: '看原始畫面', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: '用完整分析畫面看整段', exact: true }).click();
+  await page.getByRole('button', { name: '單片分析', exact: true }).click();
   await expect(page.getByText('影片檔：MP4、MOV（iPhone）、M4V、WebM（最多 500 MB、10 分鐘）')).toBeVisible();
   await expect(page.getByText(/^video-live-.*\.mp4 · /)).toBeVisible({ timeout: 15000 });
   await expect(page.getByRole('status').filter({ hasText: /分析完成/ })).toBeVisible({ timeout: 60000 });
@@ -74,7 +74,7 @@ test('live camera starts hands-free, ends a segment on a second person, restarts
   // Saved live segments survive the trip to the upload view.
   await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
   await expect(page.getByLabel('選擇量測段')).toBeVisible();
-  await expect(page.getByRole('button', { name: '下載整段影片（原始畫面）', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '下載原片', exact: true })).toBeVisible();
   // Leaving the camera page in the middle of a segment saves that segment instead of dropping it.
   const before = await page.getByLabel('選擇量測段').locator('option').count();
   const beforeVideo = page.getByLabel('前測本頁錄影');
@@ -105,9 +105,9 @@ test('live camera starts hands-free, ends a segment on a second person, restarts
   await expect(page.getByText(/本次處理兩支影片共用時/)).toBeVisible();
   await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
   await expect(page.getByLabel('選擇量測段').locator('option')).toHaveCount(before + 1);
-  await expect(page.getByRole('button', { name: '下載整段影片（含骨架）', exact: true })).toHaveCount(2, { timeout: 10000 }); // a second recording, finished after the remount
+  await expect(page.getByRole('button', { name: '下載含骨架', exact: true })).toHaveCount(2, { timeout: 10000 }); // a second recording, finished after the remount
   await page.getByRole('button', { name: '前後測比較' }).click();
-  await page.getByRole('button', {name:'進階：已有量測或研究 JSON'}).click();
+  await page.getByRole('button', {name:'已有量測或研究 JSON'}).click();
   const beforeSource = page.getByLabel('前測本頁量測');
   const cameras = beforeSource.locator('option').filter({ hasText: '鏡頭片段' });
   expect(await cameras.count()).toBeGreaterThanOrEqual(2);
@@ -129,6 +129,44 @@ test('camera downloads only on start and retries a failed model request', async 
   await page.getByRole('button', { name: '重試開啟鏡頭' }).click();
   await expect(page.getByRole('alert')).toHaveText('模型載入失敗，請確認網路後重試');
   expect(requests).toBe(2);
+});
+
+test('cancelling engine startup keeps the camera off and a late engine cannot replace a retry', async ({ page }) => {
+  await page.route('**/src/pose/mediapipe.ts', route => route.fulfill({ contentType: 'application/javascript', body: `
+    export const MODEL_URL='https://example.invalid/synthetic', LIVE_MODEL_URL=MODEL_URL;
+    export const MODEL_VERSION='synthetic', MODEL_LOAD_ERROR='模型載入失敗，請確認網路後重試';
+    export async function modelBytes(){return {bytes:new Uint8Array([1]),hash:'synthetic',id:'synthetic'};}
+    let attempts=0;
+    export async function createPoseEngine(){
+      const n=++attempts;
+      if(n===1)await new Promise(resolve=>window.addEventListener('release-engine',resolve,{once:true}));
+      return {close(){document.body.dataset.closedEngine=String(n);},detect(){return [];}};
+    }` }));
+  await page.goto('/');
+  const opens = await page.evaluateHandle(() => {
+    const counter = { calls: 0 };
+    const devices = navigator.mediaDevices;
+    const open = devices.getUserMedia.bind(devices);
+    devices.getUserMedia = constraints => { counter.calls++; return open(constraints); };
+    return counter;
+  });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('即時鏡頭').click();
+  await button('開啟鏡頭').click();
+  await expect(page.getByText('啟動姿態辨識…', { exact: true })).toBeVisible();
+  await button('取消準備').click();
+  expect(await opens.jsonValue()).toEqual({ calls: 0 });
+  await button('開啟鏡頭').click();
+  await expect(button('停止')).toBeVisible();
+  const track = await page.getByLabel('即時鏡頭畫面').evaluateHandle((v: HTMLVideoElement) =>
+    (v.srcObject as MediaStream).getVideoTracks()[0]);
+  await page.evaluate(() => window.dispatchEvent(new Event('release-engine')));
+  await expect(page.locator('body')).toHaveAttribute('data-closed-engine', '1');
+  expect(await track.evaluate(t => t.readyState)).toBe('live');
+  expect(await opens.jsonValue()).toEqual({ calls: 1 });
+  await button('停止').click();
+  expect(await track.evaluate(t => t.readyState)).toBe('ended');
+  await expect(page.locator('body')).toHaveAttribute('data-closed-engine', '2');
 });
 
 // iPadOS reports itself as a Mac, and some tablets ignore an ideal facingMode and always return the front camera.

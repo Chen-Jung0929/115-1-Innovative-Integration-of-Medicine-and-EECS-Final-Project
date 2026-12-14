@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { angleModelVariant } from './studentAsset';
+import { angleModelVariant, pelvisModelVariant } from './studentAsset';
 
 describe('angle model follows the session pose model (ADR-115)', () => {
   it('picks by the official SHA-256 first', () => {
@@ -15,5 +15,14 @@ describe('angle model follows the session pose model (ADR-115)', () => {
     expect(angleModelVariant({ assetId: '/models/pose_landmarker_lite.task', assetSha256: 'ab' })).toBeNull();
     expect(angleModelVariant({ assetId: 'local.task', assetSha256: 'ab' })).toBeNull();
     expect(angleModelVariant(undefined)).toBeNull();
+  });
+});
+
+describe('pelvis point model follows the session pose model too (ADR-120)', () => {
+  it('Heavy → Heavy-trained file; Full, Lite, unknown or no model → the Full-trained file (web default)', () => {
+    expect(pelvisModelVariant({ assetSha256: '64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b' })).toBe('heavy');
+    expect(pelvisModelVariant({ assetSha256: '5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1' })).toBe('full');
+    expect(pelvisModelVariant({ assetId: '/models/pose_landmarker_lite.task' })).toBe('full');
+    expect(pelvisModelVariant(undefined)).toBe('full');
   });
 });

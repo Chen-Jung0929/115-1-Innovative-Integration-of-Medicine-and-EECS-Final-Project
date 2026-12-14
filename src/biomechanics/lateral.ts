@@ -9,7 +9,8 @@ import { sourcePoints, type Point } from './knee';
  */
 export const LATERAL_POLICY = {
   version: 'squat-lateral-image-v1',
-  viewDefinition: 'view-shoulder-width-over-torso-v1',
+  /** ADR-119: side by the 2D shoulder/torso ratio; frontal vs oblique by the world shoulder turn (was view-shoulder-width-over-torso-v1). */
+  viewDefinition: 'view-ratio-side-world-shoulder-yaw-frontal-v1',
   kneeForwardDefinition: 'knee-ahead-of-toe-plumb-shank-length-v1',
   trunkLeanDefinition: 'trunk-forward-lean-near-side-image-vertical-v1',
   tibiaLeanDefinition: 'shank-forward-lean-near-side-image-vertical-v1',
@@ -18,6 +19,12 @@ export const LATERAL_POLICY = {
   frontalMinRatio: 0.55,
   /** At or below this = side view (body turned roughly 70° or more). */
   sideMaxRatio: 0.3,
+  /**
+   * ADR-119: between side and frontal, the shoulder line's turn away from the image plane in MediaPipe world points
+   * (degrees) decides frontal vs oblique when world points exist: below this = frontal. The image ratio alone called
+   * many ±45° clips frontal (ratio ≈ 0.50–0.59 at 45°, frontal ≈ 0.64–0.79). Without world points the ratio rule stays.
+   */
+  frontalMaxYawDeg: 20,
 } as const;
 
 export type ViewKind = 'frontal' | 'side' | 'oblique';
@@ -45,10 +52,25 @@ export function viewRatio(landmarks: readonly Landmark[], width: number, height:
   return Math.abs(ls.x - rs.x) / torso;
 }
 
+/**
+ * How far the shoulder line is turned toward/away from the camera, from MediaPipe world points (0° = facing the
+ * camera or its back, 90° = side-on); null without finite world shoulders. World depth is an estimate, not calibrated.
+ */
+export function shoulderYawDeg(landmarks: readonly Landmark[]): number | null {
+  const l = landmarks[11]?.world, r = landmarks[12]?.world;
+  if (!l || !r || ![...l, ...r].every(Number.isFinite)) return null;
+  const dx = Math.abs(r[0] - l[0]), dz = Math.abs(r[2] - l[2]);
+  if (!(dx + dz > 1e-6)) return null;
+  return Math.atan2(dz, dx) * DEG;
+}
+
 export function classifyView(landmarks: readonly Landmark[], width: number, height: number): ViewKind | null {
   const ratio = viewRatio(landmarks, width, height);
   if (ratio === null) return null;
-  return ratio >= LATERAL_POLICY.frontalMinRatio ? 'frontal' : ratio <= LATERAL_POLICY.sideMaxRatio ? 'side' : 'oblique';
+  if (ratio <= LATERAL_POLICY.sideMaxRatio) return 'side';
+  const yaw = shoulderYawDeg(landmarks);
+  if (yaw !== null) return yaw < LATERAL_POLICY.frontalMaxYawDeg ? 'frontal' : 'oblique';
+  return ratio >= LATERAL_POLICY.frontalMinRatio ? 'frontal' : 'oblique';
 }
 
 /** The side nearer the camera: higher mean visibility over shoulder/hip/knee/ankle/heel/toe. */

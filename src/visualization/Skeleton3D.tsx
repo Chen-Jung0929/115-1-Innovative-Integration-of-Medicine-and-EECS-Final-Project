@@ -163,11 +163,11 @@ export function Skeleton3D({ sample, points: rawPoints, note, pitchText, upright
       {!usable || (hasWorld && !points) ? <p className="skeleton3d-empty">這一格沒有可用的骨架</p> : !hasWorld ? <p className="skeleton3d-empty">這次分析沒有 3D 點，請重新分析</p> : null}
     </div>
     {children}
-    {pitchText && <p className="muted small">{pitchText}，已用來把骨架轉正。</p>}
-    {supportDeg !== null && supportDeg !== undefined && <p className="muted small">身體有部分穿到地板下（趴、躺的動作常見），已把整段骨架轉 {Math.round(supportDeg)}° 讓身體不穿過地板；角度數字不受影響。</p>}
-    {uprightDeg !== null && uprightDeg !== undefined && <p className="muted small">已用站直的畫面把骨架轉正（修正 {Math.round(uprightDeg)}°），角度數字不受影響。如果個案站直時本來就駝背或前傾，這裡會被畫成直立。</p>}
-    {farSide && <p className="muted small">這段是從側面拍的，{farSide === 'left' ? '左' : '右'}腳和{farSide === 'left' ? '左' : '右'}手被身體擋住，位置多半是模型猜的（常常不準），所以畫成半透明，腿長也改成和靠近鏡頭那隻腳一樣（只改長度、不改彎曲角度）；它的膝角只供參考，請看靠近鏡頭那一側。</p>}
+    {pitchText && <p className="muted small">{pitchText} · 已校正顯示方向</p>}
+    {supportDeg != null && <p className="muted small">地面校正 {Math.round(supportDeg)}°，量測角度不變。</p>}
+    {uprightDeg != null && <p className="muted small">依站姿轉正 {Math.round(uprightDeg)}°，可能掩蓋原有前傾。</p>}
+    {farSide && <p className="muted small">{farSide === 'left' ? '左' : '右'}側受遮擋，請看靠近鏡頭的一側。</p>}
     {note && <p className="muted small">{note}</p>}
-    <p className="muted small">拖曳可旋轉。藍色 = 個案左側、橘色 = 右側。骨頭模型取自 OpenSim（只用來顯示，長度依個案縮放）。骨架的左右上下位置跟著影片，前後深度是模型估計的，腳踩在地板格線上；要做站直校正，請在開始或結束時站穩約 1 秒。{pitchText || (uprightDeg !== null && uprightDeg !== undefined) ? '' : '沒有鏡頭俯角時，手機若上下傾斜，整副骨架會跟著前後傾。'}僅供參考。</p>
+    <p className="muted small">拖曳旋轉 · 藍左、橘右 · 深度為估計值</p>
   </div>;
 }
