@@ -47,11 +47,17 @@ export function trackFacing(stream: MediaStream): Facing | null {
 }
 
 /** Opens the requested direction; if the browser returned the other direction, retries with an explicit camera. */
-async function requestStream(facing: Facing): Promise<MediaStream> {
+async function requestStream(facing: Facing, signal: AbortSignal): Promise<MediaStream> {
+  signal.throwIfAborted();
   const first = await navigator.mediaDevices.getUserMedia(cameraConstraints(facing));
+  if (signal.aborted) return first; // openCamera releases a grant that arrived after cancellation.
   const got = trackFacing(first);
   if (got === facing) return first;
+  const discard = () => stopCamera(first, null);
+  signal.addEventListener('abort', discard, { once: true });
   const cameras = await listCameras().catch(() => []);
+  signal.removeEventListener('abort', discard);
+  signal.throwIfAborted();
   if (cameras.length < 2) return first; // Only one camera (most laptops): use it whatever its direction.
   const currentId = first.getVideoTracks()[0]?.getSettings?.().deviceId;
   // Direction unknown and labels unknown: keep the browser's choice rather than guess.
@@ -60,7 +66,7 @@ async function requestStream(facing: Facing): Promise<MediaStream> {
   if (!pick || pick.deviceId === currentId) return first;
   first.getTracks().forEach(track => track.stop()); // Many tablets cannot open two cameras at once.
   try { return await navigator.mediaDevices.getUserMedia(cameraConstraints(facing, pick.deviceId)); }
-  catch { return navigator.mediaDevices.getUserMedia(cameraConstraints(facing)); }
+  catch { signal.throwIfAborted(); return navigator.mediaDevices.getUserMedia(cameraConstraints(facing)); }
 }
 
 /** Returns a Traditional Chinese reason when this page cannot use a camera, otherwise null. */
@@ -82,20 +88,38 @@ export function cameraErrorMessage(error: unknown): string {
 }
 
 export async function openCamera(video: HTMLVideoElement, facing: Facing, signal: AbortSignal): Promise<MediaStream> {
-  const stream = await requestStream(facing);
+  const stream = await requestStream(facing, signal);
+  // Late grants and play errors must never detach a newer attempt from the same video.
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    stopCamera(stream, video.srcObject === stream ? video : null);
+  };
+  signal.addEventListener('abort', release, { once: true });
   try {
     signal.throwIfAborted();
     video.muted = true; video.playsInline = true; video.srcObject = stream;
     await video.play();
+    signal.throwIfAborted();
     if (!video.videoWidth || !video.videoHeight) {
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('鏡頭沒有回傳畫面，請重試。')), 5000);
-        video.addEventListener('loadeddata', () => { clearTimeout(timer); resolve(); }, { once: true });
+        const cleanup = () => {
+          clearTimeout(timer);
+          video.removeEventListener('loadeddata', loaded);
+          signal.removeEventListener('abort', abort);
+        };
+        const loaded = () => { cleanup(); resolve(); };
+        const abort = () => { cleanup(); reject(signal.reason); };
+        const timer = setTimeout(() => { cleanup(); reject(new Error('鏡頭沒有回傳畫面，請重試。')); }, 5000);
+        video.addEventListener('loadeddata', loaded, { once: true });
+        signal.addEventListener('abort', abort, { once: true });
       });
     }
     signal.throwIfAborted();
     return stream;
-  } catch (e) { stopCamera(stream, video); throw e; }
+  } catch (e) { release(); throw e; }
+  finally { signal.removeEventListener('abort', release); }
 }
 
 /** The device id of the camera a stream came from ('' when the browser does not say). */

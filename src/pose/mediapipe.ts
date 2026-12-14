@@ -1,5 +1,6 @@
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
 import type { Landmark } from '../domain/analysis';
+import { downloadModel, MAX_MODEL_BYTES, modelDownloadProgress } from './modelDownload';
 import pkg from '../../package.json';
 /**
  * Google Pose Landmarker variants (float16, version 1). ADR-100: uploaded-video analysis uses Heavy
@@ -53,14 +54,16 @@ export async function createPoseEngine(bytes: Uint8Array, numPoses = 1): Promise
     }));
   }, close: () => pose.close() };
 }
-export async function modelBytes(file: File | null, signal: AbortSignal, allowOfficialDownload = true, variant: ModelVariant = VIDEO_MODEL_VARIANT): Promise<ModelAsset> {
+export async function modelBytes(file: File | null, signal: AbortSignal, allowOfficialDownload = true, variant: ModelVariant = VIDEO_MODEL_VARIANT, onProgress?: (message: string) => void): Promise<ModelAsset> {
   signal.throwIfAborted();
   const cached = cachedModels.get(variant);
   if (cached?.file === file && (allowOfficialDownload || cached.asset.id !== MODEL_URLS[variant])) {
     return cached.asset;
   }
   try {
-    const asset = await readModel(file, signal, allowOfficialDownload, variant);
+    const label = variant === 'full' ? 'Full' : variant === 'heavy' ? 'Heavy' : 'Lite';
+    const asset = await readModel(file, signal, allowOfficialDownload, variant,
+      onProgress && modelDownloadProgress(label, onProgress));
     signal.throwIfAborted();
     cachedModels.set(variant, { file, asset });
     return asset;
@@ -70,29 +73,24 @@ export async function modelBytes(file: File | null, signal: AbortSignal, allowOf
   }
 }
 
-async function readModel(file: File | null, signal: AbortSignal, allowOfficialDownload: boolean, variant: ModelVariant): Promise<ModelAsset> {
+async function readModel(file: File | null, signal: AbortSignal, allowOfficialDownload: boolean, variant: ModelVariant, onBytes?: (received: number) => void): Promise<ModelAsset> {
   let buffer: ArrayBuffer;
   let id = 'local-task-file';
   if (file) {
-    if (!file.size || file.size > 50 * 1024 * 1024) throw new Error('模型檔須介於 1 byte 與 50 MB。');
+    if (!file.size || file.size > MAX_MODEL_BYTES) throw new Error('模型檔須介於 1 byte 與 50 MB。');
     buffer = await file.arrayBuffer();
   } else {
-    const projectTimeoutMs = variant === 'full' ? 60_000 : 15_000;
-    const response = await fetch(PROJECT_MODEL_URLS[variant], { signal: AbortSignal.any([signal, AbortSignal.timeout(projectTimeoutMs)]) });
-    // SPA servers often return index.html with HTTP 200 for a missing public asset.
-    const missing = response.status === 404 || (response.ok && response.headers.get('content-type')?.includes('text/html'));
-    if (missing) {
-      if (!allowOfficialDownload) throw new Error(MODEL_LOAD_ERROR);
-      const official = await fetch(MODEL_URLS[variant], { signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]) });
-      if (!official.ok) throw new Error(`官方模型下載失敗（${official.status}），請改選本機 .task 模型。`);
-      buffer = await official.arrayBuffer(); id = MODEL_URLS[variant];
-    } else {
-      if (!response.ok) throw new Error(`專案本機模型無法讀取（${response.status}）。請檢查 public/models 與靜態檔部署設定。`);
-      buffer = await response.arrayBuffer(); id = PROJECT_MODEL_URLS[variant];
+    id = PROJECT_MODEL_URLS[variant];
+    let data = await downloadModel(id, signal, variant === 'full' ? 60_000 : 15_000, onBytes);
+    if (data === null && allowOfficialDownload) {
+      id = MODEL_URLS[variant];
+      data = await downloadModel(id, signal, 60_000, onBytes);
     }
+    if (!data) throw new Error(MODEL_LOAD_ERROR);
+    buffer = data;
   }
   signal.throwIfAborted();
-  if (!buffer.byteLength || buffer.byteLength > 50 * 1024 * 1024) throw new Error('模型檔須介於 1 byte 與 50 MB，請確認下載的是官方 .task 檔。');
+  if (!buffer.byteLength || buffer.byteLength > MAX_MODEL_BYTES) throw new Error('模型檔須介於 1 byte 與 50 MB，請確認下載的是官方 .task 檔。');
   const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buffer))].map(b => b.toString(16).padStart(2, '0')).join('');
   return { bytes: new Uint8Array(buffer), hash, id };
 }

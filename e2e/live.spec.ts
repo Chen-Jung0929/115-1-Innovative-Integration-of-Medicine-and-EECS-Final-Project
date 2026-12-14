@@ -131,6 +131,44 @@ test('camera downloads only on start and retries a failed model request', async 
   expect(requests).toBe(2);
 });
 
+test('cancelling engine startup keeps the camera off and a late engine cannot replace a retry', async ({ page }) => {
+  await page.route('**/src/pose/mediapipe.ts', route => route.fulfill({ contentType: 'application/javascript', body: `
+    export const MODEL_URL='https://example.invalid/synthetic', LIVE_MODEL_URL=MODEL_URL;
+    export const MODEL_VERSION='synthetic', MODEL_LOAD_ERROR='模型載入失敗，請確認網路後重試';
+    export async function modelBytes(){return {bytes:new Uint8Array([1]),hash:'synthetic',id:'synthetic'};}
+    let attempts=0;
+    export async function createPoseEngine(){
+      const n=++attempts;
+      if(n===1)await new Promise(resolve=>window.addEventListener('release-engine',resolve,{once:true}));
+      return {close(){document.body.dataset.closedEngine=String(n);},detect(){return [];}};
+    }` }));
+  await page.goto('/');
+  const opens = await page.evaluateHandle(() => {
+    const counter = { calls: 0 };
+    const devices = navigator.mediaDevices;
+    const open = devices.getUserMedia.bind(devices);
+    devices.getUserMedia = constraints => { counter.calls++; return open(constraints); };
+    return counter;
+  });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('即時鏡頭').click();
+  await button('開啟鏡頭').click();
+  await expect(page.getByText('啟動姿態辨識…', { exact: true })).toBeVisible();
+  await button('取消準備').click();
+  expect(await opens.jsonValue()).toEqual({ calls: 0 });
+  await button('開啟鏡頭').click();
+  await expect(button('停止')).toBeVisible();
+  const track = await page.getByLabel('即時鏡頭畫面').evaluateHandle((v: HTMLVideoElement) =>
+    (v.srcObject as MediaStream).getVideoTracks()[0]);
+  await page.evaluate(() => window.dispatchEvent(new Event('release-engine')));
+  await expect(page.locator('body')).toHaveAttribute('data-closed-engine', '1');
+  expect(await track.evaluate(t => t.readyState)).toBe('live');
+  expect(await opens.jsonValue()).toEqual({ calls: 1 });
+  await button('停止').click();
+  expect(await track.evaluate(t => t.readyState)).toBe('ended');
+  await expect(page.locator('body')).toHaveAttribute('data-closed-engine', '2');
+});
+
 // iPadOS reports itself as a Mac, and some tablets ignore an ideal facingMode and always return the front camera.
 // The switch must depend only on the number of cameras, never on phone detection.
 test.describe('tablet with front and rear cameras', () => {

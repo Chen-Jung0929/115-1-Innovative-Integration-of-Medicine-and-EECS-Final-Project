@@ -180,7 +180,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const composite = useRef<HTMLCanvasElement | null>(null);
   const stage = useRef<HTMLDivElement>(null);
   const latest = useRef<Sample | undefined>(undefined);
-  const [state, setState] = useState<'off' | 'starting' | 'live'>('off');
+  const [state, setState] = useState<'off' | 'starting' | 'requesting' | 'live'>('off');
+  const [preparing, setPreparing] = useState('');
   const [size, setSize] = useState({ width: 640, height: 360 });
   const [sample, setSample] = useState<Sample | undefined>();
   // ADR-101: experimental pelvic tilt change, side view only. Weights load when the camera first opens.
@@ -208,7 +209,11 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   // Leaving the camera page mid-segment saves that segment into the parent's keep instead of dropping it.
   useEffect(() => () => { opening.current?.abort(); endSegment(true); halt(); }, []);
   useEffect(() => {
-    const hidden = () => { if (document.visibilityState === 'hidden' && stream.current) stop('切換到其他分頁或 App 時，鏡頭已自動關閉並結束這一段量測。'); };
+    const hidden = () => {
+      if (document.visibilityState !== 'hidden') return;
+      if (stream.current) stop('切換到其他分頁或 App 時，鏡頭已自動關閉並結束這一段量測。');
+      else if (opening.current && !opening.current.signal.aborted) stop('已取消開啟鏡頭。');
+    };
     document.addEventListener('visibilitychange', hidden);
     return () => document.removeEventListener('visibilitychange', hidden);
   });
@@ -373,18 +378,30 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     if (reason) { setError(reason); return false; }
     opening.current?.abort();
     const controller = new AbortController(); opening.current = controller;
-    setState('starting'); setPelvicWanted(true);
+    setState('starting');
+    setPreparing(model ? '讀取本機模型…' : '準備 Full 模型…');
     try {
       const prepareStart = performance.now();
       // ADR-100: the live camera uses Pose Landmarker Full (= LIVE_MODEL_VARIANT; written as a literal so the e2e
       // module mocks need not export it). A chosen local .task still wins.
-      const asset = await modelBytes(model, controller.signal, true, 'full');
+      const asset = await modelBytes(model, controller.signal, true, 'full', setPreparing);
+      controller.signal.throwIfAborted();
       const modelPreparationMs = performance.now() - prepareStart;
-      stream.current = await openCamera(v, useFacing, controller.signal);
+      // The WASM runtime can take time to load. Keep the camera off until it is ready.
+      setPreparing('啟動姿態辨識…');
+      const prepared = await createPoseEngine(asset.bytes, 1);
+      if (controller.signal.aborted) { prepared.close(); return false; }
+      engine.current = prepared;
+      setState('requesting');
+      const opened = await openCamera(v, useFacing, controller.signal);
+      if (controller.signal.aborted) {
+        stopCamera(opened, v.srcObject === opened ? v : null);
+        return false;
+      }
+      stream.current = opened;
+      setPelvicWanted(true);
       // Count cameras after permission (labels and ids are filled then). Any device with 2+ cameras may switch.
       void listCameras().then(c => setCameraCount(c.length)).catch(() => undefined);
-      engine.current = await createPoseEngine(asset.bytes, 1);
-      controller.signal.throwIfAborted();
       warmUpMs.current = performance.now() - prepareStart;
       const width = v.videoWidth, height = v.videoHeight;
       const c = document.createElement('canvas'); c.width = width; c.height = height; canvas.current = c;
@@ -396,9 +413,14 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       setState('live');
       return true;
     } catch (e) {
+      // A cancelled attempt may finish after the next one has already opened.
+      if (controller.signal.aborted) return false;
       halt();
-      if (!controller.signal.aborted) { setState('off'); setError(e instanceof DOMException ? cameraErrorMessage(e) : e instanceof Error ? e.message : String(e)); }
+      setState('off');
+      setError(e instanceof DOMException ? cameraErrorMessage(e) : e instanceof Error ? e.message : String(e));
       return false;
+    } finally {
+      if (opening.current === controller) opening.current = null;
     }
   }
 
@@ -507,7 +529,11 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         即時鏡頭{captureRole && (captureRole === 'before' ? ' · 錄製前測' : ' · 錄製後測')}
       </h2>
         <div className="actions">
-          {!live && <button className="primary" disabled={disabled || state === 'starting'} onClick={() => void start()}>{state === 'starting' ? '正在準備姿態辨識功能…' : error === MODEL_LOAD_ERROR ? '重試開啟鏡頭' : '開啟鏡頭'}</button>}
+          {state === 'off' && <button className="primary" disabled={disabled} onClick={() => void start()}>{error === MODEL_LOAD_ERROR ? '重試開啟鏡頭' : '開啟鏡頭'}</button>}
+          {(state === 'starting' || state === 'requesting') && <>
+            <span className="small" role="status">{state === 'requesting' ? '等待鏡頭授權與畫面…' : preparing}</span>
+            <button className="secondary" onClick={() => stop('已取消開啟鏡頭。')}>取消準備</button>
+          </>}
           {live && measuring && <button className="secondary" onClick={restart}>結束這一段</button>}
           {live && <button className="primary" onClick={() => stop()}>停止</button>}
         </div>
@@ -532,7 +558,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       {live && record && canRecord() && !rec.current && <p role="status">目前未錄影，量測仍在進行。</p>}
       {error === MODEL_LOAD_ERROR && <p>可到「上傳影片」選擇本機模型。</p>}{error && <p role="alert" className="error">{error}</p>}{notice && <p role="status" className="notice">{notice}</p>}
     </section>
-    <section className="card" aria-labelledby="live-view-title" hidden={state === 'off'}><h2 id="live-view-title">即時畫面與角度</h2>
+    <section className="card" aria-labelledby="live-view-title" hidden={!live && state !== 'requesting'}><h2 id="live-view-title">即時畫面與角度</h2>
       {live && <p role="status" className={measuring && sample?.tracking.accepted && (sample.left.valid || sample.right.valid) && !liveNotice ? 'live-status' : 'live-status wait'}>
         <span>{measuring ? liveStatus(sample, liveNotice) : waitStatus(ready)}</span>
         {rec.current && <span className="recording-indicator">錄影中</span>}

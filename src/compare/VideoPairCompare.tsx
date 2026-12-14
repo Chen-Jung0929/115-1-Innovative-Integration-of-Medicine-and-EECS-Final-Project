@@ -118,7 +118,9 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       if (beforeHash === afterHash) throw new Error('兩邊是同一支影片。請分別選擇前測和後測的原片。');
       setProgress({ detail:'正在準備姿態模型', done:0, total:0 });
       // Both analyses use exactly the same downloaded/local built-in model bytes.
-      const asset = await modelBytes(null, signal, true);
+      const asset = await modelBytes(null, signal, true, 'heavy', detail => {
+        if (!signal.aborted) setProgress({ detail, done: 0, total: 0 });
+      });
       signal.throwIfAborted();
       const run = async (role: Role, hash: string) => {
         const { width, height } = dimensions[role]!;
@@ -341,7 +343,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   return <>
     <section className="pair-workflow" aria-labelledby="pair-title">
       <h2 id="pair-title" tabIndex={-1}>比較兩次深蹲</h2>
-      <p className="muted small">同一人、同側面，每次蹲完站直。
+      <p className="muted small">同一人、同側面，下蹲前與站回後各留約 1 秒。
         {(clips.before?.recordingId || clips.after?.recordingId) && '原片用 Heavy 重算，有效取樣可能與即時量測不同。'}
       </p>
       {processing && <p role="status" className="small">正在儲存最新錄影…</p>}

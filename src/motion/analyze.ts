@@ -43,8 +43,10 @@ export async function analyze(url: string, filename: string, model: File | null,
     await loadVideo(decoder, url, signal);
     const prepareStart=performance.now();
     // ADR-100: uploaded video uses the default variant, Pose Landmarker Heavy (a chosen local .task still wins).
-    const asset = options.asset??await modelBytes(model, signal, allowOfficialDownload, options.modelVariant);
+    const asset = options.asset ?? await modelBytes(model, signal, allowOfficialDownload, options.modelVariant,
+      text => progress(0, 0, text));
     modelPreparationMs=options.asset?0:performance.now()-prepareStart;
+    progress(0, 0, '啟動姿態辨識…');
     engine = await createPoseEngine(asset.bytes,pipeline.numPoses);
     signal.throwIfAborted();
     const roi = checkedRoi(selection.roi, decoder.videoWidth, decoder.videoHeight);

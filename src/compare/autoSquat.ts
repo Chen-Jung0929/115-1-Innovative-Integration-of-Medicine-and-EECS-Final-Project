@@ -42,6 +42,15 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
   const detected: SquatEvents[] = [];
   let skipped = 0;
   let skippedCompound = false;
+  let firstIssue: string | undefined;
+  // Explain only the observed edge of the continuous run. A gap does not establish
+  // why tracking stopped, or whether the person actually finished the movement.
+  function boundaryIssue(t: number, edge: 'start' | 'end') {
+    const start = edge === 'start';
+    const interrupted = start ? t > samples[0]!.sourceTimeMs : t < samples[samples.length - 1]!.sourceTimeMs;
+    const where = interrupted ? `${(t / 1000).toFixed(2)} 秒附近量測中斷，` : '';
+    return where + (start ? '未確認下蹲前的站姿。' : '未確認起身後站穩。');
+  }
   for (const points of curves) {
     // Each contiguous interval above the top band is a potential squat excursion.
     for (let i = 0; i < points.length;) {
@@ -62,14 +71,19 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
       if (points[peak]!.flex < minimum) continue;
       const start = from - 1, end = i;
       if (compound) { skippedCompound = true; skipped++; continue; }
-      if (start < 0 || end >= points.length) { skipped++; continue; }
+      if (start < 0 || end >= points.length) {
+        firstIssue ??= start < 0 ? boundaryIssue(points[0]!.t, 'start') : boundaryIssue(points[points.length - 1]!.t, 'end');
+        skipped++; continue;
+      }
       let before = start, after = end;
       while (before > 0 && points[before-1]!.flex <= top) before--;
       while (after+1 < points.length && points[after+1]!.flex <= top) after++;
       // Boundary holds establish a visible start/return. Between reps an observed top
       // turnaround is enough; do not require a pause after every rep.
-      if ((before === 0 && points[start]!.t - points[before]!.t < p.minStandMs) ||
-          (after === points.length-1 && points[after]!.t - points[end]!.t < p.minStandMs)) {
+      const shortStart = before === 0 && points[start]!.t - points[before]!.t < p.minStandMs;
+      const shortEnd = after === points.length-1 && points[after]!.t - points[end]!.t < p.minStandMs;
+      if (shortStart || shortEnd) {
+        firstIssue ??= shortStart ? boundaryIssue(points[before]!.t, 'start') : boundaryIssue(points[after]!.t, 'end');
         skipped++; continue;
       }
       // Center one contiguous near-maximum plateau, never bridge a later separate peak.
@@ -78,6 +92,7 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
       while (lo > from && points[lo-1]!.flex >= cut) lo--;
       while (hi+1 < end && points[hi+1]!.flex >= cut) hi++;
       if (points.slice(from, lo).some(v => v.flex >= cut) || points.slice(hi+1, end).some(v => v.flex >= cut)) {
+        firstIssue ??= `${(points[peak]!.t / 1000).toFixed(2)} 秒附近有多個蹲底候選，無法對齊。`;
         skipped++; continue;
       }
       const mid = (points[lo]!.t + points[hi]!.t) / 2;
@@ -85,6 +100,7 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
       while (center < hi && Math.abs(points[center+1]!.t - mid) < Math.abs(points[center]!.t - mid)) center++;
       const startMs = points[start]!.t, bottomMs = points[center]!.t, endMs = points[end]!.t;
       if ([bottomMs - startMs, endMs - bottomMs].some(d => d < p.minPhaseMs || d > p.maxPhaseMs)) {
+        firstIssue ??= `${(bottomMs / 1000).toFixed(2)} 秒附近的下蹲或起身時間超出對齊範圍。`;
         skipped++; continue;
       }
       detected.push({ startMs, bottomMs, endMs });
@@ -92,6 +108,6 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
   }
   if (detected.length) return { repetitions:detected, skippedSegments:skipped };
   if (skippedCompound) return no('深蹲之間未確認站回，無法分開計次。', skipped);
-  if (skipped) return no('有追蹤缺口、起訖站姿不足或最低點不明確，無法辨識出完整深蹲。',skipped);
-  return no('未從膝角找到完整的下降與站回；請確認取景、側別與影片範圍。');
+  if (firstIssue) return no(firstIssue, skipped);
+  return no('未找到完整下蹲與站回，請確認取景和側別。');
 }
