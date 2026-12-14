@@ -45,9 +45,11 @@ import { VideoReview } from './VideoReview';
 import { VideoResultSummary } from './VideoResultSummary';
 import { videoResultSummary, videoTrackingMessage } from './videoResultStatus';
 import { ShootingTips } from './shootingTips';
+import { detectSquatActivity } from './activityDetect';
 
 const VIDEO_ACTIVITIES = {
-  unspecified: '未指定',
+  auto: '自動判斷',
+  unspecified: '只看膝角',
   squat: '深蹲',
   'sit-to-stand': '坐到站',
   'push-up': '伏地挺身',
@@ -91,7 +93,10 @@ export function App() {
   const [selection,setSelection]=useState<SubjectSelection|null>(null);
   const [sampleIndex, setSampleIndex] = useState(0);
   const [chartMetric,setChartMetric]=useState<ChartMetric>('knee');
-  const [activity, setActivity] = useState<VideoActivity>('unspecified');
+  const [chosenActivity, setActivity] = useState<VideoActivity>('auto');
+  // Default: decide from the analysed knee curve (a complete bend-and-return counts as a squat).
+  const detected = useMemo(() => session ? detectSquatActivity(session.samples, session.samplingHz > 0 ? session.samplingHz : SAMPLING_HZ, session.metadata.sourceWidthPx || 1, session.metadata.sourceHeightPx || 1) : null, [session]);
+  const activity: VideoActivity = chosenActivity !== 'auto' ? chosenActivity : detected?.squat ? 'squat' : 'unspecified';
   const [frontalView,setFrontalView]=useState(true);
   const squatChecks = activity === 'squat';
   const showSquatLines = squatChecks && frontalView;
@@ -147,7 +152,7 @@ export function App() {
     const controller = new AbortController(); task.current = controller;
     video.current.pause();
     sourceFile.current=file; workspace?.reset();
-    setActivity('unspecified');setChartMetric('knee');
+    setActivity('auto');setChartMetric('knee');
     setSelection(null); setSession(null); setStale(false); setInfo(null); setError(''); setNotice(''); setBusy(false); setLoading(true); setTimeMs(0); setSeeking(true);
     if (url.current) URL.revokeObjectURL(url.current);
     url.current = null;
@@ -325,16 +330,21 @@ export function App() {
         </label>
         <p id="analysis-mode-help" className="muted small" hidden={!fastAnalysis}>快速模式可能略過短暫動作。</p>
 
-        <label className="compact">影片動作
-          <select aria-label="影片動作" aria-describedby="activity-scope" value={activity} disabled={busy} onChange={event => setActivity(event.target.value as VideoActivity)}>
-            {Object.entries(VIDEO_ACTIVITIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </label>
         <p id="activity-scope" className="muted small" role="status">
-          {squatChecks ? '骨架、角度、骨盆估計點與深蹲姿勢提示。'
-            : activity === 'sit-to-stand' ? '骨架、膝角與骨盆估計點。'
-            : '骨架與基本膝角。'}
+          {chosenActivity === 'auto'
+            ? !detected ? '分析後會自動判斷動作。'
+              : detected.squat ? `自動判斷：深蹲類動作（找到 ${detected.repetitions} 次完整蹲下與站起），顯示全部角度與姿勢提示。`
+              : '不像深蹲類動作（沒有找到完整的蹲下與站起），先顯示骨架與膝角。'
+            : `${VIDEO_ACTIVITIES[chosenActivity]}：${squatChecks ? '骨架、角度、骨盆估計點與深蹲姿勢提示。' : activity === 'sit-to-stand' ? '骨架、膝角與骨盆估計點。' : '骨架與基本膝角。'}`}
         </p>
+        {/* Correction only; the default is automatic. */}
+        <details className="fold activity-fix"><summary>判斷不對？</summary>
+          <label className="compact">改成
+            <select aria-label="影片動作" aria-describedby="activity-scope" value={chosenActivity} disabled={busy} onChange={event => setActivity(event.target.value as VideoActivity)}>
+              {Object.entries(VIDEO_ACTIVITIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+        </details>
       </div>}
       {busy && <AnalysisProgress phase={progress.phase} done={progress.done} total={progress.total}/>}
       {error && <p role="alert" className="error">{error}</p>}{notice && <p role="status" className="notice">{notice}</p>}
