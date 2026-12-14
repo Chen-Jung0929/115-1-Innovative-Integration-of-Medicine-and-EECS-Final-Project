@@ -1,7 +1,7 @@
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
 import type { Landmark } from '../domain/analysis';
 import { downloadModel, MAX_MODEL_BYTES, modelDownloadProgress } from './modelDownload';
-import { HEAVY_URL, HEAVY_SHA256, modelHash, readHeavyCache, storeHeavyCache } from './heavyCache';
+import { HEAVY_PAGE_URL, HEAVY_URL, HEAVY_SHA256, HEAVY_SIZE, modelHash, readHeavyCache, storeHeavyCache } from './heavyCache';
 import pkg from '../../package.json';
 /**
  * Google Pose Landmarker variants (float16, version 1). Single-video and live default to Full.
@@ -16,7 +16,8 @@ export const PROJECT_MODEL_URLS: Readonly<Record<ModelVariant, string>> = {
   lite: `${import.meta.env.BASE_URL}models/pose_landmarker_lite.task`,
   // The pinned variant uses a new cache key when the Pages release starts serving this asset.
   full: `${import.meta.env.BASE_URL}models/pose_landmarker_full.task?v=5134a3aa`,
-  heavy: `${import.meta.env.BASE_URL}models/pose_landmarker_heavy.task`,
+  heavy: import.meta.env.PROD && import.meta.env.VITE_PAGES_HEAVY === '1'
+    ? HEAVY_PAGE_URL : `${import.meta.env.BASE_URL}models/pose_landmarker_heavy.task`,
 };
 /** Uploaded video (analyze.ts, compare.ts). */
 export const VIDEO_MODEL_VARIANT: ModelVariant = 'heavy';
@@ -74,6 +75,12 @@ export async function modelBytes(file: File | null, signal: AbortSignal, allowOf
   }
 }
 
+async function cachedHeavy(signal: AbortSignal, source: 'google' | 'pages'): Promise<ModelAsset | null> {
+  const cached = await readHeavyCache(source);
+  signal.throwIfAborted();
+  return cached && { bytes: new Uint8Array(cached), hash: HEAVY_SHA256, id: source === 'pages' ? HEAVY_PAGE_URL : HEAVY_URL };
+}
+
 async function readModel(file: File | null, signal: AbortSignal, allowOfficialDownload: boolean, variant: ModelVariant, onBytes?: (received: number) => void): Promise<ModelAsset> {
   let buffer: ArrayBuffer;
   let id = 'local-task-file';
@@ -82,13 +89,19 @@ async function readModel(file: File | null, signal: AbortSignal, allowOfficialDo
     buffer = await file.arrayBuffer();
   } else {
     id = PROJECT_MODEL_URLS[variant];
-    let data = await downloadModel(id, signal, variant === 'full' ? 60_000 : 15_000, onBytes);
+    const packaged = id === HEAVY_PAGE_URL;
+    if (packaged) {
+      // Both keys identify identical pinned bytes. Preserve the original source on
+      // upgrades, without downloading a second copy or masking self-hosted models.
+      const saved = await cachedHeavy(signal, 'pages') ?? (allowOfficialDownload ? await cachedHeavy(signal, 'google') : null);
+      if (saved) return saved;
+    }
+    let data = await downloadModel(id, signal, variant === 'full' || packaged ? 60_000 : 15_000, onBytes);
     if (data === null && allowOfficialDownload) {
       id = MODEL_URLS[variant];
-      if (variant === 'heavy') {
-        const cached = await readHeavyCache();
-        signal.throwIfAborted();
-        if (cached) return { bytes: new Uint8Array(cached), hash: HEAVY_SHA256, id };
+      if (variant === 'heavy' && !packaged) {
+        const saved = await cachedHeavy(signal, 'google');
+        if (saved) return saved;
       }
       data = await downloadModel(id, signal, 60_000, onBytes);
     }
@@ -99,6 +112,10 @@ async function readModel(file: File | null, signal: AbortSignal, allowOfficialDo
   if (!buffer.byteLength || buffer.byteLength > MAX_MODEL_BYTES) throw new Error('模型檔須介於 1 byte 與 50 MB，請確認下載的是官方 .task 檔。');
   const hash = await modelHash(buffer);
   signal.throwIfAborted();
+  if (id === HEAVY_PAGE_URL) {
+    if (buffer.byteLength !== HEAVY_SIZE || hash !== HEAVY_SHA256) throw new Error(MODEL_LOAD_ERROR);
+    void storeHeavyCache(buffer, hash, 'pages');
+  }
   if (id === HEAVY_URL) void storeHeavyCache(buffer, hash);
   return { bytes: new Uint8Array(buffer), hash, id };
 }
