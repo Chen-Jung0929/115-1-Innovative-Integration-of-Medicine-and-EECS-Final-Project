@@ -30,6 +30,28 @@ describe('live camera analysis', () => {
     expect(live.step([humanPose()], 50)).toBeNull();
     expect(live.samples).toHaveLength(1);
   });
+  it('bridges a page stall of up to 3 s while the same person stands with planted feet', () => {
+    const live = createLiveAnalyzer(640, 360, fullFrameSelection(640, 360));
+    for (let t = 0; t <= 1000; t += 250) live.step([humanPose()], t);
+    const after = live.step([humanPose()], 3500)!;
+    expect(after.tracking.state).not.toBe('MANUAL_REVIEW_REQUIRED');
+    expect(after.tracking.reasons).toContain('observation-gap-bridged-planted-feet');
+    for (let t = 3750; t <= 4500; t += 250) live.step([humanPose()], t);
+    expect(live.samples.at(-1)!.tracking.accepted).toBe(true);
+  });
+  it('keeps knee angles on a slow device (a pose every 400 ms)', () => {
+    const live = createLiveAnalyzer(640, 360, fullFrameSelection(640, 360));
+    const out = [0, 400, 800, 1200, 1600, 2000].map(t => live.step([humanPose()], t)!);
+    expect(out.slice(2).every(s => s.left.valid && s.right.valid)).toBe(true);
+  });
+  it('still ends the segment after a longer stall, or when someone stands somewhere else', () => {
+    const long = createLiveAnalyzer(640, 360, fullFrameSelection(640, 360));
+    for (let t = 0; t <= 1000; t += 250) long.step([humanPose()], t);
+    expect(long.step([humanPose()], 4500)!.tracking.state).toBe('MANUAL_REVIEW_REQUIRED');
+    const moved = createLiveAnalyzer(640, 360, fullFrameSelection(640, 360));
+    for (let t = 0; t <= 1000; t += 250) moved.step([humanPose()], t);
+    expect(moved.step([humanPose(.3)], 2500)!.tracking.state).toBe('MANUAL_REVIEW_REQUIRED');
+  });
   it('a second person in view stops measurement and stays locked until a new live segment', () => {
     const selection = fullFrameSelection(640, 360);
     const live = createLiveAnalyzer(640, 360, selection);
@@ -77,7 +99,7 @@ describe('hands-free ready gate', () => {
     expect(gate.observe([cut], 1300).reason).toBe('not-full-body');
     const hiddenToe = humanPose(.2); hiddenToe[32]!.visibility = .1; // a desk in front of the right toe
     expect(gate.observe([hiddenToe], 1350).reason).toBe('feet-not-visible');
-    // Single frames of a covered foot can pass 0.7; the hold average must still reach 0.75.
+    // Single frames of a covered foot can pass 0.7; the hold average must still reach 0.75 for a clear-feet start.
     const borderline = humanPose(.2); borderline[31]!.visibility = .71; borderline[32]!.visibility = .71;
     const g2 = createReadyGate(640, 360);
     const seen = [0,100,200,300,400,500,600,700,800,900,1000,1100,1200,1300,1400,1500].map(t => g2.observe([borderline], t));
@@ -86,6 +108,30 @@ describe('hands-free ready gate', () => {
     expect(gate.observe([], 1400).reason).toBe('no-person');
     for (let t = 1500; t < 3000; t += 100) expect(gate.observe([humanPose(.2)], t).ready).toBe(false);
     expect(gate.observe([humanPose(.2)], 3000).ready).toBe(true);
+  });
+  it('one jittery foot frame does not restart the hold', () => {
+    const gate = createReadyGate(640, 360);
+    const jitter = humanPose(); jitter[32]!.visibility = .3;
+    const r = [0,100,200,300,400,500,600,700,800,900,1000,1100,1200,1300,1400,1500].map(t => gate.observe([t === 700 ? jitter : humanPose()], t));
+    expect(r[7]!.reason).toBe('feet-not-visible');
+    expect(r.at(-1)).toMatchObject({ ready: true, feetClear: true });
+  });
+  it('starts without clear feet after standing still long enough, and names the unclear foot', () => {
+    const gate = createReadyGate(640, 360);
+    const covered = humanPose(); covered[31]!.visibility = .4; covered[32]!.visibility = .4;
+    let last;
+    for (let t = 0; t < READY_POLICY.feetFallbackMs; t += 100) {
+      last = gate.observe([covered], t);
+      expect(last.ready).toBe(false);
+    }
+    expect(last!.reason).toBe('feet-not-visible');
+    expect(last!.missingFeet?.length).toBeGreaterThan(0);
+    expect(gate.observe([covered], READY_POLICY.feetFallbackMs)).toMatchObject({ ready: true, feetClear: false });
+  });
+  it('a slow device (a pose every 400 ms) can still hold still and start', () => {
+    const gate = createReadyGate(640, 360);
+    const r = [0, 400, 800, 1200, 1600, 2000, 2400, 2800].map(t => gate.observe([humanPose()], t));
+    expect(r.at(-1)!.ready).toBe(true);
   });
   it('a long gap between frames does not count as standing still', () => {
     const gate = createReadyGate(640, 360);

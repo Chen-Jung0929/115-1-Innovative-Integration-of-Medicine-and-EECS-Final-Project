@@ -54,7 +54,13 @@ export function waitStatus(ready: Ready | null): string {
   if (!ready || ready.reason === 'no-person') return `全身入鏡，站好不動 ${hold} 秒後自動開始。`;
   if (ready.reason === 'multiple-people') return '畫面中不只一人，請只留下受測者，才會開始量測。';
   if (ready.reason === 'not-full-body') return '還沒拍到全身，請讓頭和腳都入鏡。';
-  if (ready.reason === 'feet-not-visible') return `${FEET_HINT}（腳尖要清楚看得到），才會開始量測。`;
+  if (ready.reason === 'feet-not-visible') {
+    const which = ready.missingFeet?.length ? `看不清楚：${ready.missingFeet.map(f => f === 'left' ? '左腳' : '右腳').join('、')}。` : '';
+    const left = Math.max(0, (READY_POLICY.feetFallbackMs - ready.heldMs) / 1000);
+    return ready.heldMs > 0
+      ? `${FEET_HINT}。${which}繼續站好，${left.toFixed(1)} 秒後會先開始量膝蓋。`
+      : `${FEET_HINT}。${which}站好不動幾秒也會開始量膝蓋。`;
+  }
   return `站好了，請保持不動… ${(ready.heldMs / 1000).toFixed(1)} / ${hold} 秒`;
 }
 
@@ -373,7 +379,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       const r = gate.current?.observe(candidates, t) ?? null;
       setReady(r);
       if (!r?.ready) return;
-      beginSegment(c.width, c.height, t); setNotice('');
+      beginSegment(c.width, c.height, t);
+      setNotice(r.feetClear === false ? '腳看不太清楚，已先開始量膝蓋。膝蓋和腳尖的對照要雙腳完整入鏡才準。' : '');
       setStartCue(n => n + 1); if (beepRef.current) playStartBeep();
       perf.current?.frame(t, meta.presentedFrames);
       current = analyzer.current!;
