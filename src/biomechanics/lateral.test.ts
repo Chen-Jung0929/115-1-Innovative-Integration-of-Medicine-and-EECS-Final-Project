@@ -23,6 +23,24 @@ describe('view detection', () => {
     expect(classifyView(o, 100, 100)).toBe('oblique'); // 12 / 30 = .4
     expect(classifyView([], 100, 100)).toBeNull();
   });
+  it('ADR-119: with world points, the shoulder turn decides frontal vs oblique (a 45° clip looks wide in 2D)', () => {
+    const withYaw = (deg: number, p = humanPose()) => {
+      const r = deg * Math.PI / 180, half = 0.18;
+      p[11] = { ...p[11]!, world: [-half * Math.cos(r), -0.5, -half * Math.sin(r)] };
+      p[12] = { ...p[12]!, world: [half * Math.cos(r), -0.5, half * Math.sin(r)] };
+      return p;
+    };
+    // humanPose is 2D-frontal (ratio .67); the world shoulders say how far it is really turned.
+    expect(classifyView(withYaw(5), 100, 100)).toBe('frontal');
+    expect(classifyView(withYaw(-12), 100, 100)).toBe('frontal');
+    expect(classifyView(withYaw(40), 100, 100)).toBe('oblique');
+    expect(classifyView(withYaw(-45), 100, 100)).toBe('oblique');
+    // Side stays decided by the 2D ratio, whatever the world points say.
+    expect(classifyView(withYaw(5, side()), 100, 100)).toBe('side');
+    // Non-finite world points fall back to the 2D ratio rule.
+    const bad = withYaw(45); bad[12] = { ...bad[12]!, world: [Number.NaN, 0, 0] };
+    expect(classifyView(bad, 100, 100)).toBe('frontal');
+  });
   it('near side = higher visibility', () => {
     expect(nearSide(side())).toBe('left');
     const p = side(); for (const i of LATERAL_INDICES.left) p[i] = { ...p[i]!, visibility: .55 };
