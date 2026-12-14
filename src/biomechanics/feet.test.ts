@@ -13,11 +13,11 @@ function frontal(): Landmark[] {
 
 describe('feet in view', () => {
   it('accepts a frontal pose with both feet clearly visible', () => {
-    expect(feetInView(frontal(), 720, 1280)).toMatchObject({ ok: true, missing: [] });
+    expect(feetInView(frontal(), 1280, 720)).toMatchObject({ ok: true, missing: [] });
   });
   it('rejects a toe hidden behind a desk (low confidence)', () => {
-    const lm = frontal(); lm[32] = p(0.56, 0.93, 0.2);
-    expect(feetInView(lm, 720, 1280)).toMatchObject({ ok: false, missing: ['right'] });
+    const lm = frontal(); lm[32] = p(0.56, 0.93, 0.6); // guessed toe: drawable at 0.5, not clearly visible
+    expect(feetInView(lm, 1280, 720)).toMatchObject({ ok: false, missing: ['right'] });
   });
   it('rejects a toe touching the bottom edge of the picture', () => {
     const lm = frontal(); lm[31] = p(0.44, 0.995);
@@ -28,6 +28,6 @@ describe('feet in view', () => {
     // Side-on: shoulders and hips stacked, right side far from the camera and partly hidden.
     for (const [i, x] of [[11, 0.5], [12, 0.51], [23, 0.5], [24, 0.51]] as const) lm[i] = p(x, lm[i]!.y);
     for (const i of [12, 24, 26, 28, 30, 32]) lm[i] = { ...lm[i]!, visibility: 0.3 };
-    expect(feetInView(lm, 720, 1280)).toMatchObject({ ok: true, needed: ['left'] });
+    expect(feetInView(lm, 1280, 720)).toMatchObject({ ok: true, needed: ['left'] });
   });
 });

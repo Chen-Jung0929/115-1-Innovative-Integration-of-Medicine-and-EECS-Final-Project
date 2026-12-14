@@ -5,13 +5,15 @@ import { classifyView, nearSide } from './lateral';
  * Whether the feet are fully in the picture (field report 2026-12-14: the start light came on while a desk hid
  * the toes, so the toe line was drawn on guessed points).
  *
- * A foot counts when its ankle, heel and toe are each confident (visibility/presence ≥ 0.5, the same bar as every
- * drawn point) and lie inside the picture, with the toe/heel not touching the bottom edge.
- * Front and oblique views need both feet. A side view needs only the foot nearer the camera: the far foot is
- * hidden behind the near leg in a normal side shot (Full model on 12 public side squat videos: far-foot
- * visibility median 0.47, near foot ≥ 0.7 in every sampled frame).
+ * A foot counts when its ankle, heel and toe each have visibility (and presence) ≥ 0.7 and lie inside the picture,
+ * with none touching the bottom edge. 0.7 is stricter than the 0.5 used to draw a point: a desk covering the feet
+ * of the 004 side clip left the Full model's near-foot points at 0.56–0.71 (Heavy 0.28–0.35), versus ≥ 0.87 uncovered,
+ * so 0.5 still drew a toe line on guessed points.
+ * A front view needs both feet. Side and oblique views need only the foot nearer the camera; the far foot is
+ * normally behind the near leg. Full model on 12 public squat videos per view: near foot ≥ 0.7 in every sampled side
+ * frame (far foot median 0.47); both feet ≥ 0.7 in 98 % of front frames.
  */
-export const FEET_POLICY = { minConfidence: 0.5, bottomMargin: 0.015 } as const;
+export const FEET_POLICY = { minConfidence: 0.7, bottomMargin: 0.015 } as const;
 const FOOT = { left: [27, 29, 31], right: [28, 30, 32] } as const;
 export type Foot = keyof typeof FOOT;
 
@@ -26,7 +28,8 @@ export function footInView(landmarks: readonly Landmark[], foot: Foot): boolean 
 
 /** Feet the view needs, and which of them are not clearly visible. */
 export function feetInView(landmarks: readonly Landmark[], width: number, height: number): { ok: boolean; needed: Foot[]; missing: Foot[] } {
-  const needed: Foot[] = classifyView(landmarks, width, height) === 'side' ? [nearSide(landmarks)] : ['left', 'right'];
+  const view = classifyView(landmarks, width, height);
+  const needed: Foot[] = view === 'side' || view === 'oblique' ? [nearSide(landmarks)] : ['left', 'right'];
   const missing = needed.filter(f => !footInView(landmarks, f));
   return { ok: missing.length === 0, needed, missing };
 }

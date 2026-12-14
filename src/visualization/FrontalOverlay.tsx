@@ -59,7 +59,8 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
     /** Field report 2026-12-14: a toe hidden by a desk was still drawn. Hide its line and ask for the feet instead. */
     const feetHint = () => {
       ctx.font = `700 ${Math.round(unit * 5)}px system-ui, sans-serif`;
-      const w = ctx.measureText(FEET_HINT).width, y = height - unit * 6;
+      // Above the video's own control bar, which covers roughly the bottom 8 % while it is shown.
+      const w = ctx.measureText(FEET_HINT).width, y = height * 0.87;
       ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect((width - w) / 2 - unit * 2, y - unit * 4, w + unit * 4, unit * 8);
       label(FEET_HINT, { x: width / 2, y }, '#fff', 'center');
     };
