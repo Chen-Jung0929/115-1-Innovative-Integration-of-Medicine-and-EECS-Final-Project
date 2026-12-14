@@ -89,16 +89,26 @@ export interface ReadyResult { ready: boolean; heldMs: number; reason: ReadyReas
 export function createReadyGate(width: number, height: number, policy = READY_POLICY) {
   let anchor: { torso: Torso; since: number; last: number } | null = null;
   let feetWindow: { t: number; ok: boolean; score: number }[] = [];
+  // Slow devices (an iPad on CPU may manage only a few poses per second) must still count as standing still:
+  // allow gaps up to 2.5 × the recent median interval, at most 1.5 s.
+  let lastSeen: number | null = null, intervals: number[] = [];
+  const maxGap = () => {
+    if (intervals.length < 3) return policy.maxGapMs;
+    const sorted = [...intervals].sort((a, b) => a - b);
+    return Math.min(1500, Math.max(policy.maxGapMs, 2.5 * sorted[Math.floor(sorted.length / 2)]!));
+  };
   return {
-    reset() { anchor = null; feetWindow = []; },
+    reset() { anchor = null; feetWindow = []; lastSeen = null; intervals = []; },
     observe(candidates: readonly Landmark[][], timeMs: number): ReadyResult {
+      if (lastSeen !== null && timeMs > lastSeen) intervals = [...intervals.slice(-9), timeMs - lastSeen];
+      lastSeen = timeMs;
       if (candidates.length !== 1) { anchor = null; return { ready: false, heldMs: 0, reason: candidates.length ? 'multiple-people' : 'no-person' }; }
       const points = candidates[0]!, qc = poseQuality(points, width, height);
       const kneeVisible = (['left', 'right'] as const).some(side => kneeObservation(points, side, width, height).reasons.length === 0);
       if (!qc.accepted || !qc.torso || !kneeVisible) { anchor = null; return { ready: false, heldMs: 0, reason: 'not-full-body' }; }
       const feet = feetInView(points, width, height);
       const torso = qc.torso;
-      const still = anchor && timeMs - anchor.last <= policy.maxGapMs && timeMs > anchor.last
+      const still = anchor && timeMs - anchor.last <= maxGap() && timeMs > anchor.last
         && Math.hypot(torso.x - anchor.torso.x, torso.y - anchor.torso.y) / Math.max(torso.length, anchor.torso.length) <= policy.maxCenterTorso
         && Math.max(torso.length / anchor.torso.length, anchor.torso.length / torso.length) <= policy.maxScaleChange;
       if (!still) feetWindow = [];
@@ -106,7 +116,8 @@ export function createReadyGate(width: number, height: number, policy = READY_PO
       const missingFeet = feet.missing;
       if (!still) {
         const moved = anchor !== null; anchor = { torso, since: timeMs, last: timeMs };
-        return { ready: false, heldMs: 0, reason: !feet.ok ? 'feet-not-visible' : moved ? 'moving' : 'holding', missingFeet };
+        // Report movement first: a hold that keeps restarting is not a feet problem.
+        return { ready: false, heldMs: 0, reason: moved ? 'moving' : !feet.ok ? 'feet-not-visible' : 'holding', missingFeet };
       }
       anchor!.last = timeMs;
       const heldMs = timeMs - anchor!.since;

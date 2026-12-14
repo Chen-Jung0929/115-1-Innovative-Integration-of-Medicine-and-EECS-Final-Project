@@ -106,6 +106,11 @@ describe('hands-free ready gate', () => {
     expect(last!.missingFeet?.length).toBeGreaterThan(0);
     expect(gate.observe([covered], READY_POLICY.feetFallbackMs)).toMatchObject({ ready: true, feetClear: false });
   });
+  it('a slow device (a pose every 400 ms) can still hold still and start', () => {
+    const gate = createReadyGate(640, 360);
+    const r = [0, 400, 800, 1200, 1600, 2000, 2400, 2800].map(t => gate.observe([humanPose()], t));
+    expect(r.at(-1)!.ready).toBe(true);
+  });
   it('a long gap between frames does not count as standing still', () => {
     const gate = createReadyGate(640, 360);
     gate.observe([humanPose()], 0);
