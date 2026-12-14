@@ -7,7 +7,7 @@ import { createFullFrameIdentity } from '../tracking/identity';
 import { measureKnees, trackingPolicySnapshot } from './measure';
 import { poseQuality, type Torso } from '../biomechanics/poseQuality';
 import { kneeObservation } from '../biomechanics/jointQuality';
-import { FEET_POLICY, feetInView } from '../biomechanics/feet';
+import { FEET_POLICY, feetInView, type Foot } from '../biomechanics/feet';
 
 /** Target live inference rate. Same as uploaded video since ADR-081 (was higher than offline 5 Hz) so feedback feels immediate; identity gates are per-second. */
 export const LIVE_SAMPLING_HZ = 10;
@@ -72,36 +72,51 @@ export function liveSession(samples: readonly Sample[], info: LiveRunInfo, now =
 }
 
 /** Hands-free start: how long one person must stand still, fully in view, before a new segment begins. */
-export const READY_POLICY = { version: 'live-ready-hold-v1', holdMs: 1500, maxGapMs: 300, maxCenterTorso: 0.25, maxScaleChange: 1.15 } as const;
+export const READY_POLICY = { version: 'live-ready-hold-v2', holdMs: 1500, maxGapMs: 300, maxCenterTorso: 0.25, maxScaleChange: 1.15, feetFallbackMs: 4000, feetMinOkShare: 0.6 } as const;
+type ReadyReason = 'no-person' | 'multiple-people' | 'not-full-body' | 'feet-not-visible' | 'moving' | 'holding' | 'ready';
+export interface ReadyResult { ready: boolean; heldMs: number; reason: ReadyReason; missingFeet?: Foot[]; feetClear?: boolean }
 
 /**
  * Decides when a new live segment may start without anyone touching the device. It never edits or
  * unlocks an existing segment: a locked segment stays locked and is saved; only a brand-new analyzer
  * starts after exactly one reliable, still, full-body pose has been seen for READY_POLICY.holdMs.
+ *
+ * Feet (field report 2026-12-14, iPad test the same day): the feet decide only whether the knee-over-toe line can be
+ * trusted, never the knee angle. Over the last holdMs the needed feet must pass in ≥ 60 % of frames with a mean score
+ * ≥ FEET_POLICY.minHoldMean; one jittery frame no longer restarts the hold. A person who stays still for feetFallbackMs
+ * with unclear feet still starts (feetClear: false), and the overlay keeps hiding the toe line frame by frame.
  */
 export function createReadyGate(width: number, height: number, policy = READY_POLICY) {
-  let anchor: { torso: Torso; since: number; last: number; feetSum: number; feetN: number } | null = null;
+  let anchor: { torso: Torso; since: number; last: number } | null = null;
+  let feetWindow: { t: number; ok: boolean; score: number }[] = [];
   return {
-    reset() { anchor = null; },
-    observe(candidates: readonly Landmark[][], timeMs: number): { ready: boolean; heldMs: number; reason: 'no-person' | 'multiple-people' | 'not-full-body' | 'feet-not-visible' | 'moving' | 'holding' | 'ready' } {
+    reset() { anchor = null; feetWindow = []; },
+    observe(candidates: readonly Landmark[][], timeMs: number): ReadyResult {
       if (candidates.length !== 1) { anchor = null; return { ready: false, heldMs: 0, reason: candidates.length ? 'multiple-people' : 'no-person' }; }
       const points = candidates[0]!, qc = poseQuality(points, width, height);
       const kneeVisible = (['left', 'right'] as const).some(side => kneeObservation(points, side, width, height).reasons.length === 0);
       if (!qc.accepted || !qc.torso || !kneeVisible) { anchor = null; return { ready: false, heldMs: 0, reason: 'not-full-body' }; }
-      // Knee-over-toe lines need the toes: do not start while a foot is hidden or cut off (field report 2026-12-14).
       const feet = feetInView(points, width, height);
-      if (!feet.ok) { anchor = null; return { ready: false, heldMs: 0, reason: 'feet-not-visible' }; }
       const torso = qc.torso;
       const still = anchor && timeMs - anchor.last <= policy.maxGapMs && timeMs > anchor.last
         && Math.hypot(torso.x - anchor.torso.x, torso.y - anchor.torso.y) / Math.max(torso.length, anchor.torso.length) <= policy.maxCenterTorso
         && Math.max(torso.length / anchor.torso.length, anchor.torso.length / torso.length) <= policy.maxScaleChange;
-      if (!still) { const moved = anchor !== null; anchor = { torso, since: timeMs, last: timeMs, feetSum: feet.score, feetN: 1 }; return { ready: false, heldMs: 0, reason: moved ? 'moving' : 'holding' }; }
-      anchor!.last = timeMs; anchor!.feetSum += feet.score; anchor!.feetN++;
+      if (!still) feetWindow = [];
+      feetWindow = [...feetWindow.filter(f => timeMs - f.t < policy.holdMs), { t: timeMs, ok: feet.ok, score: feet.score }];
+      const missingFeet = feet.missing;
+      if (!still) {
+        const moved = anchor !== null; anchor = { torso, since: timeMs, last: timeMs };
+        return { ready: false, heldMs: 0, reason: !feet.ok ? 'feet-not-visible' : moved ? 'moving' : 'holding', missingFeet };
+      }
+      anchor!.last = timeMs;
       const heldMs = timeMs - anchor!.since;
-      if (heldMs < policy.holdMs) return { ready: false, heldMs, reason: 'holding' };
-      // A covered foot can pass single frames; over the whole hold it must be clearly visible on average.
-      if (anchor!.feetSum / anchor!.feetN < FEET_POLICY.minHoldMean) { anchor = null; return { ready: false, heldMs: 0, reason: 'feet-not-visible' }; }
-      return { ready: true, heldMs, reason: 'ready' };
+      const n = feetWindow.length;
+      const feetClear = feetWindow.filter(f => f.ok).length / n >= policy.feetMinOkShare
+        && feetWindow.reduce((a, f) => a + f.score, 0) / n >= FEET_POLICY.minHoldMean;
+      if (heldMs < policy.holdMs) return { ready: false, heldMs, reason: feet.ok ? 'holding' : 'feet-not-visible', missingFeet };
+      if (feetClear) return { ready: true, heldMs, reason: 'ready', feetClear: true };
+      if (heldMs >= policy.feetFallbackMs) return { ready: true, heldMs, reason: 'ready', feetClear: false, missingFeet };
+      return { ready: false, heldMs, reason: 'feet-not-visible', missingFeet };
     },
   };
 }

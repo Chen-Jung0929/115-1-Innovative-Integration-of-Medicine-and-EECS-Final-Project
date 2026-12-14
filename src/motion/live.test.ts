@@ -77,7 +77,7 @@ describe('hands-free ready gate', () => {
     expect(gate.observe([cut], 1300).reason).toBe('not-full-body');
     const hiddenToe = humanPose(.2); hiddenToe[32]!.visibility = .1; // a desk in front of the right toe
     expect(gate.observe([hiddenToe], 1350).reason).toBe('feet-not-visible');
-    // Single frames of a covered foot can pass 0.7; the hold average must still reach 0.75.
+    // Single frames of a covered foot can pass 0.7; the hold average must still reach 0.75 for a clear-feet start.
     const borderline = humanPose(.2); borderline[31]!.visibility = .71; borderline[32]!.visibility = .71;
     const g2 = createReadyGate(640, 360);
     const seen = [0,100,200,300,400,500,600,700,800,900,1000,1100,1200,1300,1400,1500].map(t => g2.observe([borderline], t));
@@ -86,6 +86,25 @@ describe('hands-free ready gate', () => {
     expect(gate.observe([], 1400).reason).toBe('no-person');
     for (let t = 1500; t < 3000; t += 100) expect(gate.observe([humanPose(.2)], t).ready).toBe(false);
     expect(gate.observe([humanPose(.2)], 3000).ready).toBe(true);
+  });
+  it('one jittery foot frame does not restart the hold', () => {
+    const gate = createReadyGate(640, 360);
+    const jitter = humanPose(); jitter[32]!.visibility = .3;
+    const r = [0,100,200,300,400,500,600,700,800,900,1000,1100,1200,1300,1400,1500].map(t => gate.observe([t === 700 ? jitter : humanPose()], t));
+    expect(r[7]!.reason).toBe('feet-not-visible');
+    expect(r.at(-1)).toMatchObject({ ready: true, feetClear: true });
+  });
+  it('starts without clear feet after standing still long enough, and names the unclear foot', () => {
+    const gate = createReadyGate(640, 360);
+    const covered = humanPose(); covered[31]!.visibility = .4; covered[32]!.visibility = .4;
+    let last;
+    for (let t = 0; t < READY_POLICY.feetFallbackMs; t += 100) {
+      last = gate.observe([covered], t);
+      expect(last.ready).toBe(false);
+    }
+    expect(last!.reason).toBe('feet-not-visible');
+    expect(last!.missingFeet?.length).toBeGreaterThan(0);
+    expect(gate.observe([covered], READY_POLICY.feetFallbackMs)).toMatchObject({ ready: true, feetClear: false });
   });
   it('a long gap between frames does not count as standing still', () => {
     const gate = createReadyGate(640, 360);
