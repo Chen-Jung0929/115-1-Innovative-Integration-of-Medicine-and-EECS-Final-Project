@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { Landmark } from '../domain/analysis';
 import { parsePelvisStudent, predictStudentPoints } from '../biomechanics/pelvisStudent';
 import { makeSample } from '../test/fixtures';
-import { pelvisPointsForFrame, pelvisViewForClip } from './PelvisOverlay';
+import { createPelvisViewHold, pelvisPointsForFrame, pelvisViewForClip } from './PelvisOverlay';
 
 type Vector = { what: string; W: number; H: number; landmarks: Landmark[] };
 const model = parsePelvisStudent(JSON.parse(readFileSync(resolve(__dirname, '../../public/student/pelvis-student-v5-full.json'), 'utf8')));
@@ -46,5 +46,18 @@ describe('pelvis drawing by camera position (ADR-140)', () => {
     expect(pelvisViewForClip(s, 'side')).toBe('side');
     expect(pelvisViewForClip(s, 'frontal')).toBe('frontal');
     expect(pelvisViewForClip(s, null)).toBeNull();
+  });
+  it('live frames switch between the two drawings only after the new view holds for 600 ms (ADR-142)', () => {
+    const side = vectors.find(v => v.what.includes('Cam0 standing'))!;
+    const hold = createPelvisViewHold();
+    const at = (t: number, v: Vector) => hold(makeSample({ sourceTimeMs: t, landmarks: v.landmarks }), v.W, v.H);
+    expect(at(0, front)).toBe('frontal');
+    expect(at(100, side)).toBe('frontal'); // one side-looking frame does not flip it
+    expect(at(200, front)).toBe('frontal');
+    expect(at(300, side)).toBe('frontal');
+    expect(at(800, side)).toBe('frontal');
+    expect(at(900, side)).toBe('side'); // held 600 ms
+    expect(at(1000, front)).toBe('side'); // a switch is pending …
+    expect(at(0, front)).toBe('frontal'); // … and a new segment restarts the clock: start from this frame
   });
 });

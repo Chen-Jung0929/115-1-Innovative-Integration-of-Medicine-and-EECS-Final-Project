@@ -56,12 +56,23 @@ export function pelvisModelVariant(model: { assetId?: string; assetSha256?: stri
 }
 
 export function usePelvisStudent(enabled: boolean, variant: AngleModelVariant): PelvisStudentModel | undefined {
-  const [loaded, setLoaded] = useState<{ variant: AngleModelVariant; model: PelvisStudentModel }>();
+  return usePelvisStudentStatus(enabled, variant).model;
+}
+
+/** Point labels are optional. A failed download must not stop the Full camera or require a new take. */
+export function usePelvisStudentStatus(enabled: boolean, variant: AngleModelVariant) {
+  const [loaded, setLoaded] = useState<{ variant: AngleModelVariant; model: PelvisStudentModel | null }>();
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!enabled || loaded?.variant === variant) return;
+    if (!enabled) return;
     let cancelled = false;
-    void loadPelvisStudent(variant).then(model => { if (!cancelled) setLoaded({ variant, model }); }, () => {});
+    setLoaded(previous => previous?.variant === variant && previous.model ? previous : undefined);
+    void loadPelvisStudent(variant).then(
+      model => { if (!cancelled) setLoaded({ variant, model }); },
+      () => { if (!cancelled) setLoaded({ variant, model: null }); },
+    );
     return () => { cancelled = true; };
-  }, [enabled, variant, loaded]);
-  return loaded?.variant === variant ? loaded.model : undefined;
+  }, [enabled, variant, attempt]);
+  const current = loaded?.variant === variant ? loaded.model : undefined;
+  return { model: current ?? undefined, failed: current === null, retry: () => setAttempt(n => n + 1) };
 }
