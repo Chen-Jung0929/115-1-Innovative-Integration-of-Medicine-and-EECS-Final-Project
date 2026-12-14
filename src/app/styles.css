@@ -103,6 +103,7 @@ details.fold p { overflow-wrap: anywhere; color: var(--muted); font-size: .92rem
 .usage-guide > summary { color: var(--text); }
 .usage-guide > h3 { margin-top: 16px; }
 details.fold { border-top: 1px solid var(--hair); margin-top: 14px; padding-top: 2px; }
+.activity-scope details.activity-fix { border-top: 0; margin-top: 0; padding-top: 0; }
 summary { cursor: pointer; list-style: none; padding: 10px 0; font-weight: 500; color: var(--accent); }
 summary::-webkit-details-marker { display: none; }
 summary::after { content: "›"; display: inline-block; margin-left: 8px; transition: transform .2s; }
@@ -228,9 +229,17 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .workspace { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); gap: clamp(20px, 1.6vw, 32px); }
   .video-stage, .video-stage video { width: 100%; }
 }
+/* Wide screens: put the 3D card beside the video instead of under it, so the
+   numbers column and the picture column end at similar heights. */
+@media (min-width: 1600px) {
+  .workspace:not(.preview-only) { grid-template-columns: minmax(0, 2.3fr) minmax(0, 1fr); }
+  .workspace > .stage-col:has(> .skeleton3d) { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); column-gap: clamp(20px, 1.6vw, 32px); align-items: start; }
+  .workspace > .stage-col:has(> .skeleton3d) > * { grid-column: 1; }
+  .workspace > .stage-col > .skeleton3d { grid-column: 2; grid-row: 1 / span 30; margin-top: 0; }
+}
 
-/* Phone and portrait tablet */
-@media (max-width: 820px) {
+/* Phone, tablet and narrow windows: one column */
+@media (max-width: 1100px) {
   :root { --stage-max-height: 62vh; }
   .workspace { grid-template-columns: minmax(0, 1fr); row-gap: 0; }
   /* Phone order: video and prompt, then the numbers, then the 3D card */
