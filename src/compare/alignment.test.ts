@@ -95,6 +95,11 @@ describe('manual temporal alignment', () => {
       const modified = { ...s,data:{...s.data,source:{...s.data.source,...extra}} };
       expect(compare(modified,modified,'knee.left').before.plannedCoverage).toMatchObject({basis:'unknown',planned:null,rate:null});
     }
-    expect(r.warnings.join(' ')).toMatch(/視角、動作規程.*來源 ID/);
+    const text = r.warnings.join(' ');
+    // Missing view/protocol is one plain, actionable instruction; other missing records are still named.
+    expect(text).toContain('請確認兩次都從同一側拍攝，並照相同要求做深蹲。若方向不同，建議重拍。');
+    expect(text.match(/同一側拍攝/g)).toHaveLength(1);
+    expect(text).not.toMatch(/視角|動作規程|可比性/);
+    expect(text).toMatch(/少了部分紀錄（.*來源 ID/);
   });
 });

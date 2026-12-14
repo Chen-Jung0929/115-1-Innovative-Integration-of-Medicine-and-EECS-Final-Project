@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectSquats } from './autoSquat';
+import { describeExclusions, detectSquats } from './autoSquat';
 
 const flexion = [5,5,5,5,12,24,42,62,75,75,62,42,24,12,5,5,5,5];
 const series = (values: number[], step = 100, offset = 0) => values.map((valueDeg, i) =>
@@ -40,5 +40,32 @@ describe('squat repetitions from trusted 2D knee samples', () => {
     expect(result.repetitions).toHaveLength(1);
     expect(result.skippedSegments).toBe(1);
     expect(detectSquats(series(flexion),'flexion',NaN).repetitions).toHaveLength(0);
+  });
+  it('logs every excluded stretch with its source time and a plain reason', () => {
+    // Identity lost for the first 0.4 s, one rep cut off by the end of the clip.
+    const input = series([...flexion,...flexion.slice(0,10)]).map((p,i)=> i<4 ?
+      {...p,valueDeg:null,trackingState:'MANUAL_REVIEW_REQUIRED',invalidReasons:['identity-uncertain']} : p);
+    const result = detectSquats(input,'flexion',10);
+    const kinds = result.excluded.map(e=>e.kind);
+    expect(kinds).toContain('tracking-gap');
+    expect(kinds).toContain('cut-off');
+    const gap = result.excluded.find(e=>e.kind==='tracking-gap')!;
+    expect(gap).toMatchObject({ startMs:0, endMs:400 });
+    expect(gap.reason).toContain('其他人');
+    expect(describeExclusions(result.excluded)[0]).toMatch(/^0\.0–0\.4 秒：/);
+  });
+  it('names a too-fast descent instead of failing silently', () => {
+    const quick = [5,5,5,5,75,75,5,5,5,5];
+    const result = detectSquats(series(quick),'flexion',10);
+    expect(result.repetitions).toHaveLength(0);
+    expect(result.excluded.map(e=>e.kind)).toEqual(['phase-duration']);
+    expect(result.excluded[0]!.reason).toMatch(/下蹲 .* 秒、起身 .* 秒/);
+    expect(result.reason).toContain('時間不在範圍內');
+  });
+  it('lists shallow bends without counting them as skipped squats', () => {
+    const result = detectSquats(series([5,5,5,5,9,18,22,18,9,5,5,5,5,...flexion]),'flexion',10);
+    expect(result.repetitions).toHaveLength(1);
+    expect(result.skippedSegments).toBe(0);
+    expect(result.excluded.map(e=>e.kind)).toEqual(['too-shallow']);
   });
 });
