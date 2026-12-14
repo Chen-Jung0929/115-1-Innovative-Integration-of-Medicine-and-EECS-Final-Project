@@ -1,7 +1,7 @@
 import { flexionProxy } from '../biomechanics/knee';
 import { hipFlexionProxy, POSTURE_POLICY } from '../biomechanics/posture';
 import { PROXY_DEFINITION } from '../domain/analysis';
-import { detectSquats } from './autoSquat';
+import { describeExclusions, detectSquats, type ExcludedSegment } from './autoSquat';
 import { AlignmentError, angleKind, alignedCoordinates, resolveAlignment, type Alignment, type Role } from './alignment';
 import { plannedCoverage } from './coverage';
 import pkg from '../../package.json';
@@ -70,6 +70,8 @@ function compatible(before: Selection, after: Selection, metric: Metric) {
   return { a,b,first,second };
 }
 
+/** Shown when either recording lacks the shooting direction or movement instructions. */
+export const COMPARABILITY_CHECK = '請確認兩次都從同一側拍攝，並照相同要求做深蹲。若方向不同，建議重拍。';
 const qcKeys = ['qcPolicyVersion','trackingPolicyVersion','identityPolicyVersion','jointPolicyVersion','replayStrategy'] as const;
 function differentQc(a: ComparisonInput['source'], b: ComparisonInput['source']) {
   return qcKeys.some(key=>a[key]!==b[key]);
@@ -85,16 +87,19 @@ function compareRanges(before: Selection, after: Selection, metric: Metric, buil
   if (first.samplingPolicy !== second.samplingPolicy && first.inputKind === 'video' && second.inputKind === 'video')
     warnings.push('兩片的取樣方式不同或有一片未記錄，請核對來源時間。');
   if (first.sessionId !== unknown && first.sessionId === second.sessionId) warnings.push('兩份資料的 Session ID 相同，請確認選取的量測。');
+  // Shooting direction (view) and movement instructions (protocol) are not recorded for uploaded videos.
+  // Tell the user what to check in plain words, once, instead of naming the missing fields.
+  if ([first, second].some(src => src.view === unknown || src.protocol === unknown))
+    warnings.push(COMPARABILITY_CHECK);
   for (const [name, src] of [['前測', first], ['後測', second]] as const) {
     const missing = ([
-      ['視角', src.view], ['動作規程', src.protocol], ['Session ID', src.sessionId],
-      ['來源 ID', src.sourceId], ['輸入類型', src.inputKind], ['程式版本', src.applicationVersion],
+      ['Session ID', src.sessionId], ['來源 ID', src.sourceId], ['輸入類型', src.inputKind], ['程式版本', src.applicationVersion],
       ['取樣頻率', src.samplingHz], ['輸入空間', src.inputSpace],
     ] as const).filter(([,value]) => value === unknown).map(([field]) => field);
-    if (missing.length) warnings.push(name + '缺少' + missing.join('、') + '，請核對兩次量測的可比性。');
+    if (missing.length) warnings.push(`${name}的檔案少了部分紀錄（${missing.join('、')}），結果仍可參考；請確認選的是正確的量測檔。`);
   }
   if ((['view','protocol'] as const).some(field => first[field] !== unknown && second[field] !== unknown && first[field] !== second[field]))
-    warnings.push('兩次量測記錄的視角或動作規程不同，請先確認可比性。');
+    warnings.push('兩次的拍攝方向或深蹲要求不一樣，數字不能直接比。請用相同方式重拍一次再比較。');
   const [joint, side] = metric.split('.') as [string, string];
   const alignment = resolveAlignment(options, left, right);
   function aligned(record: typeof left, role: Role) {
@@ -112,6 +117,8 @@ export interface RepetitionSummary {
 }
 export interface SetSummary {
   repetitions: RepetitionSummary[]; skippedSegments: number; medianPeakFlexionDeg: number | null; medianRomDeg: number | null;
+  /** Every stretch that did not become a counted squat, with source times and a plain reason. */
+  excluded: ExcludedSegment[];
 }
 interface SquatSet {
   before: SetSummary; after: SetSummary; selected: { before: number; after: number };
@@ -146,13 +153,14 @@ export function compareSquatSeries(before: Selection, after: Selection, metric: 
     const full = { ...selection, interval: extent(selection.data) };
     const result = detectSquats(describe(full,metric,measurement).samples,kind as 'interior' | 'flexion',
       typeof hz === 'number' ? hz : NaN);
-    if (!result.repetitions.length) throw new AlignmentError(title + '：' + result.reason);
+    if (!result.repetitions.length) throw new AlignmentError(title + '：' + result.reason,
+      describeExclusions(result.excluded, Infinity).map(line => title + ' ' + line)); // No export exists on failure: list all.
     const repetitions = result.repetitions.map((rep,i)=>{
       const stats = describe({...selection,interval:{startMs:rep.startMs,endMs:rep.endMs}},metric,measurement);
       return { ...rep, index:i+1, peakFlexionDeg:kind==='interior' ? stats.flexionProxy?.maxDeg ?? null : stats.stats.maxDeg,
         romDeg:stats.stats.romDeg };
     });
-    return { repetitions, skippedSegments:result.skippedSegments,
+    return { repetitions, skippedSegments:result.skippedSegments, excluded:result.excluded,
       medianPeakFlexionDeg:median(repetitions.map(r=>r.peakFlexionDeg)), medianRomDeg:median(repetitions.map(r=>r.romDeg)) };
   }
   const x = find(before,a,'前測'), y = find(after,b,'後測');

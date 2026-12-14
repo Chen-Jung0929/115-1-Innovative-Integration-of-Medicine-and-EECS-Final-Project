@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSPro
 import type { Role } from '../compare/alignment';
 import { availableForComparison, type VideoSources } from '../compare/useVideoSources';
 import { MAX_DURATION_SECONDS, type Sample, type Session } from '../domain/analysis';
-import { canRecord, downloadBlob, recordingFile, recordingFilename, startRecorder, type SegmentRecorder } from '../input/recorder';
+import { canRecord, downloadBlob, pickRecorderMime, recordingFile, recordingFilename, startRecorder, type SegmentRecorder } from '../input/recorder';
+import { FEET_HINT } from '../biomechanics/feet';
+import { createStallMonitor, recordingFormat, stallAdvice, type RecordingHealth } from '../input/recordingHealth';
 import { cameraErrorMessage, cameraUnavailableReason, listCameras, openCamera, stopCamera, streamDeviceId, type Facing } from '../input/camera';
 import { fullFrameSelection } from '../input/singleSubject';
 import { createPoseEngine, modelBytes, MODEL_LOAD_ERROR, MODEL_VERSION, type PoseEngine } from '../pose/mediapipe';
@@ -50,6 +52,7 @@ export function waitStatus(ready: Ready | null): string {
   if (!ready || ready.reason === 'no-person') return `全身入鏡，站好不動 ${hold} 秒後自動開始。`;
   if (ready.reason === 'multiple-people') return '畫面中不只一人，請只留下受測者，才會開始量測。';
   if (ready.reason === 'not-full-body') return '還沒拍到全身，請讓頭和腳都入鏡。';
+  if (ready.reason === 'feet-not-visible') return `${FEET_HINT}（腳尖要清楚看得到），才會開始量測。`;
   return `站好了，請保持不動… ${(ready.heldMs / 1000).toFixed(1)} / ${hold} 秒`;
 }
 
@@ -97,7 +100,9 @@ function seekRecording(v: HTMLVideoElement, seconds: number) {
 const cameraKey = (s: MediaStream | null) => streamDeviceId(s) || (s?.getVideoTracks()[0]?.label ?? '');
 
 /** One recording from opening the camera to closing it (ADR-095): raw camera picture and a skeleton copy. */
-export type CameraRecording = { id: string; startedAt: number; endedAt: number | null; status: 'recording' | 'processing' | 'done'; raw: Blob | null; skeleton: Blob | null };
+export type CameraRecording = { id: string; startedAt: number; endedAt: number | null; status: 'recording' | 'processing' | 'done'; raw: Blob | null; skeleton: Blob | null;
+  /** What was recorded and whether the page stalled while recording (field report 2026-12-14). */
+  format?: string; health?: RecordingHealth; skeletonWanted?: boolean };
 /** Where a saved segment starts inside its camera recording. */
 export type SegmentLink = { recordingId: string; offsetMs: number };
 /** Saved live results kept by the parent while the camera page is closed (ADR-092). Mutated in place. */
@@ -172,10 +177,17 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   // Recordings (ADR-091, ADR-095): kept in memory on this device only, downloaded on request, never uploaded.
   const recordings = useSyncExternalStore(store.subscribe, store.getRecordings, store.getRecordings);
   const [record, setRecord] = useState(store.preferences.record);
+  // The skeleton copy costs a full-frame canvas draw and a second encoder on every camera frame.
+  const [recordSkeleton, setRecordSkeleton] = useState(true);
+  // Start cue (field report 2026-12-14): a large check mark and an optional short beep, so a person
+  // standing side-on does not have to keep looking back at the screen.
+  const [beep, setBeep] = useState(true);
+  const beepRef = useRef(beep); beepRef.current = beep;
+  const [startCue, setStartCue] = useState(0);
   useEffect(() => {
     store.preferences = { facing, mirrored, record, referenceLines };
   }, [store, facing, mirrored, record, referenceLines]);
-  const rec = useRef<{ id: string; raw: SegmentRecorder | null; skel: SegmentRecorder | null; mediaStartMs: number | null; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const rec = useRef<{ id: string; raw: SegmentRecorder | null; skel: SegmentRecorder | null; mediaStartMs: number | null; timer: ReturnType<typeof setTimeout>; stalls: ReturnType<typeof createStallMonitor> } | null>(null);
   const pendingLink = useRef<SegmentLink | null>(null);
   const composite = useRef<HTMLCanvasElement | null>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -251,15 +263,20 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   function startRecording(width: number, height: number) {
     if (!record || !stream.current || !canRecord()) return;
     const raw = startRecorder(stream.current);
-    const c = document.createElement('canvas'); c.width = width; c.height = height;
-    composite.current = c; drawComposite();
-    const skel = 'captureStream' in c ? startRecorder(c.captureStream(30), 1_000_000) : null;
-    if (!skel) composite.current = null;
+    let skel: SegmentRecorder | null = null;
+    if (recordSkeleton) {
+      const c = document.createElement('canvas'); c.width = width; c.height = height;
+      composite.current = c; drawComposite();
+      skel = 'captureStream' in c ? startRecorder(c.captureStream(30), 1_000_000) : null;
+      if (!skel) composite.current = null;
+    }
     if (!raw && !skel) return;
     const id = crypto.randomUUID();
     const timer = setTimeout(() => { stopRecording(); setNotice(`整段錄影已達 ${MAX_RECORDING_MS / 60000} 分鐘上限，之後不再錄影（量測照常進行）。`); }, MAX_RECORDING_MS);
-    rec.current = { id, raw, skel, mediaStartMs: null, timer };
-    const recording: CameraRecording = { id, startedAt: Date.now(), endedAt: null, status: 'recording', raw: null, skeleton: null };
+    rec.current = { id, raw, skel, mediaStartMs: null, timer, stalls: createStallMonitor() };
+    const cameraFps = stream.current.getVideoTracks()[0]?.getSettings().frameRate ?? null;
+    const format = recordingFormat(pickRecorderMime(t => MediaRecorder.isTypeSupported(t)), width, height, cameraFps);
+    const recording: CameraRecording = { id, startedAt: Date.now(), endedAt: null, status: 'recording', raw: null, skeleton: null, format, skeletonWanted: recordSkeleton };
     store.setRecordings([recording, ...store.getRecordings()].slice(0, MAX_RECORDINGS));
   }
 
@@ -268,7 +285,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     const r = rec.current;
     if (!r) return;
     rec.current = null; clearTimeout(r.timer); composite.current = null;
-    updateRecording(r.id, { status: 'processing', endedAt: Date.now() });
+    updateRecording(r.id, { status: 'processing', endedAt: Date.now(), health: r.stalls.summary() });
     void Promise.all([r.raw ? r.raw.stop() : null, r.skel ? r.skel.stop() : null])
       .then(([raw, skeleton]) => updateRecording(r.id, { status: 'done', raw: raw ?? null, skeleton: skeleton ?? null }));
   }
@@ -320,6 +337,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     const t = meta.mediaTime * 1000;
     if (a) perf.current?.frame(t, meta.presentedFrames);
     if (rec.current && rec.current.mediaStartMs === null) rec.current.mediaStartMs = t; // Recording time 0 ≈ this frame.
+    rec.current?.stalls.frame(performance.now());
     drawComposite(); // Every camera frame, so the skeleton video is as smooth as the camera.
     if (!dueForSample(lastSampleMs.current, t)) return;
     const ctx = c.getContext('2d');
@@ -335,6 +353,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       setReady(r);
       if (!r?.ready) return;
       beginSegment(c.width, c.height, t); setNotice('');
+      setStartCue(n => n + 1); if (beepRef.current) playStartBeep();
       perf.current?.frame(t, meta.presentedFrames);
       current = analyzer.current!;
     }
@@ -379,6 +398,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     opening.current?.abort();
     const controller = new AbortController(); opening.current = controller;
     setState('starting');
+    if (beepRef.current) primeBeep(); // Browsers allow sound only after a click; this click counts.
     setPreparing(model ? '讀取本機模型…' : '準備 Full 模型…');
     try {
       const prepareStart = performance.now();
@@ -542,6 +562,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         <label className="compact">鏡頭方向<select value={facing} disabled={state !== 'off'} onChange={e => { const f = e.target.value as Facing; setFacing(f); setMirrored(f === 'user'); }}><option value="user">前鏡頭</option><option value="environment">後鏡頭</option></select></label>
         {live && cameraCount > 1 && canSwitch && <button className="secondary" onClick={() => void switchCamera()}>切換到{facing === 'user' ? '後' : '前'}鏡頭</button>}
         <label className="switch"><input type="checkbox" role="switch" checked={record} disabled={state !== 'off'} onChange={e => setRecord(e.target.checked)} /><span>錄下整段影片</span></label>
+        {record && <label className="switch"><input type="checkbox" role="switch" checked={recordSkeleton} disabled={state !== 'off'} onChange={e => setRecordSkeleton(e.target.checked)} /><span>同時錄含骨架影片（較耗電腦效能）</span></label>}
+        <label className="switch"><input type="checkbox" role="switch" checked={beep} onChange={e => { setBeep(e.target.checked); if (e.target.checked) primeBeep(); }} /><span>開始時提示音</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={mirrored} disabled={state !== 'off'} onChange={e => setMirrored(e.target.checked)} /><span>畫面像照鏡子</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={referenceLines} onChange={e => setReferenceLines(e.target.checked)} /><span>參考線</span></label>
         {sensor === 'off' && <button className="secondary" onClick={() => void enableSensor()}>讀取手機俯角</button>}
@@ -569,6 +591,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           <video ref={video} playsInline muted aria-label="即時鏡頭畫面" />
           <Overlay sample={sample} width={size.width} height={size.height} side={side} muted={showReferenceLines} />
           {showReferenceLines && <BodyReferenceOverlay sample={sample} width={size.width} height={size.height} />}
+          {live && measuring && startCue > 0 && <StartCue key={startCue} />}
           {markerSample && pelvisDrawing && <PelvisOverlay sample={markerSample} points={pelvisDrawing} width={size.width} height={size.height} mirrored={mirrored} />}
         </div>
         {pelvisDrawing && <p className="small muted">紫線 · 骨盆估計位置</p>}
@@ -650,6 +673,8 @@ function RecordingRow({ r, latest, live, clips, captureRole, onCompare, onFullAn
     <span className="recording-time">{latest && <strong>最新</strong>} {clock(r.startedAt)} 開始 · {r.endedAt === null ? '錄影中…' : durationLabel((r.endedAt - r.startedAt) / 1000)}</span>
     {r.status === 'processing' && <span role="status" className="muted small">影片處理中…</span>}
     {r.status === 'done' && !r.raw?.size && <span role="status" className="muted small">沒有可用原片，無法比較。</span>}
+    {r.format && <span className="muted small">{r.format}{r.skeletonWanted === false ? ' · 只錄原始畫面' : ''}</span>}
+    {r.health && stallAdvice(r.health, r.skeletonWanted !== false) && <p role="status" className="compare-warning recording-health">{stallAdvice(r.health, r.skeletonWanted !== false)}</p>}
     {r.raw && !ready && r.status === 'done' && r.raw.size > 0 &&
       <span className="muted small">超出比較上限，請先裁至 {MAX_DURATION_SECONDS / 60} 分鐘、500 MB 內。</span>}
     {ready && onCompare && <div className="recording-assign">
@@ -667,4 +692,25 @@ function RecordingRow({ r, latest, live, clips, captureRole, onCompare, onFullAn
       {r.skeleton && <button title="下載整段影片（含骨架）" onClick={() => downloadBlob(recordingFilename(r.startedAt, r.skeleton!.type, true), r.skeleton!)}>下載含骨架</button>}
     </div>
   </div>;
+}
+
+/** Large check mark shown once when a segment starts by itself; it fades out on its own. */
+function StartCue() {
+  const [shown, setShown] = useState(true);
+  useEffect(() => { const t = setTimeout(() => setShown(false), 1800); return () => clearTimeout(t); }, []);
+  return shown ? <div className="start-cue" role="status"><span className="start-cue-mark" aria-hidden="true">✓</span><span>可以開始</span></div> : null;
+}
+
+let beepContext: AudioContext | null = null;
+function primeBeep() { try { beepContext ??= new AudioContext(); void beepContext.resume(); } catch { /* no audio */ } }
+/** One short, quiet tone. Silently does nothing where audio is unavailable or blocked. */
+function playStartBeep() {
+  try {
+    beepContext ??= new AudioContext();
+    const ctx = beepContext, osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.frequency.value = 880; gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.25);
+    osc.connect(gain).connect(ctx.destination); osc.start(); osc.stop(ctx.currentTime + 0.27);
+  } catch { /* no audio */ }
 }

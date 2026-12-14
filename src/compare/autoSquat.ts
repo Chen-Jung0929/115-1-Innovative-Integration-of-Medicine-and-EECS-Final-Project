@@ -6,29 +6,69 @@ export const AUTO_SQUAT_POLICY = {
 
 interface Observation {
   sourceTimeMs: number; valueDeg: number | null; gapBefore: boolean;
-  trackingState?: string; trackingReasons?: readonly string[];
+  trackingState?: string; trackingReasons?: readonly string[]; invalidReasons?: readonly string[];
 }
 
 export interface SquatEvents {
   startMs: number; bottomMs: number; endMs: number;
 }
 
-interface Detection { repetitions: SquatEvents[]; skippedSegments: number; reason?: string }
-const no = (reason: string, skippedSegments = 0): Detection => ({ repetitions:[], skippedSegments, reason });
+/** Why a stretch of the clip did not become a counted squat. Times are source times in ms. */
+export type ExclusionKind = 'tracking-gap' | 'too-shallow' | 'cut-off' | 'short-stand' | 'no-return' | 'unclear-bottom' | 'phase-duration';
+export interface ExcludedSegment { startMs: number; endMs: number; kind: ExclusionKind; reason: string }
+interface Detection { repetitions: SquatEvents[]; skippedSegments: number; excluded: ExcludedSegment[]; reason?: string }
+const no = (reason: string, skippedSegments = 0, excluded: ExcludedSegment[] = []): Detection =>
+  ({ repetitions:[], skippedSegments, excluded, reason });
+const sec = (ms: number) => (ms / 1000).toFixed(1);
+const GAP_REPORT_MS = 300;
+function gapReason(state: string | undefined, reasons: readonly string[]): string {
+  if (state === 'MANUAL_REVIEW_REQUIRED' || reasons.includes('identity-uncertain'))
+    return '無法確認是同一個人（畫面裡可能還有其他人），這段不計算';
+  if (state === 'LOST' || reasons.includes('target-lost')) return '畫面中找不到受測者，這段不計算';
+  return '膝蓋關節點不夠清楚，這段不計算';
+}
+
+/** Readable one-line summary of excluded stretches, earliest first. */
+export function describeExclusions(excluded: readonly ExcludedSegment[], limit = 6): string[] {
+  const lines = excluded.map(e => `${sec(e.startMs)}–${sec(e.endMs)} 秒：${e.reason}`);
+  return lines.length > limit ? [...lines.slice(0, limit), `另有 ${lines.length - limit} 段未列出（完整清單在匯出的 JSON）。`] : lines;
+}
 
 export function detectSquats(samples: readonly Observation[], kind: 'interior' | 'flexion', hz: number): Detection {
   if (!Number.isFinite(hz) || hz < 4) return no('取樣頻率不足或未知。');
   const p = AUTO_SQUAT_POLICY;
+  const excluded: ExcludedSegment[] = [];
   const runs: { t: number; flex: number }[][] = [];
   let run: { t: number; flex: number }[] = [];
+  // An open stretch of unusable samples: when it started and why.
+  let gap: { startMs: number; state?: string; reasons: string[] } | null = null;
   function split() { if (run.length) runs.push(run); run = []; }
+  function closeGap(endMs: number) {
+    if (gap && endMs - gap.startMs >= GAP_REPORT_MS)
+      excluded.push({ startMs:gap.startMs, endMs, kind:'tracking-gap', reason:gapReason(gap.state, gap.reasons) });
+    gap = null;
+  }
+  let previousMs: number | null = null;
   for (const s of samples) {
     const breaks = s.gapBefore || s.trackingReasons?.some(r => r.startsWith('restart-after-'));
     if (breaks) split();
+    if (s.gapBefore && previousMs !== null && !gap)
+      excluded.push({ startMs:previousMs, endMs:s.sourceTimeMs, kind:'tracking-gap',
+        reason:`取樣跳了 ${sec(s.sourceTimeMs - previousMs)} 秒（影片在這裡沒有讀到畫面），這段不計算` });
+    previousMs = s.sourceTimeMs;
     if (s.valueDeg === null || !Number.isFinite(s.valueDeg) || s.valueDeg < 0 || s.valueDeg > 180 ||
-        s.trackingState === 'MANUAL_REVIEW_REQUIRED') { split(); continue; }
+        s.trackingState === 'MANUAL_REVIEW_REQUIRED') {
+      split();
+      gap ??= { startMs:s.sourceTimeMs, reasons:[] };
+      if (s.trackingState && s.trackingState !== 'TRACKING') gap.state ??= s.trackingState;
+      gap.reasons.push(...(s.invalidReasons ?? []), ...(s.trackingReasons ?? []));
+      continue;
+    }
+    closeGap(s.sourceTimeMs);
     run.push({ t: s.sourceTimeMs, flex: kind === 'interior' ? 180 - s.valueDeg : s.valueDeg });
   }
+  const last = samples[samples.length - 1];
+  if (last) closeGap(last.sourceTimeMs);
   split();
   const curves = runs.map(points => points.map((v, i) => {
     const a = points[i-1], b = points[i+1];
@@ -36,7 +76,7 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
     return { ...v, flex };
   }));
   const all = curves.flatMap(r => r.map(v => v.flex)).sort((a,b) => a-b);
-  if (all.length < 7) return no('有效膝角取樣不足。');
+  if (all.length < 7) return no('有效膝角取樣不足。', 0, excluded);
   const base = all[Math.floor((all.length - 1) * p.baselineQuantile)]!;
   const top = base + p.topBandDeg, minimum = base + p.minExcursionDeg;
   const detected: SquatEvents[] = [];
@@ -70,12 +110,21 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
         else valley = Math.min(valley, flex);
         i++;
       }
-      if (points[peak]!.flex < minimum) continue;
+      const fromMs = points[Math.max(from - 1, 0)]!.t, toMs = points[Math.min(i, points.length - 1)]!.t;
+      const skip = (k: ExclusionKind, reason: string) => {
+        skipped++; excluded.push({ startMs:fromMs, endMs:toMs, kind:k, reason });
+      };
+      if (points[peak]!.flex < minimum) {
+        excluded.push({ startMs:fromMs, endMs:toMs, kind:'too-shallow',
+          reason:`膝蓋只多彎約 ${Math.round(points[peak]!.flex - base)}°，未達 ${p.minExcursionDeg}°，不算一次深蹲` });
+        continue;
+      }
       const start = from - 1, end = i;
-      if (compound) { skippedCompound = true; skipped++; continue; }
+      if (compound) { skippedCompound = true; skip('no-return', '兩次下蹲之間沒有看到站直，無法分開計次'); continue; }
       if (start < 0 || end >= points.length) {
         firstIssue ??= start < 0 ? boundaryIssue(points[0]!.t, 'start') : boundaryIssue(points[points.length - 1]!.t, 'end');
-        skipped++; continue;
+        skip('cut-off', start < 0 ? '下蹲開始前追蹤中斷或影片剛開始，看不到起始站姿' : '站回之前追蹤中斷或影片結束，看不到站回');
+        continue;
       }
       let before = start, after = end;
       while (before > 0 && points[before-1]!.flex <= top) before--;
@@ -86,7 +135,8 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
       const shortEnd = after === points.length-1 && points[after]!.t - points[end]!.t < p.minStandMs;
       if (shortStart || shortEnd) {
         firstIssue ??= shortStart ? boundaryIssue(points[before]!.t, 'start') : boundaryIssue(points[after]!.t, 'end');
-        skipped++; continue;
+        skip('short-stand', `${shortStart ? '開始前' : '站回後'}站直不到 ${p.minStandMs / 1000} 秒就中斷，無法確認是完整一次`);
+        continue;
       }
       // Center one contiguous near-maximum plateau, never bridge a later separate peak.
       const cut = points[peak]!.flex - p.peakBandDeg;
@@ -95,21 +145,23 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
       while (hi+1 < end && points[hi+1]!.flex >= cut) hi++;
       if (points.slice(from, lo).some(v => v.flex >= cut) || points.slice(hi+1, end).some(v => v.flex >= cut)) {
         firstIssue ??= `${(points[peak]!.t / 1000).toFixed(2)} 秒附近有多個蹲底候選，無法對齊。`;
-        skipped++; continue;
+        skip('unclear-bottom', '蹲到最低時膝角有兩個接近的最低點，無法決定哪一個是最低點'); continue;
       }
       const mid = (points[lo]!.t + points[hi]!.t) / 2;
       let center = lo;
       while (center < hi && Math.abs(points[center+1]!.t - mid) < Math.abs(points[center]!.t - mid)) center++;
       const startMs = points[start]!.t, bottomMs = points[center]!.t, endMs = points[end]!.t;
-      if ([bottomMs - startMs, endMs - bottomMs].some(d => d < p.minPhaseMs || d > p.maxPhaseMs)) {
+      const down = bottomMs - startMs, up = endMs - bottomMs;
+      if ([down, up].some(d => d < p.minPhaseMs || d > p.maxPhaseMs)) {
         firstIssue ??= `${(bottomMs / 1000).toFixed(2)} 秒附近的下蹲或起身時間超出對齊範圍。`;
-        skipped++; continue;
+        skip('phase-duration', `下蹲 ${sec(down)} 秒、起身 ${sec(up)} 秒，需介於 ${p.minPhaseMs / 1000}–${p.maxPhaseMs / 1000} 秒`); continue;
       }
       detected.push({ startMs, bottomMs, endMs });
     }
   }
-  if (detected.length) return { repetitions:detected, skippedSegments:skipped };
-  if (skippedCompound) return no('深蹲之間未確認站回，無法分開計次。', skipped);
-  if (firstIssue) return no(firstIssue, skipped);
-  return no('未找到完整下蹲與站回，請確認取景和側別。');
+  excluded.sort((a, b) => a.startMs - b.startMs);
+  if (detected.length) return { repetitions:detected, skippedSegments:skipped, excluded };
+  if (skippedCompound) return no('深蹲之間未確認站回，無法分開計次。', skipped, excluded);
+  if (firstIssue) return no(firstIssue, skipped, excluded);
+  return no('未找到完整下蹲與站回，請確認取景和側別。', 0, excluded);
 }
