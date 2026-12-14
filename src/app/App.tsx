@@ -48,16 +48,25 @@ import { VideoReview } from './VideoReview';
 import { VideoResultSummary } from './VideoResultSummary';
 import { videoResultSummary, videoTrackingMessage } from './videoResultStatus';
 import { ShootingTips } from './shootingTips';
+import { ACTIVITY_LABELS, recogniseSegments, segmentAt, type RecognisedActivity } from './activityModel';
+import { ACTIVITY_MODEL } from './activityWeights';
+import { clipCameraView, exerciseReadings } from './exerciseAngles';
 
-const VIDEO_ACTIVITIES = {
-  unspecified: '未指定',
-  squat: '深蹲',
-  'sit-to-stand': '坐到站',
-  'push-up': '伏地挺身',
-  other: '其他動作',
-} as const;
-type VideoActivity = keyof typeof VIDEO_ACTIVITIES;
+/** Which readouts are shown. Squat and sit-to-stand have their own; other exercises show skeleton and knee angles. */
+type VideoActivity = 'unspecified' | 'squat' | 'sit-to-stand' | 'push-up' | 'other';
+/** The correction menu: automatic by default, any recognisable exercise, or knee angles only. */
+type ActivityChoice = 'auto' | 'unspecified' | RecognisedActivity;
+const clock = (ms: number) => { const t = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+const ACTIVITY_CHOICES: [ActivityChoice, string][] = [['auto', '自動辨識'], ...Object.entries(ACTIVITY_LABELS) as [RecognisedActivity, string][], ['unspecified', '只看膝角']];
+const SCOPE_TEXT: Record<VideoActivity, string> = {
+  squat: '顯示全部角度與姿勢提示。', 'sit-to-stand': '顯示骨架、膝角與骨盆估計點。',
+  'push-up': '顯示骨架、膝角與這個動作的角度。', other: '顯示骨架、膝角與這個動作的角度。', unspecified: '只顯示骨架與膝角。',
+};
 const KNEE_CHART_METRICS = ['knee', 'knee3d'] as const;
+/** Which readouts a recognised exercise gets: squat and sit-to-stand have their own; the rest show skeleton and knee angles. */
+function recognisedView(a: RecognisedActivity | null): VideoActivity {
+  return a === 'squat' || a === 'sit-to-stand' || a === 'push-up' ? a : a ? 'other' : 'unspecified';
+}
 
 // Fixed at build time. The public bundle has no research controls or runtime switch.
 const regression = import.meta.env.DEV && import.meta.env.MODE === 'regression';
@@ -94,7 +103,15 @@ export function App() {
   const [selection,setSelection]=useState<SubjectSelection|null>(null);
   const [sampleIndex, setSampleIndex] = useState(0);
   const [chartMetric,setChartMetric]=useState<ChartMetric>('knee');
-  const [activity, setActivity] = useState<VideoActivity>('unspecified');
+  const [chosenActivity, setActivity] = useState<ActivityChoice>('auto');
+  // Default: recognise the exercise from the analysed skeleton, segment by segment, so a recording that changes exercise
+  // follows along (display only; angles are unchanged).
+  const cameraView = useMemo(() => session ? clipCameraView(session.samples, session.metadata.sourceWidthPx || 1, session.metadata.sourceHeightPx || 1) : 'unknown', [session]);
+  const segments = useMemo(() => session ? recogniseSegments(session.samples, session.metadata.sourceWidthPx || 1, session.metadata.sourceHeightPx || 1, ACTIVITY_MODEL) : [], [session]);
+  const currentSegment = segmentAt(segments, timeMs);
+  const recognisedNow = currentSegment?.activity ?? null;
+  const shownExercise = chosenActivity === 'auto' ? recognisedNow : chosenActivity === 'unspecified' ? null : chosenActivity;
+  const activity: VideoActivity = recognisedView(shownExercise);
   const [frontalView,setFrontalView]=useState(true);
   const squatChecks = activity === 'squat';
   const showSquatLines = squatChecks && frontalView;
@@ -150,7 +167,7 @@ export function App() {
     const controller = new AbortController(); task.current = controller;
     video.current.pause();
     sourceFile.current=file; workspace?.reset();
-    setActivity('unspecified');setChartMetric('knee');
+    setActivity('auto');setChartMetric('knee');
     setSelection(null); setSession(null); setStale(false); setInfo(null); setError(''); setNotice(''); setBusy(false); setLoading(true); setTimeMs(0); setSeeking(true);
     if (url.current) URL.revokeObjectURL(url.current);
     url.current = null;
@@ -186,7 +203,17 @@ export function App() {
       },{pipeline:workspace?.config ?? DEFAULT_PIPELINE,samplingHz,modelVariant,...(sourceSha256?{sourceSha256}:{}),
         ...(heavyFile ? {sourceFile:heavyFile} : {})});
       controller.signal.throwIfAborted(); if(storedSession)setHistory(h=>[...h,storedSession]);setSession({...result,analysisRevision:{...result.analysisRevision,parentSessionId:storedSession?.metadata.sessionId??null}});setStale(false);
-      if (video.current && result.samples[0]) video.current.currentTime = replayTimeMs(result.samples[0]) / 1000;
+      // Open on the most bent knee (smallest measured 2D interior angle), not on frame 0, which is often
+      // standing or before the person is in view. Display only: no value changes.
+      const opening = deepestKneeSample(result.samples);
+      setSampleIndex(opening);
+      if (video.current && result.samples[opening]) video.current.currentTime = replayTimeMs(result.samples[opening]) / 1000;
+      // Bring the video and readings into view (on a phone they sit a full screen below the button).
+      // Wait for the result layout to settle; scroll only when the review card is not already near the top.
+      setTimeout(() => {
+        const title = document.getElementById('review-title'), top = title?.getBoundingClientRect().top;
+        if (title && top !== undefined && (top < 0 || top > window.innerHeight * 0.35)) window.scrollTo({ top: window.scrollY + top - 12, behavior: 'smooth' });
+      }, 600);
       setNotice(`分析完成；本次用時 ${durationLabel((performance.now()-started)/1000)}。`);
     } catch (e) {
       if (!controller.signal.aborted) {
@@ -254,6 +281,7 @@ export function App() {
   const sourceHeight = info?.height ?? 360;
   const showReferenceLines = frontalView && !!session && !selecting;
   const useSquatOverlay = showSquatLines && linesDrawn(frontalFrame);
+  const exerciseRows = exerciseReadings(shownExercise, sample?.landmarks, sourceWidth, sourceHeight, cameraView);
   const markerSample = showReferenceLines && (squatChecks || activity === 'sit-to-stand') && canDrawPelvis(drawn, sourceWidth, sourceHeight) ? drawn : undefined;
   const wholeFrameMarkers = session?.run?.pipeline.id !== 'roi-crop';
   const pelvisStudent = usePelvisStudent(!!markerSample && wholeFrameMarkers, pelvisModelVariant(session?.metadata.model));
@@ -320,7 +348,7 @@ export function App() {
     <div hidden={mode!=='video'}>
     <section className="card setup" aria-label="選擇影片">
       <div className="setup-row">
-        <label className="file-pick"><span className="file-btn">{info ? '更換影片' : '選擇影片'}</span><span className="hint">影片檔：MP4、MOV（iPhone）、M4V、WebM（最多 500 MB、10 分鐘）</span><input type="file" accept={VIDEO_ACCEPT} disabled={busy || loading} onChange={e => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void choose(f); }} /></label>
+        <label className="file-pick"><span className="file-btn">{info ? '更換影片' : '選擇影片'}</span><span className="hint">影片檔：MP4、MOV、M4V、WebM，10 分鐘、500 MB 以內</span><input type="file" accept={VIDEO_ACCEPT} disabled={busy || loading} onChange={e => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void choose(f); }} /></label>
         <div className="actions">{busy ? <button className="secondary" onClick={cancel}>取消分析</button> : <button className="primary" disabled={!info || !selection || selecting || loading} onClick={() => void run()}>{error === MODEL_LOAD_ERROR ? '重試分析' : session ? '重新分析' : '開始分析'}</button>}</div>
       </div>
       {loading && <p role="status">讀取影片中…</p>}
@@ -336,16 +364,29 @@ export function App() {
         </label>
         <p id="analysis-mode-help" className="muted small" hidden={!fastAnalysis}>快速模式可能略過短暫動作。</p>
 
-        <label className="compact">影片動作
-          <select aria-label="影片動作" aria-describedby="activity-scope" value={activity} disabled={busy} onChange={event => setActivity(event.target.value as VideoActivity)}>
-            {Object.entries(VIDEO_ACTIVITIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </label>
         <p id="activity-scope" className="muted small" role="status">
-          {squatChecks ? '骨架、角度、骨盆估計點與深蹲姿勢提示。'
-            : activity === 'sit-to-stand' ? '骨架、膝角與骨盆估計點。'
-            : '骨架與基本膝角。'}
+          {chosenActivity === 'auto'
+            ? !session ? '分析後會自動辨識動作。'
+              : segments.length > 1 ? `這支影片有 ${segments.length} 段不同動作，畫面會跟著目前這段切換。目前這段：${recognisedNow ? ACTIVITY_LABELS[recognisedNow] : '沒有認出特定動作'}。`
+              : !recognisedNow ? '沒有認出特定動作，先顯示骨架與膝角。'
+              : `看起來是${ACTIVITY_LABELS[recognisedNow]}（系統自動辨識）。${SCOPE_TEXT[activity]}`
+            : chosenActivity === 'unspecified' ? SCOPE_TEXT.unspecified : `已改為${ACTIVITY_LABELS[chosenActivity]}（整支影片）。${SCOPE_TEXT[activity]}`}
         </p>
+        {chosenActivity === 'auto' && segments.length > 1 && <ol className="activity-segments" aria-label="各段動作">
+          {segments.map(seg => <li key={seg.startMs}>
+            <button type="button" className="segment-jump" aria-current={seg === currentSegment ? 'true' : undefined} disabled={busy}
+              onClick={() => { const i = session?.samples.findIndex(x => x.sourceTimeMs >= seg.startMs) ?? -1; if (i >= 0) jump(i); }}>
+              <span className="segment-time">{clock(seg.startMs)}–{clock(seg.endMs)}</span> {seg.activity ? ACTIVITY_LABELS[seg.activity] : '沒有認出'}
+            </button></li>)}
+        </ol>}
+        {/* Correction only; the default is automatic. */}
+        <details className="fold activity-fix"><summary>判斷不對？</summary>
+          <label className="compact">改成
+            <select aria-label="影片動作" aria-describedby="activity-scope" value={chosenActivity} disabled={busy} onChange={event => setActivity(event.target.value as ActivityChoice)}>
+              {ACTIVITY_CHOICES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+        </details>
       </div>}
       {busy && <AnalysisProgress phase={progress.phase} done={progress.done} total={progress.total}/>}
       {error && <p role="alert" className="error">{error}</p>}{notice && <p role="status" className="notice">{notice}</p>}
@@ -367,12 +408,14 @@ export function App() {
       <div className="card-head"><h2 id="review-title">動作檢查</h2>
         <div className="toolbar">
           {info && <label className="switch"><input type="checkbox" role="switch" checked={frontalView} onChange={e=>setFrontalView(e.target.checked)} /><span>{squatChecks ? '姿勢檢查線' : '參考線'}</span></label>}
-          {showSquatLines && <label className="compact">基準線位置<select aria-label="基準線位置" value={baselineSource} onChange={e=>setBaselineSource(e.target.value as BaselineSource)}><option value="standing-trunk">站直時的軀幹中線（預設）</option><option value="heel-midpoint">兩腳跟中點</option></select></label>}
-          {showSquatLines && <label className="compact">檢查方式<select aria-label="檢查方式" value={viewChoice} onChange={e=>setViewChoice(e.target.value as ViewChoice)}><option value="auto">自動判斷拍攝角度（預設）</option><option value="frontal">一律用正面檢查</option><option value="side">一律用側面檢查</option></select></label>}
-          {showSquatLines && viewChoice==='auto' && <label className="switch"><input type="checkbox" role="switch" checked={obliqueRef} onChange={e=>setObliqueRef(e.target.checked)} /><span>斜角也判斷（僅供參考）</span></label>}
           <label className="compact">顯示側別<select value={side} onChange={e => setSide(e.target.value as typeof side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
         </div>
       </div>
+      {showSquatLines && <details className="fold check-settings"><summary>檢查設定</summary><div className="toolbar">
+          <label className="compact">基準線位置<select aria-label="基準線位置" value={baselineSource} onChange={e=>setBaselineSource(e.target.value as BaselineSource)}><option value="standing-trunk">站直時的軀幹中線（預設）</option><option value="heel-midpoint">兩腳跟中點</option></select></label>
+          <label className="compact">檢查方式<select aria-label="檢查方式" value={viewChoice} onChange={e=>setViewChoice(e.target.value as ViewChoice)}><option value="auto">自動判斷拍攝角度（預設）</option><option value="frontal">一律用正面檢查</option><option value="side">一律用側面檢查</option></select></label>
+          {viewChoice==='auto' && <label className="switch"><input type="checkbox" role="switch" checked={obliqueRef} onChange={e=>setObliqueRef(e.target.checked)} /><span>斜角也判斷（僅供參考）</span></label>}
+        </div></details>}
       <div className={session ? "workspace" : "workspace preview-only"}><div className="stage-col">
         <VideoReview video={video} duration={info?.duration} time={timeMs / 1000}
           disabled={selecting || busy || loading || mode !== 'video'}
@@ -437,6 +480,9 @@ export function App() {
             <p>3D 骨架估計 {w === null ? 'N/A' : `${w.toFixed(1)}°`}</p></Metric>;
         })}
         </div></div>
+        {exerciseRows.length > 0 && shownExercise && <div className="group"><h3 className="group-title">{ACTIVITY_LABELS[shownExercise]}（畫面 2D 估計，尚未驗證）</h3><div className="measurements">
+          {exerciseRows.map(r => <Metric key={r.id} name={r.name} value={r.value === null ? 'N/A' : `${r.value}${r.unit}`} note={r.value === null ? (!sample ? '尚未量到' : r.note.includes('請從') || r.note.includes('不判斷') ? r.note : '這一格看不清楚這個部位') : r.note}><p>{r.how}</p><p>從畫面上的骨架點直接計算，還沒有和實驗室量測比對過，只供參考。</p></Metric>)}
+        </div></div>}
         {squatChecks && <div className="group"><h3 className="group-title">深蹲姿勢（暫定）</h3><div className="posture-measurements">
         {sides.map(s => {
           const angle = sample?.posture?.final.hip[s];
@@ -479,7 +525,7 @@ export function App() {
     <details className="fold usage-guide"><summary>使用說明</summary>
       <ShootingTips {...(squatChecks || !info ? {} : { ids: activity === 'sit-to-stand' ? ['side', 'oblique', 'clothing', 'frame'] : ['clothing', 'frame'] })} />
       <h3>分析與回放</h3>
-      <p>先選動作再分析。長片可用快速模式預覽。回放不會重新分析，用「逐格檢查」核對來源時間與角度，停判區間請看「分析完成摘要」。N/A 代表該筆無有效量測。</p>
+      <p>分析完成後系統會自動辨識動作，認錯時可在「判斷不對？」改。長片可用快速模式預覽。回放不會重新分析，用「逐格檢查」核對來源時間與角度，停判區間請看「分析完成摘要」。N/A 代表該筆無有效量測。</p>
       <p>左右以個案身體為準。畫面 2D 彎曲在站直時約為 0°，側面可辨認方向時，負值表示朝伸展方向。接近 0° 的偏差可能來自模型。暫定屈曲 proxy 為 180° 減 2D 內角。</p>
       {(!info || squatChecks || activity === 'sit-to-stand') && <p>紫色骨盆線與 C7、ASIS、PSIS 是模型估計位置，供深蹲與坐到站觀察；正面或斜前方拍時只標兩側 ASIS。骨盆前傾只看相對站姿的變化。</p>}
       {squatChecks && <>
@@ -496,6 +542,14 @@ export function App() {
     </main>
     <footer className="disclaimer">學術概念驗證。量測未經臨床驗證，不提供醫療診斷或治療建議。</footer>
   </div>;
+}
+/** Index of the sample with the smallest valid knee interior angle on either side (0 when none). */
+function deepestKneeSample(samples: readonly { left: { valid: boolean; rawAngleDeg: number | null }; right: { valid: boolean; rawAngleDeg: number | null } }[]): number {
+  let best = 0, bestAngle = Infinity;
+  samples.forEach((s, i) => {
+    for (const k of [s.left, s.right]) if (k.valid && k.rawAngleDeg !== null && k.rawAngleDeg < bestAngle) { bestAngle = k.rawAngleDeg; best = i; }
+  });
+  return best;
 }
 /** Half a sampling interval plus decoder jitter: every frame maps to its closest analyzed sample (5 Hz → 120 ms, 10 Hz → 70 ms). */
 const nearestMs = (hz: number) => 500 / hz + 20;

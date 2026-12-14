@@ -526,6 +526,10 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   async function enableSensor() { const r = await requestOrientationPermission(); setSensor(r === 'granted' ? 'on' : r); }
 
   const live = state === 'live';
+  // The picture sits below the settings card (a full screen down on a phone): bring it up once the camera is on.
+  useEffect(() => {
+    if (live) document.getElementById('live-view-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [live]);
   const showReferenceLines = live && measuring && referenceLines;
   const markerSample = showReferenceLines && frame?.pelvisView ? frame.sample : undefined;
   const pelvisDrawing = useMemo(() => markerSample ? pelvisPointsForFrame(markerSample, undefined, markers.model, size.width, size.height, frame?.pelvisView) : null,
@@ -595,19 +599,22 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         </div>
       </div>
       <div className="live-options">
-        <label className="compact">鏡頭方向<select value={facing} disabled={state !== 'off'} onChange={e => { const f = e.target.value as Facing; setFacing(f); setMirrored(f === 'user'); }}><option value="user">前鏡頭</option><option value="environment">後鏡頭</option></select></label>
+        {state === 'off' && <label className="compact">鏡頭方向<select value={facing} onChange={e => { const f = e.target.value as Facing; setFacing(f); setMirrored(f === 'user'); }}><option value="user">前鏡頭</option><option value="environment">後鏡頭</option></select></label>}
         {live && cameraCount > 1 && canSwitch && <button className="secondary" onClick={() => void switchCamera()}>切換到{facing === 'user' ? '後' : '前'}鏡頭</button>}
         <label className="switch"><input type="checkbox" role="switch" checked={record} disabled={state !== 'off'} onChange={e => setRecord(e.target.checked)} /><span>錄下整段影片</span></label>
+        <label className="compact">顯示側別<select value={side} onChange={e => onSide(e.target.value as Side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
+      </div>
+      {/* Rarely changed settings stay folded, so on a phone the camera picture is close to the top. */}
+      <details className="fold live-more"><summary>更多設定</summary><div className="live-options">
         {record && <label className="switch"><input type="checkbox" role="switch" checked={recordSkeleton} disabled={state !== 'off'} onChange={e => setRecordSkeleton(e.target.checked)} /><span>同時錄含骨架影片（較耗電腦效能）</span></label>}
         <label className="switch"><input type="checkbox" role="switch" checked={beep} onChange={e => { setBeep(e.target.checked); if (e.target.checked) primeBeep(); }} /><span>開始時提示音</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={mirrored} disabled={state !== 'off'} onChange={e => setMirrored(e.target.checked)} /><span>畫面像照鏡子</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={referenceLines} onChange={e => setReferenceLines(e.target.checked)} /><span>參考線</span></label>
-        {sensor === 'off' && <button className="secondary" onClick={() => void enableSensor()}>讀取手機俯角</button>}
+        {sensor === 'off' && TILT_SENSOR_LIKELY && <button className="secondary" onClick={() => void enableSensor()}>讀取手機俯角</button>}
         {sensor === 'on' && <span className="muted small">{livePitch === null ? '等待手機傾斜感測器…（筆電通常沒有）' : `鏡頭俯角 ${livePitch.toFixed(0)}°（手機感測器）`}</span>}
         {sensor === 'denied' && <span className="muted small">未取得傾斜感測器權限（iPhone 需在 https 網址按按鈕允許）。</span>}
         {sensor === 'unsupported' && <span className="muted small">這個瀏覽器沒有傾斜感測器。</span>}
-        <label className="compact">顯示側別<select value={side} onChange={e => onSide(e.target.value as Side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
-      </div>
+      </div></details>
       {state === 'off' && !error && !notice && <p className="muted small">
         一人全身入鏡，腳尖清楚。站穩 {(READY_POLICY.holdMs / 1000).toFixed(1)} 秒後起測。前後測請拍同一側面。
       </p>}
@@ -619,7 +626,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     <section className="card" aria-labelledby="live-view-title" hidden={!live && state !== 'requesting'}><h2 id="live-view-title">即時畫面與角度</h2>
       {live && <p role="status" className={measuring && sample?.tracking.accepted && (sample.left.valid || sample.right.valid) && !liveNotice ? 'live-status' : 'live-status wait'}>
         <span>{measuring ? liveStatus(sample, liveNotice) : waitStatus(ready)}</span>
-        {rec.current && <span className="recording-indicator">錄影中</span>}
+        <span className="live-status-end">{rec.current && <span className="recording-indicator">錄影中</span>}
+          {/* The page scrolls to the picture when measuring starts; keep a way to stop right here. */}
+          <button type="button" className="secondary live-stop" aria-label="停止鏡頭（畫面旁）" onClick={() => stop()}>停止</button></span>
       </p>}
       <div className="workspace"><div className="stage-col">
         <div className={mirrored ? 'video-stage mirrored' : 'video-stage'}
@@ -751,6 +760,9 @@ function StartCue() {
 }
 
 let beepContext: AudioContext | null = null;
+/** Phones and tablets have a tilt sensor; laptops and desktops (fine pointer, no touch) almost never do. */
+const TILT_SENSOR_LIKELY = typeof window !== 'undefined' && (navigator.maxTouchPoints > 0 || window.matchMedia?.('(pointer: coarse)').matches === true);
+
 function primeBeep() { try { beepContext ??= new AudioContext(); void beepContext.resume(); } catch { /* no audio */ } }
 /** One short, quiet tone. Silently does nothing where audio is unavailable or blocked. */
 function playStartBeep() {

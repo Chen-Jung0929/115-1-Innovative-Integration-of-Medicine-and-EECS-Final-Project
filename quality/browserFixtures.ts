@@ -47,3 +47,15 @@ export function csvRows(text: string) {
   const [header, ...rows] = lines;
   return rows.map(row => Object.fromEntries(header!.map((key, index) => [key, row[index]!])));
 }
+
+/** Open a folded section (<details>) by its summary text, if it is closed. */
+export async function openFold(page: Page, summary: string) {
+  const fold = page.locator('details').filter({ has: page.locator('summary', { hasText: summary }) }).first();
+  if (!(await fold.evaluate((d: HTMLDetailsElement) => d.open))) await fold.locator('summary').first().click();
+}
+
+/** The exercise is recognised automatically; tests that need a specific one use the 「判斷不對？」 correction. */
+export async function chooseActivity(page: Page, value: string) {
+  await openFold(page, '判斷不對？');
+  await page.getByLabel('影片動作', { exact: true }).selectOption(value);
+}

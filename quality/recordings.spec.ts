@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { mockInference, projectFull } from './browserFixtures';
+import { mockInference, openFold, projectFull } from './browserFixtures';
 
 test('@smoke slow Full download shows progress, cancels without camera access and retries cleanly', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'Uses the Chromium fake camera');
@@ -70,6 +70,7 @@ test('@smoke camera hands off two original recordings, with no duplicate or auto
     await expect(guide).toHaveCount(1);
     await expect(button('開啟鏡頭')).toBeEnabled();
     expect(await camera.evaluate((v: HTMLVideoElement) => v.srcObject)).toBeNull();
+    await openFold(page, '更多設定');
     if (role === '前測') await option('畫面像照鏡子').uncheck();
     else {
       await expect(option('畫面像照鏡子')).not.toBeChecked();
