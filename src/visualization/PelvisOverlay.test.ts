@@ -5,7 +5,7 @@ import type { Landmark } from '../domain/analysis';
 import { parsePelvisStudent, predictStudentPoints } from '../biomechanics/pelvisStudent';
 import { makeSample } from '../test/fixtures';
 import { wholeVideoView } from '../motion/frontalTimeline';
-import { createPelvisViewHold, pelvisPointsForFrame, pelvisViewForClip } from './PelvisOverlay';
+import { createPelvisViewHold, levelWithHips, pelvisPointsForFrame, pelvisViewForClip } from './PelvisOverlay';
 
 type Vector = { what: string; W: number; H: number; landmarks: Landmark[] };
 const model = parsePelvisStudent(JSON.parse(readFileSync(resolve(__dirname, '../../public/student/pelvis-student-v5-full.json'), 'utf8')));
@@ -19,10 +19,44 @@ describe('pelvis drawing by camera position (ADR-140)', () => {
     const p = predictStudentPoints(model, front.landmarks, front.W, front.H)!;
     expect(d.kind).toBe('frontal');
     if (d.kind !== 'frontal') return;
-    expect(d.asisLeft).toEqual(p.ASIS_L);
-    expect(d.asisRight).toEqual(p.ASIS_R);
+    expect(d.asisLeft).toEqual(levelWithHips(s, p.ASIS_L, p.ASIS_R, front.W, front.H)!.left);
+    expect(d.asisRight).toEqual(levelWithHips(s, p.ASIS_L, p.ASIS_R, front.W, front.H)!.right);
     expect(d.c7).toBeNull();
     expect('psis' in d).toBe(false);
+  });
+  it('front ASIS keep the model height and spacing, follow the hip-joint line tilt (ADR-149) and centre on the hip midpoint (ADR-150)', () => {
+    const s = makeSample({ landmarks: front.landmarks });
+    const p = predictStudentPoints(model, front.landmarks, front.W, front.H)!;
+    const { left, right } = levelWithHips(s, p.ASIS_L, p.ASIS_R, front.W, front.H)!;
+    const mid = (a: { x: number; y: number }, b: { x: number; y: number }) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    const hm = { x: (front.landmarks[23]!.x + front.landmarks[24]!.x) * front.W / 2, y: (front.landmarks[23]!.y + front.landmarks[24]!.y) * front.H / 2 };
+    expect(Math.hypot(left.x - right.x, left.y - right.y)).toBeCloseTo(Math.hypot(p.ASIS_L.x - p.ASIS_R.x, p.ASIS_L.y - p.ASIS_R.y), 6);
+    const lh = { x: front.landmarks[23]!.x * front.W, y: front.landmarks[23]!.y * front.H }, rh = { x: front.landmarks[24]!.x * front.W, y: front.landmarks[24]!.y * front.H };
+    const cross = (left.x - right.x) * (lh.y - rh.y) - (left.y - right.y) * (lh.x - rh.x);
+    expect(Math.abs(cross)).toBeLessThan(1e-6); // parallel to the hip line
+    expect(Math.sign(left.x - right.x)).toBe(Math.sign(lh.x - rh.x)); // left ASIS on the left hip's side
+    // ADR-150: centre sits on the hip-joint midpoint left–right (the line from hip midpoint to ASIS midpoint is
+    // perpendicular to the hip line) and keeps the model's distance from the hip line
+    const c = mid(left, right), m = mid(p.ASIS_L, p.ASIS_R);
+    expect(Math.abs((c.x - hm.x) * (lh.x - rh.x) + (c.y - hm.y) * (lh.y - rh.y))).toBeLessThan(1e-6);
+    const off = (q: { x: number; y: number }) => ((q.x - hm.x) * (lh.y - rh.y) - (q.y - hm.y) * (lh.x - rh.x)) / Math.hypot(lh.x - rh.x, lh.y - rh.y);
+    expect(off(c)).toBeCloseTo(off(m), 6);
+  });
+  it('front ASIS follow clearly tilted hips, keep left on hip 23 even if the model swaps sides, and hide without both hips (ADR-149/150)', () => {
+    const W = 1000, H = 1000, base = front.landmarks.map(p => ({ ...p }));
+    const a = 10 * Math.PI / 180, r = 0.1; // hips 20% of width apart, tilted 10°
+    base[23] = { ...base[23]!, x: 0.5 + r * Math.cos(a), y: 0.6 + r * Math.sin(a), visibility: 0.99 };
+    base[24] = { ...base[24]!, x: 0.5 - r * Math.cos(a), y: 0.6 - r * Math.sin(a), visibility: 0.99 };
+    const s = makeSample({ landmarks: base });
+    const L = { x: 420, y: 520 }, R = { x: 600, y: 470 }; // model points given swapped (L on hip 24 side) and off-centre
+    const { left, right } = levelWithHips(s, L, R, W, H)!;
+    expect((left.y - right.y) / (left.x - right.x)).toBeCloseTo(Math.tan(a), 6);
+    expect(left.x).toBeGreaterThan(right.x); // hip 23 is on the right of the image here
+    const c = { x: (left.x + right.x) / 2, y: (left.y + right.y) / 2 };
+    expect((c.x - 500) * Math.cos(a) + (c.y - 600) * Math.sin(a)).toBeCloseTo(0, 6);
+    expect(Math.hypot(left.x - right.x, left.y - right.y)).toBeCloseTo(Math.hypot(L.x - R.x, L.y - R.y), 6);
+    const hidden = base.map(p => ({ ...p })); hidden[24] = { ...hidden[24]!, visibility: 0.01 };
+    expect(levelWithHips(makeSample({ landmarks: hidden }), L, R, W, H)).toBeNull();
   });
   it('a side clip keeps the near-side ASIS, PSIS and C7', () => {
     const s = makeSample({ landmarks: front.landmarks });
