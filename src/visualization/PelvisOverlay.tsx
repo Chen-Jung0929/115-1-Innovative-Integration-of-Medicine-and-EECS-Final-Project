@@ -76,6 +76,29 @@ export function createPelvisViewHold(holdMs = 600) {
 }
 
 /**
+ * ADR-149: from the front the model's left–right ASIS height difference is unvalidated and drifts (≈4° standing with
+ * arms down in the training poses, ≈13° with arms overhead, a pose it never saw). Keep the model's ASIS spacing, but lay the pair along the MediaPipe hip-joint line, so the drawn tilt is the tracked hip tilt.
+ * ADR-150: the model's left–right centre also drifted (≈2 cm to one side in a frontal squat screenshot), so the centre is put on
+ * the hip-joint midpoint along the hip line; only its distance above the hip line comes from the model.
+ * Both hips must be tracked (visible, in frame, apart); otherwise the front ASIS are not drawn.
+ */
+export function levelWithHips(sample: Sample, asisL: Point, asisR: Point, width: number, height: number): { left: Point; right: Point } | null {
+  const lh = sourcePoint(sample.landmarks, 23, width, height), rh = sourcePoint(sample.landmarks, 24, width, height);
+  if (typeof lh === 'string' || typeof rh === 'string') return null;
+  const dx = lh.x - rh.x, dy = lh.y - rh.y, len = Math.hypot(dx, dy);
+  if (!(len > 1e-6)) return null;
+  const ux = dx / len, uy = dy / len; // unit vector from the right hip toward the left hip
+  const half = Math.hypot(asisL.x - asisR.x, asisL.y - asisR.y) / 2;
+  // Centre: keep the model's height above/below the hip line, but put it left–right on the hip-joint midpoint
+  // (ADR-150: from the front the pelvis is symmetric about the hip midpoint; the model's sideways guess drifted ~2 cm).
+  const hx = (lh.x + rh.x) / 2, hy = (lh.y + rh.y) / 2;
+  const mx = (asisL.x + asisR.x) / 2 - hx, my = (asisL.y + asisR.y) / 2 - hy;
+  const along = mx * ux + my * uy;
+  const cx = hx + mx - ux * along, cy = hy + my - uy * along;
+  return { left: { x: cx + ux * half, y: cy + uy * half }, right: { x: cx - ux * half, y: cy - uy * half } };
+}
+
+/**
  * Near-side ASIS, PSIS (and C7 when the point model ran) in video pixels for one frame. Preferred: the team's point
  * model (ADR-107, trained on mocap markers, ≈2–3 cm off in validation). Fallback: the enhancer points projected with
  * a per-frame world → image fit (ADR-103), e.g. while the model file loads or for older sessions without z/world.
@@ -89,7 +112,8 @@ export function pelvisPointsForFrame(sample: Sample, pelvis: PelvisWorld | undef
   // Review passes null when the clip has no consensus. Treat it like an omitted
   // view, not a side camera. A known clip view still takes priority over one frame.
   if (view == null ? frameLooksFrontal(sample, width, height) : view === 'frontal') {
-    return p && inFrame(p.ASIS_L) && inFrame(p.ASIS_R) ? { kind: 'frontal', asisLeft: p.ASIS_L, asisRight: p.ASIS_R, c7: null, source: 'student' } : null;
+    const level = p ? levelWithHips(sample, p.ASIS_L, p.ASIS_R, width, height) : null;
+    return level && inFrame(level.left) && inFrame(level.right) ? { kind: 'frontal', asisLeft: level.left, asisRight: level.right, c7: null, source: 'student' } : null;
   }
   if (p) {
     const asis = near === 'left' ? p.ASIS_L : p.ASIS_R;
