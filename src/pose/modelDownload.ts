@@ -1,13 +1,15 @@
 export const MAX_MODEL_BYTES = 50 * 1024 * 1024;
+export type ModelProgress = (message: string, amount: string) => void;
 
 /** Limit UI updates to one per 100 kB. Do not use compressed Content-Length as the total. */
-export function modelDownloadProgress(name: string, show: (message: string) => void) {
+export function modelDownloadProgress(name: string, show: ModelProgress) {
   let lastTenth = 0;
   return (received: number) => {
     const tenth = Math.floor(received / 100_000);
     if (tenth > lastTenth) {
       lastTenth = tenth;
-      show(`下載辨識模型（${name}）· 已收到 ${(tenth / 10).toFixed(1)} MB`);
+      const amount = `${(tenth / 10).toFixed(1)} MB`;
+      show(`下載 ${name} 模型 · 已收到 ${amount}`, amount);
     }
   };
 }
@@ -16,6 +18,27 @@ export function modelDownloadProgress(name: string, show: (message: string) => v
 export async function downloadModel(
   url: string, signal: AbortSignal, idleMs: number, onBytes?: (received: number) => void,
 ): Promise<ArrayBuffer | null> {
+  const body = await readAsset(url, signal, idleMs, onBytes);
+  if (!body) return null;
+  const bytes = new Uint8Array(body.received);
+  let offset = 0;
+  for (const chunk of body.chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes.buffer;
+}
+
+export async function downloadWasm(url: string, signal: AbortSignal): Promise<Blob | null> {
+  const type = 'application/wasm';
+  const body = await readAsset(url, signal, 60_000, undefined, type);
+  return body ? new Blob(body.chunks, { type }) : null;
+}
+
+/** The SDK and its weights can both take longer than a minute on a slow connection. */
+async function readAsset(
+  url: string, signal: AbortSignal, idleMs: number, onBytes?: (received: number) => void, expectedType?: string,
+) {
   signal.throwIfAborted();
   const idle = new AbortController();
   const request = AbortSignal.any([signal, idle.signal]);
@@ -33,7 +56,8 @@ export async function downloadModel(
       await response.body?.cancel();
       return null;
     }
-    if (!response.ok || !response.body) {
+    if (!response.ok || !response.body ||
+        (expectedType && response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== expectedType)) {
       await response.body?.cancel();
       throw new Error('model-unavailable');
     }
@@ -42,7 +66,7 @@ export async function downloadModel(
     request.addEventListener('abort', cancel, { once: true });
     try {
       let received = 0;
-      const chunks: Uint8Array[] = [];
+      const chunks: Uint8Array<ArrayBuffer>[] = [];
       resetTimeout();
       for (;;) {
         const { done, value } = await reader.read();
@@ -60,13 +84,7 @@ export async function downloadModel(
         onBytes?.(received);
       }
       if (!received) throw new Error('empty-model');
-      const bytes = new Uint8Array(received);
-      let offset = 0;
-      for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
-      return bytes.buffer;
+      return { chunks, received };
     } finally {
       request.removeEventListener('abort', cancel);
       reader.releaseLock();

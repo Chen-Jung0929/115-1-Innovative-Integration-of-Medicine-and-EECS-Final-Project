@@ -32,7 +32,19 @@ describe('squat repetitions from trusted 2D knee samples', () => {
     const result = detectSquats(cut, 'flexion', 10);
     expect(result.repetitions).toEqual([]);
     expect(result.reason).toContain('1.90 秒附近量測中斷');
+    expect(result.reason).toContain('取樣缺口');
     expect(result.reason).toContain('未確認起身後站穩');
+  });
+  it('does not call a rejected reading or a subject restart a missing time slot', () => {
+    const input = series(flexion);
+    const rejected = input.map((s,i) => i === 10 ? {...s,valueDeg:null} : s);
+    const restart = input.map((s,i) => i === 10 ? {...s,trackingReasons:['restart-after-lock']} : s);
+    for (const segment of [rejected, restart]) {
+      const result = detectSquats(segment,'flexion',10);
+      expect(result.repetitions).toHaveLength(0);
+      expect(result.reason).toContain('量測中斷');
+      expect(result.reason).not.toContain('取樣缺口');
+    }
   });
   it('distinguishes missing initial and final stance from an observed interruption', () => {
     expect(detectSquats(series(flexion.slice(5)), 'flexion', 10).reason).toBe('未確認下蹲前的站姿。');
@@ -73,7 +85,7 @@ describe('squat repetitions from trusted 2D knee samples', () => {
     expect(result.repetitions).toHaveLength(0);
     expect(result.excluded.map(e=>e.kind)).toEqual(['phase-duration']);
     expect(result.excluded[0]!.reason).toMatch(/下蹲 .* 秒、起身 .* 秒/);
-    expect(result.reason).toContain('下蹲或起身時間超出對齊範圍');
+    expect(result.reason).toContain('超出對齊範圍');
   });
   it('lists shallow bends without counting them as skipped squats', () => {
     const result = detectSquats(series([5,5,5,5,9,18,22,18,9,5,5,5,5,...flexion]),'flexion',10);

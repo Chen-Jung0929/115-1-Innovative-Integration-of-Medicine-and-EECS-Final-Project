@@ -1,5 +1,11 @@
 import type { Sample } from '../domain/analysis';
 import type { AnatomicalSide } from '../domain/measurement';
+/** Sequential decoding can choose a frame after the grid time. Seek just inside
+ * its real presentation interval to avoid rounding down to the previous frame. */
+export function replayTimeMs(sample: Sample): number {
+  if (sample.decode.method !== 'webcodecs') return sample.requestedTimeMs;
+  return sample.sourceTimeMs === 0 ? 0 : sample.sourceTimeMs + 0.1;
+}
 export function sampleTimes(durationSeconds: number, hz: number): number[] {
   if (!Number.isFinite(durationSeconds) || durationSeconds <= 0 || !Number.isFinite(hz) || hz <= 0) throw new Error('無效的影片長度或取樣率');
   return Array.from({ length: Math.ceil(durationSeconds * hz) }, (_, i) => i / hz);

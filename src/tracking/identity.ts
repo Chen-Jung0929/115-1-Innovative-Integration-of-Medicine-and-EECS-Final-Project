@@ -126,7 +126,7 @@ export function associateByContinuity(candidates:readonly Landmark[][],previous:
  return {selectedIndex:null,proposedIndex:ranked[0]?.index??(candidates.length===1?0:null),reason:consistent.length>1?'ambiguous-temporal-subject':candidates.length?'target-not-continuous':'no-pose'};
 }
 /** Torso identity history is independent of joint validity. Manual identity locks never auto-clear. */
-export function createFullFrameIdentity(width:number,height:number,options:{crop?:boolean;jointConfirmations?:2|3;controlledSingle?:boolean;restartAfterLock?:boolean}={}) {
+export function createFullFrameIdentity(width:number,height:number,options:{crop?:boolean;jointConfirmations?:2|3;controlledSingle?:boolean;restartAfterLock?:boolean;bridgeGapMs?:number;jointMaxGapMs?:number}={}) {
  let previous:{body:Torso;time:number}|null=null,state:TrackingState='TRACKING',returns=0,manualReason='';
  let transient:{anchor:Torso;start:number;last:Torso|null;lastTime:number;count:number}|null=null;
  // planted-feet-continuity-v1: landmarks of the last accepted observation, the running planted-feet streak,
@@ -138,7 +138,7 @@ export function createFullFrameIdentity(width:number,height:number,options:{crop
  // Feet chain since the last accepted observation: broken by a teleport (hard cut / swap), kept across frames without reliable feet.
  let feetRef:readonly Landmark[]|null=null,chainBroken=false,teleportPending=false;
  const controlled=options.controlledSingle===true&&!options.crop;
- const joints=createJointQuality(width,height,options.jointConfirmations??2);
+ const joints=createJointQuality(width,height,options.jointConfirmations??2,options.jointMaxGapMs);
  return {requireManual(reason:string){state='MANUAL_REVIEW_REQUIRED';manualReason=reason;neverRecover=true;noRestart=true;},observe(candidates:readonly Landmark[][],time:number,reference:Roi){
   let decision=previous?associateByContinuity(candidates,previous.body,(time-previous.time)/1000,width,height):selectInitialSubject(candidates,reference,width,height);
   if((options.crop||controlled)&&candidates.length>1)decision={selectedIndex:null,proposedIndex:null,reason:'ambiguous-candidates'};
@@ -158,6 +158,16 @@ export function createFullFrameIdentity(width:number,height:number,options:{crop
    decision={selectedIndex:decision.proposedIndex,proposedIndex:decision.proposedIndex,reason:'smooth-single-step'};
    reasons.push('smooth-single-step');
   }
+  // Live camera on a slow device (ADR-131 addendum, iPad test 2026-12-14): the page can stall for a second or more.
+  // A gap up to bridgeGapMs is bridged only when exactly one person stands with both feet planted where they were;
+  // the gap itself stays in the data (compare marks it from the sample times).
+  let gapBridged=false;
+  if(controlled&&options.bridgeGapMs!==undefined&&previous&&lastGood&&!transient&&state!=='MANUAL_REVIEW_REQUIRED'&&candidates.length===1&&body
+   &&time-previous.time>POLICY.recoveryGapMs&&time-previous.time<=options.bridgeGapMs&&plantedContinuity(points,lastGood.points,width,height)){
+   gapBridged=true;
+   if(decision.reason==='target-not-continuous')decision={selectedIndex:decision.proposedIndex,proposedIndex:decision.proposedIndex,reason:'planted-feet-continuity'};
+   reasons.push('observation-gap-bridged-planted-feet');
+  }
   let accepted=decision.selectedIndex!==null&&body!==null;
   let continuity:TrackingQuality['continuity']=!previous?'initial':accepted?'continuous':'discontinuous';
   const lock=(reason:string)=>{
@@ -176,7 +186,7 @@ export function createFullFrameIdentity(width:number,height:number,options:{crop
   }
   if(!Number.isFinite(time))lock('invalid-source-time');
   if(decision.reason.startsWith('ambiguous')||decision.reason==='non-increasing-source-time')lock(decision.reason);
-  if(previous&&!transient&&time-previous.time>POLICY.recoveryGapMs)lock('identity-observation-gap-exceeded');
+  if(previous&&!transient&&!gapBridged&&time-previous.time>POLICY.recoveryGapMs)lock('identity-observation-gap-exceeded');
   if(options.crop&&body){
    const anchors=[11,12,23,24].map(i=>points[i]!).filter(confident);
    if(anchors.some(p=>{const x=(p.x*width-reference.x)/reference.width,y=(p.y*height-reference.y)/reference.height;return x<POLICY.roiMargin||x>1-POLICY.roiMargin||y<POLICY.roiMargin||y>1-POLICY.roiMargin;})){

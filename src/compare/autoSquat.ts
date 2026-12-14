@@ -88,7 +88,9 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
   function boundaryIssue(t: number, edge: 'start' | 'end') {
     const start = edge === 'start';
     const interrupted = start ? t > samples[0]!.sourceTimeMs : t < samples[samples.length - 1]!.sourceTimeMs;
-    const where = interrupted ? `${(t / 1000).toFixed(2)} 秒附近量測中斷，` : '';
+    const i = samples.findIndex(point => point.sourceTimeMs === t);
+    const gap = interrupted && samples[start ? i : i + 1]?.gapBefore;
+    const where = interrupted ? `${(t / 1000).toFixed(2)} 秒附近量測中斷${gap ? '（取樣缺口）' : ''}，` : '';
     return where + (start ? '未確認下蹲前的站姿。' : '未確認起身後站穩。');
   }
   for (const points of curves) {
@@ -161,5 +163,5 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
   if (detected.length) return { repetitions:detected, skippedSegments:skipped, excluded };
   if (skippedCompound) return no('深蹲之間未確認站回，無法分開計次。', skipped, excluded);
   if (firstIssue) return no(firstIssue, skipped, excluded);
-  return no('未從膝角找到完整的下降與站回；請確認取景、側別與影片範圍。', 0, excluded);
+  return no('未找到完整下蹲與站回，請確認取景和側別。', 0, excluded);
 }

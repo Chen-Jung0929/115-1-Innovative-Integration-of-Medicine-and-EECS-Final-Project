@@ -8,6 +8,11 @@ import { loadVideo, seekFrame, VIDEO_ACCEPT } from '../input/video';
 import { analyze } from '../motion/analyze';
 import { sha256File } from '../motion/compare';
 import { modelBytes } from '../pose/mediapipe';
+import { cancelHeavyPreload, joinHeavyPreload, preloadStatus, startHeavyPreload, subscribePreload } from '../pose/heavyPreload';
+import { heavyCapacity, WorkerUnavailable, type WorkerMode } from '../pose/sequential';
+import { preparePoseRuntime } from '../pose/workerRuntime';
+import { replayTimeMs } from '../motion/series';
+import { reusableSession, runPair, type PairCache } from './runPair';
 import { AnalysisProgress } from '../app/AnalysisProgress';
 import type { LiveKeep } from '../app/LivePanel';
 import { durationLabel } from '../app/analysisTiming';
@@ -32,6 +37,22 @@ function closestObservation(report: Report[Role], phase: number) {
     Math.abs(s.alignedTime - phase) < Math.abs(best.alignedTime - phase) ? s : best);
 }
 
+function HeavyPreload() {
+  const state = useSyncExternalStore(subscribePreload, preloadStatus);
+  const loading = typeof state === 'object';
+  // Keep rapid byte updates separate from screen reader status announcements.
+  return <div className="compare-actions heavy-preload" data-loading={loading}>
+    <span className="muted small" role="status">{state === 'ready' ? 'Heavy 已載入' :
+      state === 'failed' ? 'Heavy 預載失敗' : loading ? '正在預載 Heavy' : ''}</span>
+    {loading && <span className="muted small" title={state.detail}>{state.amount || '準備中'}</span>}
+    {state !== 'ready' && <button type="button" className="secondary small"
+      title={loading ? '停止下載' : '先下載模型，錄影或選片時可繼續載入'}
+      onClick={loading ? cancelHeavyPreload : startHeavyPreload}>
+      {loading ? '取消預載' : state === 'failed' ? '重試預載' : '預載 Heavy'}
+    </button>}
+  </div>;
+}
+
 export function VideoPairCompare({ renderResults, visible, liveKeep, sources, onRecord }: {
   visible: boolean;
   renderResults: (report: Report) => ReactNode;
@@ -48,6 +69,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   const focusReview = useRef(false);
   const running = useRef<AbortController | null>(null), seeking = useRef<AbortController | null>(null);
   const [sessions, setSessions] = useState<Pair<Session> | null>(null);
+  const cache = useRef<PairCache>({});
+  const [reused, setReused] = useState<Role | null>(null);
   const [viewed, setViewed] = useState<Pair<ViewedFrame> | null>(null);
   const [readyPhase, setReadyPhase] = useState<number | null>(null);
   const [workError, setWorkError] = useState('');
@@ -69,6 +92,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   useEffect(() => () => {
     running.current?.abort();
     seeking.current?.abort();
+    cancelHeavyPreload();
   }, []);
 
   useEffect(() => {
@@ -87,6 +111,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   useLayoutEffect(() => {
     running.current?.abort();
     seeking.current?.abort();
+    for (const role of roles) if (cache.current[role]?.file !== clips[role]?.file) delete cache.current[role];
+    setReused(null);
     setSessions(null); setReps({ before: 1, after: 1 });
     setViewed(null); setPhase(0); setReadyPhase(null); setPlaying(false);
     setWorkError(''); setSeekError(''); setPlaybackError(false); setCancelled(false); setElapsed(null);
@@ -100,6 +126,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
     const { signal } = ctl;
     const started = performance.now();
     seeking.current?.abort();
+    if (sessions) cache.current = {}; // Explicit 重新分析 always runs both originals.
+    setReused(null);
     setSessions(null); setReps({before:1,after:1}); setViewed(null); setPhase(0); setPlaying(false); setWorkError(''); setSeekError(''); setPlaybackError(false); setCancelled(false);setElapsed(null);
     setProgress({ detail:'正在檢查兩支影片', done:0, total:0 });
     try {
@@ -118,26 +146,49 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       signal.throwIfAborted();
       if (beforeHash === afterHash) throw new Error('兩邊是同一支影片。請分別選擇前測和後測的原片。');
       setProgress({ detail:'正在準備姿態模型', done:0, total:0 });
-      // Both analyses use exactly the same downloaded/local built-in model bytes.
-      const asset = await modelBytes(null, signal, true, 'heavy', detail => {
+      const showDownload = (detail: string) => {
         if (!signal.aborted) setProgress({ detail, done: 0, total: 0 });
-      });
+      };
+      await joinHeavyPreload(signal, showDownload);
+      if (heavyCapacity()) void preparePoseRuntime(signal);
+      // Both analyses use exactly the same downloaded/local built-in model bytes.
+      const asset = await modelBytes(null, signal, true, 'heavy', showDownload);
       signal.throwIfAborted();
-      const run = async (role: Role, hash: string) => {
+      const hz = samplingHzFrom(location.search);
+      const hashes = { before:beforeHash, after:afterHash };
+      const reuse: Partial<Pair<Session>> = {};
+      for (const role of roles) {
+        const saved = reusableSession(cache.current[role], picked[role].file, hashes[role], asset.hash, hz);
+        if (saved) reuse[role] = saved;
+      }
+      const capacity = heavyCapacity(asset.hash);
+      const parallel = capacity === 2 && roles.every(role => dimensions[role]!.width * dimensions[role]!.height <= 1920 * 1080);
+      const planned = Math.ceil(videos.before.duration * hz) + Math.ceil(videos.after.duration * hz);
+      const doneByRole = { before: 0, after: 0 };
+      const run = async (role: Role, mode: WorkerMode) => {
         const { width, height } = dimensions[role]!;
         try {
           return await analyze(picked[role].url, picked[role].file.name, null, true, fullFrameSelection(width,height), signal,
-            (done,total,detail)=> { if (!signal.aborted) setProgress({ detail:label[role]+'：'+detail,done,total }); },
-            {asset,sourceSha256:hash,samplingHz:samplingHzFrom(location.search)});
-        } catch (e) { throw new Error(label[role] + '：' + message(e)); }
+            (done,total,detail)=> {
+              if (signal.aborted) return;
+              if (mode !== 'auto') {
+                if (total) doneByRole[role] = done;
+                setProgress({ detail:'正在分析前測與後測',done:doneByRole.before+doneByRole.after,total:planned });
+              } else setProgress({ detail:label[role]+'：'+detail,done,total });
+            },
+            {asset,sourceSha256:hashes[role],samplingHz:hz,sourceFile:picked[role].file,workerMode:mode});
+        } catch (e) {
+          if (e instanceof WorkerUnavailable) throw e;
+          throw new Error(label[role] + '：' + message(e));
+        }
       };
-      const a = await run('before', beforeHash);
+      const {before:a, after:b} = await runPair(run, parallel, signal, reuse);
       signal.throwIfAborted();
-      const b = await run('after', afterHash);
-      signal.throwIfAborted();
+      cache.current = {before:{file:before.file,session:a},after:{file:after.file,session:b}};
+      setReused(reuse.before ? 'before' : reuse.after ? 'after' : null);
       setSessions({ before:a, after:b });
       setElapsed((performance.now()-started)/1000);
-    } catch (e) { if (!signal.aborted) setWorkError(message(e)); }
+    } catch (e) { if (!signal.aborted) { ctl.abort(); setWorkError(message(e)); } }
     finally { if (running.current === ctl) { running.current = null; setProgress(null); } }
   }
 
@@ -154,17 +205,23 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       return { series: seriesFor(side), error: '', details: [] as readonly string[], otherSide: null };
     } catch (e) {
       const details = e instanceof AlignmentError ? e.details : [];
+      const failedRole = e instanceof AlignmentError ? e.failedRole : undefined;
+      const failedGaps = e instanceof AlignmentError ? e.sourceGaps : 0;
       // Engineers can read the same list in the browser console when a field test fails.
       if (details.length) console.info('[auto-squat] excluded segments', details);
       const otherSide: AnatomicalSide = side === 'left' ? 'right' : 'left';
       try { seriesFor(otherSide); }
-      catch { return { series: null, error: message(e), details, otherSide: null }; }
-      return { series: null, error: message(e), details, otherSide };
+      catch { return { series: null, error: message(e), details, failedRole, failedGaps, otherSide: null }; }
+      return { series: null, error: message(e), details, failedRole, failedGaps, otherSide };
     }
   },[sessions,side]);
 
   const report = useMemo(() => result.series?.reportFor(reps.before,reps.after) ?? null,[result.series,reps]);
-  const { otherSide } = result;
+  const { otherSide, failedRole } = result;
+  const gapCounts = roles.flatMap(role => {
+    const count = result.series?.sourceGaps[role] ?? (role === failedRole ? result.failedGaps : 0);
+    return count ? [label[role] + ' ' + count + ' 處'] : [];
+  }).join('、');
   useEffect(() => {
     if (!visible || !report || !focusReview.current) return;
     focusReview.current = false;
@@ -204,7 +261,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
     const sampleAt = (role: Role, p: number) => closestObservation(report[role],p);
     const target = (role: Role, p: number) => {
       const mark = sampleAt(role,p);
-      return (mark.requestedTimeMs ?? mark.sourceTimeMs)/1000;
+      const sample = observations![role].get(mark.sourceTimeMs);
+      return (sample ? replayTimeMs(sample) : mark.requestedTimeMs ?? mark.sourceTimeMs)/1000;
     };
     const drawProgress = (p: number) => {
       livePhaseRef.current = p;
@@ -331,8 +389,11 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
     };
   },[report,observations,playbackSamples,sessions,phase,visible,playing]);
 
+  // The slider changes before the debounced seek. Retire both old overlays
+  // with their readings immediately, then publish both new frames together.
+  const shownFrames = playing || (readyPhase === phase && !seekError) ? viewed : null;
   const postureFor = (r: Role) => {
-    const index = viewed?.[r].sample?.sampleIndex;
+    const index = shownFrames?.[r].sample?.sampleIndex;
     return index === undefined ? undefined : timelines?.[r].get(index);
   };
   const views = [...new Set(roles.map(postureFor).filter(linesDrawn).map(f=>f!.view))];
@@ -346,7 +407,10 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   if (!visible) return null;
   return <>
     <section className="pair-workflow" aria-labelledby="pair-title">
-      <h2 id="pair-title" tabIndex={-1}>比較兩次深蹲</h2>
+      <div className="card-head pair-heading">
+        <h2 id="pair-title" tabIndex={-1}>比較兩次深蹲</h2>
+        {!sessions && !progress && <HeavyPreload/>}
+      </div>
       <p className="muted small">同一人、同側面，下蹲前與站回後各留約 1 秒。
         {(clips.before?.recordingId || clips.after?.recordingId) && '原片用 Heavy 重算，有效取樣可能與即時量測不同。'}
       </p>
@@ -359,7 +423,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
           <input aria-label="共同動作進度" type="range" min={0} max={100} step={1} value={shownPhase} onChange={e=>{setPlaying(false);setPhase(Number(e.currentTarget.value));}}/>
         </label>
         <div className="compare-actions">
-          <button className="primary" disabled={!playing && (!viewed || readyPhase!==phase || !!seekError)} onClick={()=>{
+          <button className="primary" disabled={!playing && !shownFrames} onClick={()=>{
             if (playing) { setPhase(livePhaseRef.current); setPlaying(false); }
             else { setPlaybackError(false); setReadyPhase(null); setLivePhase(phase>=100?0:phase); setPlaying(true); }
           }}>{playing?'暫停對照':'播放對照'}</button>
@@ -375,9 +439,9 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         {playbackError && <p role="status">影片暫時播不動，請用進度條或三個動作按鈕對照。</p>}
       </div>}
       <div className="compare-pair">{roles.map(role => {
-        const clip = clips[role], session = sessions?.[role], frame = report ? viewed?.[role] : undefined;
+        const clip = clips[role], session = sessions?.[role], frame = report ? shownFrames?.[role] : undefined;
         // Drawn poses may be smoothed for playback. A displayed measurement always comes from the saved sample.
-        const reviewedSample = !playing && readyPhase === phase && !seekError ? frame?.sample : undefined;
+        const reviewedSample = playing ? undefined : frame?.sample;
         const knee = reviewedSample?.[side];
         const posture = postureFor(role);
         const width = session?.metadata.sourceWidthPx ?? 640, height = session?.metadata.sourceHeightPx ?? 360;
@@ -394,16 +458,16 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
             {!clip && <button className="record-source" type="button" onClick={() => onRecord(role)}>
               錄製{label[role]}
             </button>}
-            {session && <Overlay sample={frame?.drawn ?? frame?.sample} width={width} height={height} side="both" muted={showLines && linesDrawn(posture)} />}
-            {session && showLines && <FrontalOverlay sample={frame?.drawn ?? frame?.sample} frame={posture} width={width} height={height}/>}
+            {session && frame && <Overlay sample={frame.drawn ?? frame.sample} width={width} height={height} side="both" muted={showLines && linesDrawn(posture)} />}
+            {session && frame && showLines && <FrontalOverlay sample={frame.drawn ?? frame.sample} frame={posture} width={width} height={height}/>}
           </div>
           {report && <p className="pair-frame-reading small"><span>{sideLabel[side]} 2D 內角</span>
             <output aria-label={label[role]+'目前取樣角度'} title={reviewedSample ? `來源取樣 ${(reviewedSample.sourceTimeMs / 1000).toFixed(3)} 秒` : undefined}>
-              {playing ? '暫停查看' : !frame || readyPhase !== phase || seekError ? '—' : knee?.valid ? `${knee.rawAngleDeg.toFixed(1)}°` : '停判'}
+              {playing ? '暫停查看' : !frame ? '—' : knee?.valid ? `${knee.rawAngleDeg.toFixed(1)}°` : '停判'}
             </output>
           </p>}
           <div className="pair-sources">
-            {(availableRecordings.length > 0 || processing || !!clip?.recordingId) && <label className="recording-pick">本頁錄影<select aria-label={label[role]+'本頁錄影'} value={clip?.recordingId ?? ''}
+            <label>本頁錄影<select aria-label={label[role]+'本頁錄影'} value={clip?.recordingId ?? ''}
               disabled={!!progress || !availableRecordings.length} onChange={e => {
                 const entry = availableRecordings.find(r => r.id === e.currentTarget.value);
                 if (entry) assign(role, entry);
@@ -414,7 +478,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
               {availableRecordings.map((r, i) => <option key={r.id} value={r.id} disabled={r.id === clips[role === 'before' ? 'after' : 'before']?.recordingId}>
                 {i === 0 && r === recordings[0] ? '最新 · ' : ''}{new Date(r.startedAt).toLocaleTimeString('zh-TW', { hour12: false })} · {durationLabel((r.endedAt - r.startedAt) / 1000)}
               </option>)}
-            </select></label>}
+            </select></label>
             <label className="file-pick"><span className="file-btn">選擇本機檔案</span>
               <input type="file" aria-label={label[role]+'影片'} accept={VIDEO_ACCEPT} disabled={!!progress} onChange={e=>{
                 const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (f) choose(role, f);
@@ -431,33 +495,41 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
               setPlaying(false);setViewed(null);setReadyPhase(null);setPhase(0);setReps(prev=>({...prev,[role]:index}));
             }}>{set[role].repetitions.map(rep=><option key={rep.index} value={rep.index}>第 {rep.index} 次</option>)}</select>
           </label>}
-          {!playing && readyPhase === phase && frame && !frame.sample && <p className="small">此影格沒有可對應的骨架</p>}
+          {!playing && frame && !frame.sample && <p className="small">此影格沒有可對應的骨架</p>}
         </fieldset>;
       })}</div>
       <div className="compare-actions pair-primary">
-        <label>比較側別<select aria-label="比較哪一側膝蓋" value={side} disabled={!!progress}
-          onChange={e=>chooseSide(e.currentTarget.value as AnatomicalSide)}><option value="left">身體左側</option><option value="right">身體右側</option></select></label>
         {progress ? <button className="secondary" onClick={()=>{running.current?.abort(); setCancelled(true);}}>取消分析</button> :
           <button className="primary" disabled={!clips.before || !clips.after} onClick={()=>void start()}>{sessions?'重新分析':'分析並比較'}</button>}
-        {!progress && (!clips.before || !clips.after) && <span className="small muted">{!clips.before && !clips.after ? '放入前測和後測影片後就能比較。' : `還差${clips.before ? '後測' : '前測'}影片。`}</span>}
+        <label>比較側別<select aria-label="比較哪一側膝蓋" value={side} disabled={!!progress}
+          onChange={e=>chooseSide(e.currentTarget.value as AnatomicalSide)}><option value="left">身體左側</option><option value="right">身體右側</option></select></label>
       </div>
-      {progress && <AnalysisProgress phase={progress.detail} done={progress.done} total={progress.total}
-        next={progress.detail.startsWith('前測：') ? '前測完成後還要分析後測。' : ''}/>}
-      {elapsed !== null && <p className="small muted">本次處理兩支影片共用時 {durationLabel(elapsed)}。</p>}
+      {progress && <AnalysisProgress phase={progress.detail} done={progress.done} total={progress.total}/>}
+      {elapsed !== null && <p className="small muted">{reused
+        ? `沿用${label[reused]}量測，本次用時 ${durationLabel(elapsed)}。`
+        : `本次處理兩支影片共用時 ${durationLabel(elapsed)}。`}</p>}
       {cancelled && !progress && <p role="status">已取消。影片仍在，可重新分析。</p>}
       {workError && <p role="alert" className="error">{workError}</p>}
       {result.error && <div>
         <p role="alert" className="error">{sideLabel[side]}無法自動比較。{result.error}</p>
-        {!!result.details.length && <details className="fold excluded-list" open>
-          <summary>哪些片段被排除、為什麼</summary>
+        <div className="compare-actions">
+          {otherSide && <button className="secondary" onClick={()=>{focusReview.current = true; chooseSide(otherSide);}}>
+            切換比較{sideLabel[otherSide]}
+          </button>}
+          {failedRole && <button type="button" className="secondary" onClick={() => onRecord(failedRole)}>
+            重錄{label[failedRole]}
+          </button>}
+          {!otherSide && <span className="small muted">{failedRole
+            ? '也可直接換片，另一支的量測會保留。'
+            : '請換片或改用「已有量測或研究 JSON」選區間。'}</span>}
+        </div>
+        {!!result.details.length && <details className="fold excluded-list" open={result.details.length <= 3}>
+          <summary>{gapCounts ? `原片取樣缺口 · ${gapCounts}，查看排除片段` : '哪些片段被排除、為什麼'}</summary>
           <ul>{result.details.map(line => <li key={line}>{line}</li>)}</ul>
         </details>}
-        {otherSide ? <button className="secondary" onClick={()=>{focusReview.current = true; chooseSide(otherSide);}}>
-          切換比較{sideLabel[otherSide]}
-        </button> : <p className="small muted">請換片或改用「已有量測或研究 JSON」選區間。</p>}
       </div>}
       {report && <div className="pair-notes">
-        {!playing && !viewed && !seekError && <p className="small">正在對照影格…</p>}
+        {!playing && !shownFrames && !seekError && <p className="small">正在對照影格…</p>}
         {showLines && views.map(view=><FrontalLegend key={view} view={view}/>)}
       </div>}
       </PairReviewWindow>
@@ -472,11 +544,11 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       {!!(set.before.skippedSegments || set.after.skippedSegments) &&
         <p className="compare-warning">略過無法確認完整週期的片段：前測 {set.before.skippedSegments} 段、後測 {set.after.skippedSegments} 段。</p>}
       {!!(set.before.excluded.length || set.after.excluded.length) && <details className="fold excluded-list">
-        <summary>沒有算進去的片段（{set.before.excluded.length + set.after.excluded.length} 段）</summary>
+        <summary>未計入 {set.before.excluded.length + set.after.excluded.length} 段{gapCounts && ' · 原片取樣缺口 ' + gapCounts}</summary>
         <ul>{roles.flatMap(role => describeExclusions(set[role].excluded).map(line =>
           <li key={role + line}>{label[role]} {line}</li>))}</ul>
       </details>}
-      <p className="small muted">下方曲線與區間數字只看選中的前測第 {set.selected.before} 次、後測第 {set.selected.after} 次。2D 估計差異不代表治療效果。</p>
+      <p className="small muted">下方顯示前測第 {set.selected.before} 次、後測第 {set.selected.after} 次。2D 差異不代表療效。</p>
     </section>{renderedResults}</>}
   </>;
 }

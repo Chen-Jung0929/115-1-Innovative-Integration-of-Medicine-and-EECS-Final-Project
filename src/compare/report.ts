@@ -84,6 +84,8 @@ function compareRanges(before: Selection, after: Selection, metric: Metric, buil
     warnings.push('模型版本或雜湊不同或未知，解讀變化量時請核對來源。');
   if (differentQc(first,second) || qcKeys.slice(0,-1).some(key=>first[key]===unknown || second[key]===unknown))
     warnings.push('QC 規則不同或資訊不完整，請核對兩份量測的有效樣本。');
+  if (first.samplingPolicy !== second.samplingPolicy && first.inputKind === 'video' && second.inputKind === 'video')
+    warnings.push('兩片的取樣方式不同或有一片未記錄，請核對來源時間。');
   if (first.sessionId !== unknown && first.sessionId === second.sessionId) warnings.push('兩份資料的 Session ID 相同，請確認選取的量測。');
   // Shooting direction (view) and movement instructions (protocol) are not recorded for uploaded videos.
   // Tell the user what to check in plain words, once, instead of naming the missing fields.
@@ -146,13 +148,18 @@ export function compareSquatSeries(before: Selection, after: Selection, metric: 
     throw new AlignmentError('前後測的視角或動作規程不同，無法自動比較。');
   const kind = angleKind(a.definition);
   if (kind === 'other') throw new AlignmentError('自動對齊不支援此膝角定義。');
-  function find(selection: Selection, measurement: Descriptor, title: string): SetSummary {
+  // For the recording guidance only. Exported interval statistics still describe the selected rep.
+  const sourceGaps = { before:0, after:0 };
+  function find(selection: Selection, measurement: Descriptor, role: Role): SetSummary {
+    const title = role === 'before' ? '前測' : '後測';
     const hz = selection.data.source.samplingHz;
     const full = { ...selection, interval: extent(selection.data) };
-    const result = detectSquats(describe(full,metric,measurement).samples,kind as 'interior' | 'flexion',
+    const source = describe(full,metric,measurement);
+    sourceGaps[role] = source.stats.gaps;
+    const result = detectSquats(source.samples,kind as 'interior' | 'flexion',
       typeof hz === 'number' ? hz : NaN);
     if (!result.repetitions.length) throw new AlignmentError(title + '：' + result.reason,
-      describeExclusions(result.excluded, Infinity).map(line => title + ' ' + line)); // No export exists on failure: list all.
+      describeExclusions(result.excluded, Infinity).map(line => title + ' ' + line), role, source.stats.gaps);
     const repetitions = result.repetitions.map((rep,i)=>{
       const stats = describe({...selection,interval:{startMs:rep.startMs,endMs:rep.endMs}},metric,measurement);
       return { ...rep, index:i+1, peakFlexionDeg:kind==='interior' ? stats.flexionProxy?.maxDeg ?? null : stats.stats.maxDeg,
@@ -161,7 +168,7 @@ export function compareSquatSeries(before: Selection, after: Selection, metric: 
     return { repetitions, skippedSegments:result.skippedSegments, excluded:result.excluded,
       medianPeakFlexionDeg:median(repetitions.map(r=>r.peakFlexionDeg)), medianRomDeg:median(repetitions.map(r=>r.romDeg)) };
   }
-  const x = find(before,a,'前測'), y = find(after,b,'後測');
+  const x = find(before,a,'before'), y = find(after,b,'after');
   const group = { before:x, after:y,
     medianPeakFlexionChangeDeg:difference(y.medianPeakFlexionDeg,x.medianPeakFlexionDeg),
     medianRomChangeDeg:difference(y.medianRomDeg,x.medianRomDeg) };
@@ -174,7 +181,7 @@ export function compareSquatSeries(before: Selection, after: Selection, metric: 
       event:{ name:SQUAT_ALIGNMENT_LABEL,before:mark(l),after:mark(r) } });
     return { ...result, squatSet:{ ...group,selected:{ before:beforeIndex,after:afterIndex } } };
   }
-  return { ...group, reportFor };
+  return { ...group, sourceGaps, reportFor };
 }
 
 export function compare(before: Selection, after: Selection, metric: Metric, buildRevision: string = unknown,

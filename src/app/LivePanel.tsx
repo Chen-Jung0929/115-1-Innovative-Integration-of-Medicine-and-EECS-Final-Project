@@ -7,7 +7,8 @@ import { FEET_HINT } from '../biomechanics/feet';
 import { createStallMonitor, recordingFormat, stallAdvice, type RecordingHealth } from '../input/recordingHealth';
 import { cameraErrorMessage, cameraUnavailableReason, listCameras, openCamera, stopCamera, streamDeviceId, type Facing } from '../input/camera';
 import { fullFrameSelection } from '../input/singleSubject';
-import { createPoseEngine, modelBytes, MODEL_LOAD_ERROR, MODEL_VERSION, type PoseEngine } from '../pose/mediapipe';
+import { modelBytes, MODEL_LOAD_ERROR, MODEL_VERSION, type PoseEngine } from '../pose/mediapipe';
+import { createSinglePoseEngine, preparePoseRuntime } from '../pose/workerRuntime';
 import { createLiveAnalyzer, createReadyGate, dueForSample, liveSession, LIVE_SAMPLING_HZ, READY_POLICY, type LiveRunInfo } from '../motion/live';
 import { coverage, nearestSample } from '../motion/series';
 import { createPerformanceRecorder } from '../motion/livePerformance';
@@ -18,6 +19,7 @@ import { downloadFile, toCsv } from '../export/csv';
 import { Overlay } from '../visualization/Overlay';
 import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
 import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
+import { createRecordingLayer, type RecordingStyle } from '../visualization/recordingLayer';
 import { AngleChart } from '../visualization/AngleChart';
 import pkg from '../../package.json';
 import { Metric } from './Metric';
@@ -32,7 +34,7 @@ import { LIVE_TIP_IDS, ShootingTips } from './shootingTips';
 import { classifyView } from '../biomechanics/lateral';
 import { clampBody, createLiveBaseline, createPelvicTracker, nearKneeFlexion, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
-import { pelvisModelVariant, usePelvisStudent } from './studentAsset';
+import { pelvisModelVariant, usePelvisStudentStatus } from './studentAsset';
 
 type Side = 'left' | 'right' | 'both';
 type Analyzer = ReturnType<typeof createLiveAnalyzer>;
@@ -51,9 +53,15 @@ export function waitStatus(ready: Ready | null): string {
   const hold = (READY_POLICY.holdMs / 1000).toFixed(1);
   if (!ready || ready.reason === 'no-person') return `全身入鏡，站好不動 ${hold} 秒後自動開始。`;
   if (ready.reason === 'multiple-people') return '畫面中不只一人，請只留下受測者，才會開始量測。';
-  if (ready.reason === 'not-full-body') return '還沒拍到全身：請再退後一點，讓頭到腳（至少一側膝蓋和腳踝）都入鏡。';
-  if (ready.reason === 'feet-not-visible') return `${FEET_HINT}（腳尖要清楚看得到），才會開始量測。`;
-  return `站好了，請保持不動… ${(ready.heldMs / 1000).toFixed(1)} / ${hold}\u00a0秒`;
+  if (ready.reason === 'not-full-body') return '還沒拍到全身，請讓頭和腳都入鏡。';
+  if (ready.reason === 'feet-not-visible') {
+    const which = ready.missingFeet?.length ? `看不清楚：${ready.missingFeet.map(f => f === 'left' ? '左腳' : '右腳').join('、')}。` : '';
+    const left = Math.max(0, (READY_POLICY.feetFallbackMs - ready.heldMs) / 1000);
+    return ready.heldMs > 0
+      ? `${FEET_HINT}。${which}繼續站好，${left.toFixed(1)} 秒後會先開始量膝蓋。`
+      : `${FEET_HINT}。${which}站好不動幾秒也會開始量膝蓋。`;
+  }
+  return `站好了，請保持不動… ${(ready.heldMs / 1000).toFixed(1)} / ${hold} 秒`;
 }
 
 /** Plain-language status for the person in front of the camera; detailed reasons stay in the export. */
@@ -177,9 +185,6 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   // Recordings (ADR-091, ADR-095): kept in memory on this device only, downloaded on request, never uploaded.
   const recordings = useSyncExternalStore(store.subscribe, store.getRecordings, store.getRecordings);
   const [record, setRecord] = useState(store.preferences.record);
-  useEffect(() => {
-    store.preferences = { facing, mirrored, record, referenceLines };
-  }, [store, facing, mirrored, record, referenceLines]);
   // The skeleton copy costs a full-frame canvas draw and a second encoder on every camera frame.
   const [recordSkeleton, setRecordSkeleton] = useState(true);
   // Start cue (field report 2026-12-14): a large check mark and an optional short beep, so a person
@@ -187,15 +192,27 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const [beep, setBeep] = useState(true);
   const beepRef = useRef(beep); beepRef.current = beep;
   const [startCue, setStartCue] = useState(0);
+  useEffect(() => {
+    store.preferences = { facing, mirrored, record, referenceLines };
+  }, [store, facing, mirrored, record, referenceLines]);
   const rec = useRef<{ id: string; raw: SegmentRecorder | null; skel: SegmentRecorder | null; mediaStartMs: number | null; timer: ReturnType<typeof setTimeout>; stalls: ReturnType<typeof createStallMonitor> } | null>(null);
   const pendingLink = useRef<SegmentLink | null>(null);
-  const composite = useRef<HTMLCanvasElement | null>(null);
-  const stage = useRef<HTMLDivElement>(null);
+  const composite = useRef<{
+    canvas: HTMLCanvasElement;
+    annotate: NonNullable<ReturnType<typeof createRecordingLayer>>;
+  } | null>(null);
   const latest = useRef<Sample | undefined>(undefined);
   const [state, setState] = useState<'off' | 'starting' | 'requesting' | 'live'>('off');
   const [preparing, setPreparing] = useState('');
   const [size, setSize] = useState({ width: 640, height: 360 });
   const [sample, setSample] = useState<Sample | undefined>();
+  // Start alongside Full, before the standing gate. Point estimates are not
+  // the side-only pelvic tilt measurement and don't need its view classifier.
+  const markerVariant = state === 'live' ? pelvisModelVariant(runInfo.current?.model) : 'full';
+  const wantMarkers = referenceLines && state !== 'off' && (!model || state === 'live');
+  const markers = usePelvisStudentStatus(wantMarkers, markerVariant);
+  const recordingStyle = useRef<RecordingStyle>({ side, referenceLines, student: markers.model });
+  recordingStyle.current = { side, referenceLines, student: markers.model };
   // ADR-101: experimental pelvic tilt change, side view only. Weights load when the camera first opens.
   const [pelvicWanted, setPelvicWanted] = useState(false);
   const pelvicWeights = usePelvicWeights(pelvicWanted);
@@ -259,15 +276,19 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     store.setRecordings(keepWithinBudget(store.getRecordings().map(r => r.id === id ? { ...r, ...patch } : r)));
   }
 
-  /** Records the raw camera stream and a copy with the skeleton and knee angles drawn on (not mirrored). */
+  /** Only the optional annotated copy includes the skeleton, reference lines and knee angles. */
   function startRecording(width: number, height: number) {
     if (!record || !stream.current || !canRecord()) return;
     const raw = startRecorder(stream.current);
     let skel: SegmentRecorder | null = null;
     if (recordSkeleton) {
       const c = document.createElement('canvas'); c.width = width; c.height = height;
-      composite.current = c; drawComposite();
-      skel = 'captureStream' in c ? startRecorder(c.captureStream(30), 1_000_000) : null;
+      const annotate = createRecordingLayer(width, height);
+      if (annotate && 'captureStream' in c) {
+        composite.current = { canvas: c, annotate };
+        drawComposite();
+        skel = startRecorder(c.captureStream(30), 1_000_000);
+      }
       if (!skel) composite.current = null;
     }
     if (!raw && !skel) return;
@@ -291,14 +312,15 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   }
 
   function drawComposite() {
-    const c = composite.current, v = video.current;
-    const ctx = c?.getContext('2d');
-    if (!c || !v || !ctx) return;
+    const target = composite.current, v = video.current;
+    if (!target || !v) return;
+    const c = target.canvas;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
     ctx.drawImage(v, 0, 0, c.width, c.height);
-    const overlay = stage.current?.querySelector<HTMLCanvasElement>('canvas.overlay');
-    if (overlay?.width) ctx.drawImage(overlay, 0, 0, c.width, c.height);
     const s = latest.current;
     if (!s) return;
+    target.annotate(ctx, s, recordingStyle.current);
     const w = runInfo.current?.width ?? c.width, h = runInfo.current?.height ?? c.height;
     const text = `左膝彎曲 ${showClinicalFlexion(clinicalFlexion(s.landmarks, w, h, 'knee', 'left', s.left))}　右膝彎曲 ${showClinicalFlexion(clinicalFlexion(s.landmarks, w, h, 'knee', 'right', s.right))}　${(s.sourceTimeMs / 1000).toFixed(1)} 秒`;
     const size = Math.max(14, Math.round(c.width / 40));
@@ -338,8 +360,13 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     if (a) perf.current?.frame(t, meta.presentedFrames);
     if (rec.current && rec.current.mediaStartMs === null) rec.current.mediaStartMs = t; // Recording time 0 ≈ this frame.
     rec.current?.stalls.frame(performance.now());
-    drawComposite(); // Every camera frame, so the skeleton video is as smooth as the camera.
-    if (!dueForSample(lastSampleMs.current, t)) return;
+    // Commit a new measurement (or clear a lost one) before painting this frame.
+    if (dueForSample(lastSampleMs.current, t)) measureFrame(v, c, e, a, t, meta);
+    drawComposite();
+  }
+
+  function measureFrame(v: HTMLVideoElement, c: HTMLCanvasElement, e: PoseEngine, a: Analyzer | null,
+    t: number, meta: VideoFrameCallbackMetadata) {
     const ctx = c.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(v, 0, 0, c.width, c.height); // Inference always sees the un-mirrored camera frame.
@@ -352,7 +379,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       const r = gate.current?.observe(candidates, t) ?? null;
       setReady(r);
       if (!r?.ready) return;
-      beginSegment(c.width, c.height, t); setNotice('已自動開始量測。');
+      beginSegment(c.width, c.height, t);
+      setNotice(r.feetClear === false ? '腳看不太清楚，已先開始量膝蓋。膝蓋和腳尖的對照要雙腳完整入鏡才準。' : '');
       setStartCue(n => n + 1); if (beepRef.current) playStartBeep();
       perf.current?.frame(t, meta.presentedFrames);
       current = analyzer.current!;
@@ -398,18 +426,22 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     opening.current?.abort();
     const controller = new AbortController(); opening.current = controller;
     setState('starting');
-    setPreparing(model ? '讀取本機模型…' : '準備 Full 模型…');
     if (beepRef.current) primeBeep(); // Browsers allow sound only after a click; this click counts.
+    setPreparing(model ? '讀取本機模型…' : '準備 Full 模型…');
     try {
       const prepareStart = performance.now();
       // ADR-100: the live camera uses Pose Landmarker Full (= LIVE_MODEL_VARIANT; written as a literal so the e2e
       // module mocks need not export it). A chosen local .task still wins.
-      const asset = await modelBytes(model, controller.signal, true, 'full', setPreparing);
+      const runtime = preparePoseRuntime(controller.signal);
+      const asset = await modelBytes(model, controller.signal, true, 'full', message => setPreparing(message));
       controller.signal.throwIfAborted();
       const modelPreparationMs = performance.now() - prepareStart;
       // The WASM runtime can take time to load. Keep the camera off until it is ready.
+      setPreparing('準備辨識程式…');
+      const files = await runtime;
+      controller.signal.throwIfAborted();
       setPreparing('啟動姿態辨識…');
-      const prepared = await createPoseEngine(asset.bytes, 1);
+      const prepared = await createSinglePoseEngine(asset.bytes, undefined, files);
       if (controller.signal.aborted) { prepared.close(); return false; }
       engine.current = prepared;
       setState('requesting');
@@ -435,6 +467,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     } catch (e) {
       // A cancelled attempt may finish after the next one has already opened.
       if (controller.signal.aborted) return false;
+      controller.abort();
       halt();
       setState('off');
       setError(e instanceof DOMException ? cameraErrorMessage(e) : e instanceof Error ? e.message : String(e));
@@ -493,11 +526,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     if (live) document.getElementById('live-view-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [live]);
   const showReferenceLines = live && measuring && referenceLines;
-  const markerSample = showReferenceLines && canDrawPelvis(sample, size.width, size.height)
-    && classifyView(sample.landmarks, size.width, size.height) === 'side' ? sample : undefined;
-  const pelvisStudent = usePelvisStudent(!!markerSample, pelvisModelVariant(runInfo.current?.model));
-  const pelvisDrawing = useMemo(() => markerSample ? pelvisPointsForFrame(markerSample, undefined, pelvisStudent, size.width, size.height) : null,
-    [markerSample, pelvisStudent, size.width, size.height]);
+  const markerSample = showReferenceLines && canDrawPelvis(sample, size.width, size.height) ? sample : undefined;
+  const pelvisDrawing = useMemo(() => markerSample ? pelvisPointsForFrame(markerSample, undefined, markers.model, size.width, size.height) : null,
+    [markerSample, markers.model, size.width, size.height]);
   const pct = (s: 'left' | 'right') => { const value = analyzer.current ? coverage(analyzer.current.samples, s) : null; return value === null ? 'N/A' : `${(value * 100).toFixed(0)}%`; };
   const result = results[shown] ?? null;
   // Saved segment: the same whole-clip computation as an uploaded video, for its CSV export (side-view samples only).
@@ -565,7 +596,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       <div className="live-options">
         {state === 'off' && <label className="compact">鏡頭方向<select value={facing} onChange={e => { const f = e.target.value as Facing; setFacing(f); setMirrored(f === 'user'); }}><option value="user">前鏡頭</option><option value="environment">後鏡頭</option></select></label>}
         {live && cameraCount > 1 && canSwitch && <button className="secondary" onClick={() => void switchCamera()}>切換到{facing === 'user' ? '後' : '前'}鏡頭</button>}
-        {state === 'off' && <label className="switch"><input type="checkbox" role="switch" checked={record} onChange={e => setRecord(e.target.checked)} /><span>錄下整段影片</span></label>}
+        <label className="switch"><input type="checkbox" role="switch" checked={record} disabled={state !== 'off'} onChange={e => setRecord(e.target.checked)} /><span>錄下整段影片</span></label>
         <label className="compact">顯示側別<select value={side} onChange={e => onSide(e.target.value as Side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
       </div>
       {/* Rarely changed settings stay folded, so on a phone the camera picture is close to the top. */}
@@ -580,7 +611,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {sensor === 'unsupported' && <span className="muted small">這個瀏覽器沒有傾斜感測器。</span>}
       </div></details>
       {state === 'off' && !error && !notice && <p className="muted small">
-        單人側面，全身入鏡。站穩 {(READY_POLICY.holdMs / 1000).toFixed(1)} 秒後開始量測。
+        一人全身入鏡，腳尖清楚。站穩 {(READY_POLICY.holdMs / 1000).toFixed(1)} 秒後起測。前後測請拍同一側面。
       </p>}
       {record && !canRecord() && <p role="status" className="notice">瀏覽器不支援錄影，僅能保存量測。</p>}
       {!record && <p role="status" className="notice">本次只量測，沒有原片可供比較。</p>}
@@ -595,7 +626,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           <button type="button" className="secondary live-stop" aria-label="停止鏡頭（畫面旁）" onClick={() => stop()}>停止</button></span>
       </p>}
       <div className="workspace"><div className="stage-col">
-        <div ref={stage} className={mirrored ? 'video-stage mirrored' : 'video-stage'}
+        <div className={mirrored ? 'video-stage mirrored' : 'video-stage'}
           style={{ '--source-ratio': size.width / size.height } as CSSProperties} hidden={state === 'off'}>
           <video ref={video} playsInline muted aria-label="即時鏡頭畫面" />
           <Overlay sample={sample} width={size.width} height={size.height} side={side} muted={showReferenceLines} />
@@ -603,7 +634,14 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           {live && measuring && startCue > 0 && <StartCue key={startCue} />}
           {markerSample && pelvisDrawing && <PelvisOverlay sample={markerSample} points={pelvisDrawing} width={size.width} height={size.height} mirrored={mirrored} />}
         </div>
-        {pelvisDrawing && <p className="small muted">紫線 · 骨盆估計位置</p>}
+        {live && referenceLines && markers.failed && <div className="actions">
+          <span role="status" className="small">團隊標線載入失敗</span>
+          <button type="button" className="secondary small" onClick={markers.retry}>重試標線</button>
+        </div>}
+        {live && referenceLines && !markers.model && !markers.failed && <p role="status" className="small muted">載入團隊標線…</p>}
+        {showReferenceLines && markers.model && sample?.tracking.accepted && !pelvisDrawing &&
+          <p className="small muted">這一格無法估計骨盆標線</p>}
+        {pelvisDrawing && <p className="small muted">紫線 · 團隊模型估計{pelvisDrawing.c7 ? ' C7、' : ' '}ASIS、PSIS</p>}
         {live && measuring && livePerf && <PerformanceDetails perf={livePerf} />}
       </div><div className="readout"><div className="group"><h3 className="group-title">
         2D 膝彎曲 · 站直約 0°
@@ -659,7 +697,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       <p>錄影從開啟到關閉鏡頭。按「停止」後，在原片旁按「設為前測」或「設為後測」。同一分頁也可直接選「本頁錄影」。比較限 {MAX_DURATION_SECONDS / 60} 分鐘、500 MB 以內的原片。</p>
       <p>影像只在本機處理，不會上傳。分頁暫存最近 {MAX_KEPT_SEGMENTS} 段量測與 {MAX_RECORDINGS} 次錄影。每次最多錄 {MAX_RECORDING_MS / 60000} 分鐘，超過約 {RECORDING_BUDGET_BYTES / 1024 / 1024} MB 會先釋放舊錄影。請在關閉或重整前下載。</p>
       <p>即時顯示 2D 膝彎曲，目標每秒 {LIVE_SAMPLING_HZ} 次。側面可辨別方向時，過伸顯示負值。左右依個案身體，鏡像只改變畫面。N/A 代表無有效量測，曲線斷開。</p>
-      <p>紫色點與骨盆線為模型估計。3D 骨架可拖曳旋轉，藍色為左側、橘色為右側。骨骼外形取自 OpenSim，僅用於顯示。手機俯角可協助修正顯示方向。研究 JSON 含原始點位和效能紀錄。</p>
+      <p>開啟「參考線」後，量測時會以紫色標出團隊模型估計的 C7、ASIS、PSIS 和骨盆線。追蹤中斷時暫停顯示。骨盆前傾變化只在側面估計。</p>
+      <p>開鏡前勾選「同時錄含骨架影片」，停止後按「看含骨架」或「下載含骨架」即可查看錄影當下的標線。錄影保留鏡頭原方向，前後測使用無標線的原片。</p>
+      <p>3D 骨架可拖曳旋轉，藍色為左側、橘色為右側。骨骼外形取自 OpenSim，僅用於顯示。手機俯角可協助修正顯示方向。研究 JSON 含原始點位和效能紀錄。</p>
     </details>
   </>;
 }
@@ -678,12 +718,13 @@ function RecordingRow({ r, latest, live, clips, captureRole, onCompare, onFullAn
   const ready = availableForComparison(r);
   const assigned = clips?.before?.recordingId === r.id ? 'before' : clips?.after?.recordingId === r.id ? 'after' : null;
   const suggested = captureRole ?? (!clips?.before ? 'before' : !clips.after ? 'after' : null);
+  const advice = r.health && stallAdvice(r.health, r.skeletonWanted !== false);
   return <div className="recording-row" role="group" aria-label={`錄影 ${clock(r.startedAt)}`}>
     <span className="recording-time">{latest && <strong>最新</strong>} {clock(r.startedAt)} 開始 · {r.endedAt === null ? '錄影中…' : durationLabel((r.endedAt - r.startedAt) / 1000)}</span>
     {r.status === 'processing' && <span role="status" className="muted small">影片處理中…</span>}
     {r.status === 'done' && !r.raw?.size && <span role="status" className="muted small">沒有可用原片，無法比較。</span>}
     {r.format && <span className="muted small">{r.format}{r.skeletonWanted === false ? ' · 只錄原始畫面' : ''}</span>}
-    {r.health && stallAdvice(r.health, r.skeletonWanted !== false) && <p role="status" className="compare-warning recording-health">{stallAdvice(r.health, r.skeletonWanted !== false)}</p>}
+    {advice && <p role="status" className="compare-warning recording-health">{advice}</p>}
     {r.raw && !ready && r.status === 'done' && r.raw.size > 0 &&
       <span className="muted small">超出比較上限，請先裁至 {MAX_DURATION_SECONDS / 60} 分鐘、500 MB 內。</span>}
     {ready && onCompare && <div className="recording-assign">

@@ -5,10 +5,12 @@ import { expectAlignedPicture, syntheticPose } from '../e2e/fixtures';
 import { csvRows, downloadText, mockInference, projectFull, video } from './browserFixtures';
 import { verifyVideoStatus } from './videoStatus';
 import { verifySite } from './site';
+import { classifyView } from '../src/biomechanics/lateral';
 import type { Landmark, Session } from '../src/domain/analysis';
 
 const officialLive = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
 const official = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task';
+const projectHeavy = /\/models\/pose_landmarker_heavy\.task(?:\?v=64437af8)?$/;
 
 test('@smoke production HTML, bundles, local WASM and mode switch', async ({ page, baseURL }) => {
   await verifySite(page, baseURL!);
@@ -19,6 +21,7 @@ test('@smoke production HTML, bundles, local WASM and mode switch', async ({ pag
 });
 
 test('@smoke synthetic video retries download, renders and exports (mock inference)', async ({ page }) => {
+  await page.route(projectHeavy, route => route.fulfill({ status:404 }));
   let requests = 0;
   await page.route(official, route => ++requests === 1 ? route.abort() :
     route.fulfill({ contentType: 'application/octet-stream', body: 'synthetic-model' }));
@@ -112,8 +115,16 @@ test('@smoke fast video analysis uses Full and saves its 5 Hz rate', async ({ pa
 });
 
 async function modelMarkerPose(view: 'Cam0' | 'Cam1' = 'Cam0'): Promise<Landmark[]> {
-  const poses = JSON.parse(await readFile(resolve('src/test/fixtures/pelvisStudent.synthetic.json'), 'utf8')) as { what: string; landmarks: Landmark[] }[];
+  const poses = JSON.parse(await readFile(resolve('src/test/fixtures/pelvisStudent.v5-full.synthetic.json'), 'utf8')) as { what: string; landmarks: Landmark[] }[];
   return poses.find(pose => pose.what.includes(`${view} standing`))!.landmarks;
+}
+
+async function cameraMarkerPose(view: 'Cam0' | 'Cam1') {
+  // Centre the portrait pose inside the landscape virtual camera, preserving pixel geometry.
+  const ratio = (720 / 1280) / (1280 / 720);
+  const pose = (await modelMarkerPose(view)).map(point => ({ ...point, x: .5 + (point.x - .5) * ratio, z: point.z! * ratio }));
+  expect(classifyView(pose, 1280, 720)).toBe(view === 'Cam0' ? 'side' : 'oblique');
+  return pose;
 }
 
 async function expectPainted(canvas: Locator) {
@@ -184,9 +195,7 @@ test('@smoke desktop live Full draws team markers with a mirrorable reference ov
   await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
   await page.route('**/enhancer/weights.bin', route => route.abort());
   await page.goto('./');
-  const ratio = (720 / 1280) / (1280 / 720);
-  const pose = (await modelMarkerPose()).map(point => ({ ...point, x: .5 + (point.x - .5) * ratio, z: point.z! * ratio }));
-  await mockInference(page, pose);
+  await mockInference(page, await cameraMarkerPose('Cam0'));
   await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
   await page.getByRole('button', { name: '開啟鏡頭', exact: true }).click();
   await expect(page.getByText('量測中', { exact: true })).toBeVisible({ timeout: 20_000 });
@@ -199,6 +208,71 @@ test('@smoke desktop live Full draws team markers with a mirrorable reference ov
   const session: Session = JSON.parse(await downloadText(page, /下載研究 JSON/));
   expect(session.metadata.model.assetId).toMatch(projectFull);
   expect(session.metadata.inputKind).toBe('camera');
+});
+
+test('@smoke oblique Full camera retries team markers and keeps them in the annotated recording only', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Uses Chromium’s virtual camera and video encoder');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
+  const models: string[] = [];
+  await page.route('**/student/pelvis-student-*.json', route => {
+    models.push(new URL(route.request().url()).pathname.split('/').pop()!);
+    return models.length === 1 ? route.fulfill({ status: 503 }) : route.continue();
+  });
+  await page.goto('./');
+  await mockInference(page, await cameraMarkerPose('Cam1'));
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('即時鏡頭').click();
+  await button('開啟鏡頭').click();
+  await expect(page.getByText('量測中', { exact: true })).toBeVisible({ timeout: 20_000 });
+  const stage = page.locator('.video-stage.mirrored:visible');
+  const markers = stage.locator('.pelvis-layer[data-model-source="student"]');
+  const camera = stage.locator('video');
+  const track = await camera.evaluateHandle((v: HTMLVideoElement) => (v.srcObject as MediaStream).getVideoTracks()[0]!);
+  await expectPainted(stage.locator('canvas.body-reference-layer'));
+  await expect(markers).toHaveCount(0);
+  await button('重試標線').click();
+  await expectPainted(markers);
+  await expect(page.getByText(/團隊模型估計 C7、ASIS、PSIS/)).toBeVisible();
+  const lines = page.getByRole('switch', { name: '參考線', exact: true });
+  await lines.uncheck();
+  await expect(stage.locator('canvas.reference-layer')).toHaveCount(0);
+  await lines.check();
+  await expectPainted(markers);
+  expect(models).toEqual(['pelvis-student-v5-full.json', 'pelvis-student-v5-full.json']);
+  const seconds = () => camera.evaluate((v: HTMLVideoElement) => v.currentTime);
+  const start = await seconds();
+  await expect.poll(seconds).toBeGreaterThan(start + 1.5);
+  expect(await track.evaluate(t => t.readyState)).toBe('live');
+  await button('停止').click();
+  await expect(button('下載含骨架')).toBeVisible();
+  expect(await track.evaluate(t => t.readyState)).toBe('ended');
+
+  // Decode a frame near the end of each actual recording. Chromium's
+  // synthetic green camera has no lilac pixels of its own.
+  const player = page.getByLabel('這一段的錄影', { exact: true });
+  const lilacPixels = () => player.evaluate((v: HTMLVideoElement) => {
+    if (v.seeking || v.readyState < 2 || !Number.isFinite(v.duration) || v.duration < 1) return null;
+    const at = v.duration - .5;
+    if (Math.abs(v.currentTime - at) > .1) { v.currentTime = at; return null; }
+    const canvas = document.createElement('canvas');
+    canvas.width = 640; canvas.height = 360;
+    const context = canvas.getContext('2d')!;
+    context.drawImage(v, 0, 0, 640, 360);
+    const pixels = context.getImageData(0, 36, 640, 324).data;
+    let n = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const r = pixels[i]!, g = pixels[i + 1]!, b = pixels[i + 2]!;
+      if (r > 117 && b > 151 && b - r > 13 && r - g > 5 && b - g > 29) n++;
+    }
+    return n;
+  });
+  await expect(button('看含骨架')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(lilacPixels).toBeGreaterThan(35);
+  const annotatedUrl = await player.getAttribute('src');
+  await button('看原始畫面').click();
+  await expect(player).not.toHaveAttribute('src', annotatedUrl!);
+  await expect.poll(lilacPixels).toBe(0);
 });
 
 const seatedPose = syntheticPose();
@@ -428,7 +502,132 @@ test('@smoke real SDK loads local WASM and rejects invalid model bytes', async (
   await expect(page.getByRole('button', { name: '重試分析' })).toBeEnabled();
 });
 
+test('@smoke single Heavy starts the runtime alongside the pending model and can cancel both', async ({ page }) => {
+  let release: (() => void) | undefined;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const requested: string[] = [];
+  await page.route(/\/(?:models\/pose_landmarker_heavy\.task(?:\?v=64437af8)?|mediapipe\/wasm\/[^/]+\.wasm)$/, async route => {
+    requested.push(projectHeavy.test(route.request().url()) ? 'model' : 'wasm');
+    await pending;
+    await route.abort();
+  });
+  try {
+    await page.goto('./');
+    test.skip(!await page.evaluate(() => 'VideoDecoder' in window && 'OffscreenCanvas' in window &&
+      'VideoFrame' in window && 'Worker' in window &&
+      ((navigator as Navigator & {deviceMemory?:number}).deviceMemory ?? 4) >= 4), 'Needs background decoding');
+    await page.getByLabel('影片檔：').setInputFiles(video);
+    await page.getByLabel('分析模式', { exact: true }).selectOption('heavy');
+    const start = page.getByRole('button', { name:'開始分析', exact:true });
+    await expect(start).toBeEnabled();
+    expect(requested).toEqual([]);
+    await start.click();
+    await expect.poll(() => [...requested].sort()).toEqual(['model', 'wasm']);
+    await page.getByRole('button', { name:'取消分析', exact:true }).click();
+    await expect(start).toBeEnabled();
+    await expect(page.getByText(/已取消分析/)).toBeVisible();
+    await expect(page.getByRole('button', { name:/下載研究 JSON/ })).toHaveCount(0);
+  } finally { release?.(); }
+});
+
+for (const pair of [true, false]) test(`@smoke opt-in Heavy preload survives switching to camera and joins ${pair ? 'comparison' : 'single analysis'}`, async ({ page }) => {
+  let requests = 0, officialRequests = 0, release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route(projectHeavy, async route => {
+    const attempt = ++requests;
+    if (attempt === 2) return route.fulfill({status:403});
+    await pending;
+    if (attempt === 1) return route.abort();
+    return route.fulfill({status:404});
+  });
+  await page.route(official, route => { officialRequests++; return route.fulfill({body:'synthetic-model'}); });
+  const button = (name: string) => page.getByRole('button', {name, exact:true});
+  try {
+    await page.goto('./');
+    await mockInference(page);
+    await button('前後測比較').click();
+    await expect(button('預載 Heavy')).toBeVisible();
+    expect(requests).toBe(0);
+    await button('預載 Heavy').click();
+    await expect.poll(() => requests).toBe(1);
+    await button('取消預載').click();
+    await button('預載 Heavy').click();
+    await expect(page.getByText('Heavy 預載失敗', {exact:true})).toBeVisible();
+    expect(officialRequests).toBe(0);
+    await button('重試預載').click();
+    await expect.poll(() => requests).toBe(3);
+    await button('錄製前測').click();
+    await expect(button('開啟鏡頭')).toBeEnabled();
+    await button('前後測比較').click();
+    await expect(button('取消預載')).toBeEnabled();
+    if (pair) {
+      await page.getByLabel('前測影片',{exact:true}).setInputFiles(video);
+      await page.getByLabel('後測影片',{exact:true}).setInputFiles(resolve('quality/fixtures/compare-blue.mp4'));
+      await button('分析並比較').click();
+    } else {
+      await button('上傳影片').click();
+      await page.getByLabel('影片檔：').setInputFiles(video);
+      await page.getByLabel('分析模式', {exact:true}).selectOption('heavy');
+      await button('開始分析').click();
+    }
+    await expect(page.getByRole('region',{name:'分析時間'})).toContainText('正在預載 Heavy');
+    await expect(button('取消預載')).toHaveCount(0);
+    release();
+    if (pair) {
+      await expect(button('重新分析')).toBeVisible({timeout:30_000});
+      await expect(button('匯出比較 JSON')).toHaveCount(0); // Constant poses cannot form a squat.
+      await expect(button('重錄後測')).toHaveCount(0);
+      const previews = page.locator('.pair-stage video');
+      const sources = await previews.evaluateAll(nodes => nodes.map(node => node.getAttribute('src')));
+      await button('重錄前測').click();
+      await expect(page.getByRole('heading', {name:/即時鏡頭.*錄製前測/})).toBeVisible();
+      await expect(button('開啟鏡頭')).toBeEnabled();
+      await button('前後測比較').click();
+      await expect(button('重錄前測')).toBeVisible();
+      expect(await previews.evaluateAll(nodes => nodes.map(node => node.getAttribute('src')))).toEqual(sources);
+      await expect(button('匯出比較 JSON')).toHaveCount(0);
+      await button('清除前測影片').click();
+    } else {
+      await expect(page.getByText('分析完成；', {exact:false})).toBeVisible({timeout:25_000});
+      await button('前後測比較').click();
+    }
+    await expect(page.getByText('Heavy 已載入', {exact:true})).toBeVisible();
+    expect(requests).toBe(3);
+    expect(officialRequests).toBe(1);
+  } finally { release(); }
+});
+
+test('@smoke Heavy with cache unavailable downloads once per page and works again after reload', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'caches', {
+      configurable:true, get() { throw new DOMException('Storage unavailable', 'SecurityError'); },
+    });
+  });
+  let requests = 0;
+  await page.route(projectHeavy, route => route.fulfill({ status:404 }));
+  await page.route(official, route => { requests++; return route.fulfill({body:'synthetic-model'}); });
+  const button = (name: string) => page.getByRole('button', {name, exact:true});
+  await page.goto('./');
+  for (const run of [1, 2]) {
+    if (run === 2) await page.reload();
+    await mockInference(page);
+    await button('前後測比較').click();
+    await expect(button('預載 Heavy')).toBeEnabled();
+    expect(requests).toBe(run - 1);
+    await button('預載 Heavy').click();
+    await expect(page.getByText('Heavy 已載入', {exact:true})).toBeVisible();
+    await button('上傳影片').click();
+    await page.getByLabel('影片檔：').setInputFiles(video);
+    await page.getByLabel('分析模式', {exact:true}).selectOption('heavy');
+    await button('開始分析').click();
+    await expect(page.getByText('分析完成；', {exact:false})).toBeVisible({timeout:25_000});
+    expect(requests).toBe(run);
+  }
+});
+
 test('@official real Google Heavy download and MediaPipe inference on synthetic MP4', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.route(projectHeavy, route => route.fulfill({ status:404 }));
   await page.goto('./');
   await page.getByLabel('影片檔：').setInputFiles(video);
   await page.getByLabel('分析模式', { exact: true }).selectOption('heavy');
@@ -445,6 +644,29 @@ test('@official real Google Heavy download and MediaPipe inference on synthetic 
   const knees = csvRows(await downloadText(page, /^下載 CSV$/)).filter(row => row.joint === 'knee');
   expect(knees).toHaveLength(20);
   expect(knees.every(row => row.valid === 'false' && row.raw_angle_deg === '')).toBe(true);
+  if (await page.evaluate(() => 'VideoDecoder' in window && 'OffscreenCanvas' in window &&
+    ((navigator as Navigator & {deviceMemory?:number}).deviceMemory ?? 4) >= 4)) {
+    expect(session.run?.samplingPolicy).toBe('nearest-pts-half-period-v1');
+    expect(session.samples.every(s => s.decode.method === 'webcodecs' && s.decode.timeBasis === 'presentation')).toBe(true);
+    expect(knees.every(row => row.decode_method === 'webcodecs')).toBe(true);
+  }
+  const cache = 'joint-motion-pose-heavy-' + session.metadata.model.assetSha256;
+  await expect.poll(() => page.evaluate(async ({cache, official}) => {
+    const entries = await (await caches.open(cache)).keys();
+    return entries.length === 1 && entries[0]?.url === official;
+  }, {cache, official})).toBe(true);
+  let retries = 0;
+  await page.route(official, route => { retries++; return route.abort(); });
+  await page.reload();
+  await page.getByLabel('影片檔：').setInputFiles(video);
+  await page.getByLabel('分析模式', { exact: true }).selectOption('heavy');
+  await page.getByRole('button', { name:'開始分析', exact:true }).click();
+  await expect(page.getByText('分析完成；', {exact:false})).toBeVisible({ timeout:40_000 });
+  const rerun: Session = JSON.parse(await downloadText(page, /下載研究 JSON/));
+  expect(retries).toBe(0);
+  expect(rerun.metadata.model).toEqual(session.metadata.model);
+  expect(rerun.metadata.sessionId).not.toBe(session.metadata.sessionId);
+  expect(rerun.samples).toHaveLength(10);
 });
 
 test('@smoke pre/post squats align without manual marks and invalid clips cannot export', async ({ page }) => {
@@ -486,6 +708,7 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
   await page.setViewportSize({ width:1440,height:950 });
   let releaseModel: () => void = () => {};
   const waitForClock = new Promise<void>(resolve => { releaseModel = resolve; });
+  await page.route(projectHeavy, route => route.fulfill({ status:404 }));
   await page.route(official, async route => { await waitForClock; await route.fulfill({ body:'synthetic-model' }); });
   await page.goto('./');
   const url = await page.locator('link[rel=modulepreload][href*="/pose-runtime-"]').evaluate(node => (node as HTMLLinkElement).href);
@@ -551,6 +774,10 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
   await page.getByLabel('後測查看哪一次').selectOption('2');
   await page.getByRole('button',{name:'蹲底對齊',exact:true}).click();
   await expect(scrub).toHaveValue('50');
+  // The slider moves immediately. Compare the video times only once both
+  // decoders confirm the requested frame, including on fast WebKit runs.
+  const play = page.getByRole('button',{name:'播放對照',exact:true});
+  await expect(play).toBeEnabled();
   await expect(page.getByText(/原片 .* 秒/)).toHaveCount(0);
   await expect(page.getByText('肩線／髖關節連線',{exact:true})).toBeVisible();
   await expect(page.getByLabel('前測查看哪一次').locator('option:checked')).toHaveText('第 3 次');
@@ -620,10 +847,19 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
       });
     }
   });
+  const reading = page.getByLabel('前測目前取樣角度');
+  await reading.evaluate(node => {
+    const observer = new MutationObserver(() => {
+      if (node.hasAttribute('title')) return;
+      node.dataset.pendingOverlays = String(document.querySelectorAll('.pair-stage canvas').length);
+      observer.disconnect();
+    });
+    observer.observe(node, {attributes:true, attributeFilter:['title']});
+  });
   await page.getByRole('button',{name:'開始下蹲',exact:true}).click();
   await expect(scrub).toHaveValue('0');
+  await expect(reading).toHaveAttribute('data-pending-overlays','0');
   await checkPausedSample(0);
-  const play = page.getByRole('button',{name:'播放對照',exact:true});
   await expect(play).toBeEnabled();
   await page.evaluate(() => {
     document.querySelectorAll<HTMLVideoElement>('.pair-stage video').forEach(v => {
@@ -674,4 +910,19 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
   await expect(page.getByRole('button',{name:'匯出比較 JSON'})).toHaveCount(0);
   await analyse.click();
   await expect(page.getByRole('alert')).toContainText('後測：');
+  if (!portrait) {
+    // An invalid replacement must not discard the unchanged baseline or expose a stale report.
+    await after.setInputFiles(fixture('blue'));
+    await analyse.click();
+    await expect(scrub).toBeVisible({timeout:30_000});
+    await expect(page.getByText(/沿用前測量測/)).toBeVisible();
+    const replaced = JSON.parse(await downloadText(page,/^匯出比較 JSON$/));
+    expect(replaced.before.source.sessionId).toBe(result.before.source.sessionId);
+    expect(replaced.after.source.sessionId).not.toBe(result.after.source.sessionId);
+    await page.getByRole('button',{name:'重新分析',exact:true}).click();
+    await expect(scrub).toBeVisible({timeout:30_000});
+    await expect(page.getByText(/沿用前測量測/)).toHaveCount(0);
+    const fresh = JSON.parse(await downloadText(page,/^匯出比較 JSON$/));
+    for (const role of ['before','after']) expect(fresh[role].source.sessionId).not.toBe(replaced[role].source.sessionId);
+  }
 });

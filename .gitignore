@@ -35,6 +35,7 @@ __pycache__/
 
 # Generated runtime assets and optional local models
 /public/mediapipe/
+/public/licenses/mediabunny-MPL-2.0.txt
 *.task
 /playwright-report/
 /test-results/

@@ -1,6 +1,6 @@
 import { makeSample } from '../test/fixtures';
 import { expect, it } from 'vitest';
-import { sampleTimes, matchingSample, coverage, nearestSample, smoothedSample } from './series';
+import { sampleTimes, matchingSample, coverage, nearestSample, replayTimeMs, smoothedSample } from './series';
 import type { Sample } from '../domain/analysis';
 const samples: Sample[] = [
   makeSample({sampleIndex:0,requestedTimeMs:0,sourceTimeMs:0,landmarks:[],left:{valid:true,rawAngleDeg:0,invalidReasons:[]},right:{valid:false,rawAngleDeg:null,invalidReasons:['missing-landmark']}}),
@@ -11,6 +11,13 @@ it('samples a deterministic fixed grid, excludes duration boundary', () => {
   expect(sampleTimes(.01,5)).toEqual([0]);
 });
 it('rejects invalid sampling inputs', () => { expect(()=>sampleTimes(Infinity,5)).toThrow(); expect(()=>sampleTimes(1,0)).toThrow(); });
+it('replays sequential samples at the selected frame, leaving legacy seek targets unchanged', () => {
+  const decode = { method:'webcodecs', timeBasis:'presentation', warnings:[], sourceTimeMs:223.333 } as const;
+  const sample: Sample = { ...samples[1]!, sourceTimeMs:223.333, decode:{ ...decode, warnings:[] } };
+  expect(replayTimeMs(sample)).toBeCloseTo(223.433);
+  expect(replayTimeMs({ ...sample, sourceTimeMs:0 })).toBe(0);
+  expect(replayTimeMs({ ...sample, decode:samples[1]!.decode })).toBe(200);
+});
 it('does not reuse the nearest pose at an unanalysed playback time', () => {
   expect(matchingSample(samples,100)).toBeUndefined(); expect(matchingSample(samples,200)?.sampleIndex).toBe(1);
 });
