@@ -309,7 +309,7 @@ export function App() {
     <div hidden={mode!=='video'}>
     <section className="card setup" aria-label="選擇影片">
       <div className="setup-row">
-        <label className="file-pick"><span className="file-btn">{info ? '更換影片' : '選擇影片'}</span><span className="hint">MP4、MOV、M4V、WebM，10 分鐘、500 MB 以內</span><input type="file" accept={VIDEO_ACCEPT} disabled={busy || loading} onChange={e => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void choose(f); }} /></label>
+        <label className="file-pick"><span className="file-btn">{info ? '更換影片' : '選擇影片'}</span><span className="hint">影片檔：MP4、MOV、M4V、WebM，10 分鐘、500 MB 以內</span><input type="file" accept={VIDEO_ACCEPT} disabled={busy || loading} onChange={e => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void choose(f); }} /></label>
         <div className="actions">{busy ? <button className="secondary" onClick={cancel}>取消分析</button> : <button className="primary" disabled={!info || !selection || selecting || loading} onClick={() => void run()}>{error === MODEL_LOAD_ERROR ? '重試分析' : session ? '重新分析' : '開始分析'}</button>}</div>
       </div>
       {loading && <p role="status">讀取影片中…</p>}
