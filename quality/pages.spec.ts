@@ -273,7 +273,8 @@ test('@smoke oblique Full camera retries team markers and keeps them in the anno
   await button('重試標線').click();
   await expectPainted(markers);
   // ADR-140/142: Cam1 is a front-oblique view (face toward the camera), so only both ASIS are drawn, no PSIS or C7.
-  await expect(page.getByText(/團隊模型估計 兩側 ASIS 連線/)).toBeVisible();
+  await page.getByLabel('標線說明').click();
+  await expect(page.getByText(/^兩側 ASIS：團隊模型估計的標記點/)).toBeVisible();
   const lines = page.getByRole('switch', { name: '參考線', exact: true });
   await openFold(page, '更多設定');
   await lines.uncheck();
@@ -881,7 +882,8 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
   const play = page.getByRole('button',{name:'播放對照',exact:true});
   await expect(play).toBeEnabled();
   await expect(page.getByText(/原片 .* 秒/)).toHaveCount(0);
-  await expect(page.getByText('肩線／髖關節連線',{exact:true})).toBeVisible();
+  await page.getByLabel('標線說明').click();
+  await expect(page.getByText('肩線、髖關節連線、身體中線',{exact:true})).toBeVisible();
   await expect(page.getByLabel('前測查看哪一次').locator('option:checked')).toHaveText('第 3 次');
   for (const role of ['before','after']) {
     const slot = page.locator('.pair-slot.'+role);
