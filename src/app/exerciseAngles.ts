@@ -37,14 +37,18 @@ export function clipCameraView(frames: readonly { landmarks?: readonly Landmark[
 const SIDES = [['left', '左', 0], ['right', '右', 1]] as const;
 const I = { shoulder: 11, elbow: 13, wrist: 15, hip: 23, knee: 25, ankle: 27 } as const;
 
-export function exerciseReadings(activity: RecognisedActivity | null, landmarks: readonly Landmark[] | undefined, width: number, height: number, clipView?: CameraView): ExerciseReading[] {
+export function exerciseReadings(activity: RecognisedActivity | null, landmarks: readonly Landmark[] | undefined, width: number, height: number, clipView?: CameraView,
+  armJump?: { left: boolean; right: boolean }): ExerciseReading[] {
   if (!activity || activity === 'squat' || activity === 'sit-to-stand') return [];
   const ok = !!landmarks && landmarks.length >= 33;
   const pt = (i: number): P | null => {
     const l = ok ? landmarks![i] : undefined;
     return l && l.visibility >= MIN_VISIBILITY ? { x: l.x * width, y: l.y * height } : null;
   };
-  const joint = (k: keyof typeof I, s: 0 | 1) => pt(I[k] + s);
+  // ADR-151: a jumped elbow/wrist gives no arm reading for that side in this frame.
+  const jumpedArm = (s: 0 | 1) => !!(s === 0 ? armJump?.left : armJump?.right);
+  const joint = (k: keyof typeof I, s: 0 | 1) => (k === 'elbow' || k === 'wrist') && jumpedArm(s) ? null : pt(I[k] + s);
+  const jumpNote = '這一格手肘或手腕點突然跳開，不判斷';
   const midOf = (k: keyof typeof I): P | null => { const a = joint(k, 0), b = joint(k, 1); return a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : a ?? b; };
   const ang = (a: P | null, b: P | null, c: P | null) => a && b && c ? interior(a, b, c) : null;
   const round = (v: number | null) => v === null ? null : Math.round(v);
@@ -52,11 +56,11 @@ export function exerciseReadings(activity: RecognisedActivity | null, landmarks:
   const elbowFlex = SIDES.map(([id, zh, s]) => {
     const v = ang(joint('shoulder', s), joint('elbow', s), joint('wrist', s));
     return { id: `elbow-${id}`, name: `${zh}手肘彎曲`, value: round(v === null ? null : 180 - v), unit: '°' as const,
-      note: '0° = 手臂打直', how: '肩、肘、腕三點在畫面上的夾角，用 180° 減去。手臂越彎，數字越大。' };
+      note: jumpedArm(s) ? jumpNote : '0° = 手臂打直', how: '肩、肘、腕三點在畫面上的夾角，用 180° 減去。手臂越彎，數字越大。' };
   });
   const armRaise = (label: string, note: string) => SIDES.map(([id, zh, s]) => ({
     id: `arm-${id}`, name: `${zh}${label}`, value: round(ang(joint('hip', s), joint('shoulder', s), joint('elbow', s))), unit: '°' as const,
-    note, how: '髖、肩、肘三點在畫面上的夾角：上臂和軀幹之間的角度。' }));
+    note: jumpedArm(s) ? jumpNote : note, how: '髖、肩、肘三點在畫面上的夾角：上臂和軀幹之間的角度。' }));
   const sh = midOf('shoulder'), hp = midOf('hip'), an = midOf('ankle');
   const trunkForward = sh && hp ? round(deg(Math.atan2(Math.abs(sh.x - hp.x), hp.y - sh.y))) : null;
   // Camera angle from the hip width seen against the trunk length (hips stay level in these exercises, unlike the
