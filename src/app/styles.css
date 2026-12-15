@@ -128,7 +128,7 @@ aside, .banner { display: block; border-radius: var(--radius-sm); padding: 12px 
 .video-stage video { display: block; width: auto; height: auto; max-width: 100%; max-height: var(--stage-max-height); }
 .workspace.preview-only { grid-template-columns: minmax(0, 1fr); }
 .stage-col, .readout, .metric-value { min-width: 0; }
-.overlay, .frontal-layer, .reference-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.overlay, .frontal-layer, .guide-layer, .reference-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .speed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 0; }
 .small-seg button { min-height: 30px; padding: 4px 14px; font-size: .85rem; }
 .scrub { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; margin: 12px 0 0; font-size: .9rem; }

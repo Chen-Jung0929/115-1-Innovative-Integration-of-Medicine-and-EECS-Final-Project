@@ -149,7 +149,7 @@ export function GuideOverlay({ sample, frame, width, height, mirrored = false }:
     const ctx = ref.current?.getContext('2d');
     if (ctx) drawGuides(ctx, sample, frame, width, height, mirrored);
   }, [sample, frame, width, height, mirrored]);
-  return <canvas ref={ref} width={width} height={height} className="frontal-layer guide-layer" aria-label="治療師參考線：手腳對齊、上身與小腿、膝蓋內外與重心（Beta，僅供參考）" />;
+  return <canvas ref={ref} width={width} height={height} className="guide-layer" aria-label="治療師參考線：手腳對齊、上身與小腿、膝蓋內外與重心（Beta，僅供參考）" />;
 }
 
 /** Colour key for the extra reference lines. */
