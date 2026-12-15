@@ -1,7 +1,8 @@
 /** Engineering-only repetition detector on valid 2D knee observations. No angles are changed. */
+// Hold times sit below whole 10 Hz steps (2 samples = 100 ms, 3 = 200 ms) because real steps jitter down to ~83 ms.
 export const AUTO_SQUAT_POLICY = {
-  version: 'squat-knee-reps-v3', baselineQuantile: 0.15, minExcursionDeg: 20, topBandDeg: 8,
-  minStandMs: 180, minPhaseMs: 300, maxPhaseMs: 6000, peakBandDeg: 1.5,
+  version: 'squat-knee-reps-v4', baselineQuantile: 0.15, minExcursionDeg: 20, topBandDeg: 8,
+  edgeTopBandDeg: 16, edgeStillDeg: 2, edgeStandMs: 150, minStandMs: 60, minPhaseMs: 300, maxPhaseMs: 10000, peakBandDeg: 1.5, mergeDipDeg: 10,
 } as const;
 
 interface Observation {
@@ -119,37 +120,66 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
           reason:`膝蓋只多彎約 ${Math.round(points[peak]!.flex - base)}°，未達 ${p.minExcursionDeg}°，不算一次深蹲` });
         continue;
       }
-      const start = from - 1, end = i;
+      let start = from - 1, end = i;
       if (compound) { skippedCompound = true; skip('no-return', '兩次下蹲之間沒有看到站直，無法分開計次'); continue; }
+      // At either edge of a continuous run, a nearly still, slightly bent stance (within
+      // edgeTopBandDeg of the baseline) also counts as the visible start/return: people often
+      // begin a clip with soft knees. Use the hold nearest the squat. Movement slower than about
+      // edgeStillDeg per edgeStandMs cannot be told apart from a stance.
+      const edgeTop = base + p.edgeTopBandDeg;
+      const softHold = (step: 1 | -1) => {
+        for (let j = peak + step; j >= 0 && j < points.length; j += step) {
+          let lo = Infinity, hi = -Infinity;
+          for (let k = j; k >= 0 && k < points.length; k += step) {
+            const { flex, t } = points[k]!;
+            lo = Math.min(lo, flex); hi = Math.max(hi, flex);
+            if (flex > edgeTop || hi - lo > p.edgeStillDeg) break;
+            if (Math.abs(t - points[j]!.t) >= p.edgeStandMs) return j;
+          }
+        }
+        return null;
+      };
+      let before = Math.max(start, 0), after = Math.min(end, points.length - 1);
+      while (before > 0 && points[before-1]!.flex <= top) before--;
+      while (after+1 < points.length && points[after+1]!.flex <= top) after++;
+      // Boundary holds establish a visible start/return. Between reps an observed top
+      // turnaround is enough; do not require a pause after every rep.
+      let shortStart = start >= 0 && before === 0 && points[start]!.t - points[0]!.t < p.minStandMs;
+      let shortEnd = end < points.length && after === points.length-1 && points[after]!.t - points[end]!.t < p.minStandMs;
+      const softStart = start < 0 || shortStart ? softHold(-1) : null;
+      const softEnd = end >= points.length || shortEnd ? softHold(1) : null;
+      if (softStart !== null) { start = softStart; shortStart = false; }
+      if (softEnd !== null) { end = softEnd; shortEnd = false; }
       if (start < 0 || end >= points.length) {
         firstIssue ??= start < 0 ? boundaryIssue(points[0]!.t, 'start') : boundaryIssue(points[points.length - 1]!.t, 'end');
         skip('cut-off', start < 0 ? '下蹲開始前追蹤中斷或影片剛開始，看不到起始站姿' : '站回之前追蹤中斷或影片結束，看不到站回');
         continue;
       }
-      let before = start, after = end;
-      while (before > 0 && points[before-1]!.flex <= top) before--;
-      while (after+1 < points.length && points[after+1]!.flex <= top) after++;
-      // Boundary holds establish a visible start/return. Between reps an observed top
-      // turnaround is enough; do not require a pause after every rep.
-      const shortStart = before === 0 && points[start]!.t - points[before]!.t < p.minStandMs;
-      const shortEnd = after === points.length-1 && points[after]!.t - points[end]!.t < p.minStandMs;
       if (shortStart || shortEnd) {
         firstIssue ??= shortStart ? boundaryIssue(points[before]!.t, 'start') : boundaryIssue(points[after]!.t, 'end');
-        skip('short-stand', `${shortStart ? '開始前' : '站回後'}站直不到 ${p.minStandMs / 1000} 秒就中斷，無法確認是完整一次`);
+        skip('short-stand', `${shortStart ? '開始前' : '站回後'}站直的時間太短就中斷，無法確認是完整一次`);
         continue;
       }
-      // Center one contiguous near-maximum plateau, never bridge a later separate peak.
-      const cut = points[peak]!.flex - p.peakBandDeg;
-      let lo = peak, hi = peak;
-      while (lo > from && points[lo-1]!.flex >= cut) lo--;
-      while (hi+1 < end && points[hi+1]!.flex >= cut) hi++;
-      if (points.slice(from, lo).some(v => v.flex >= cut) || points.slice(hi+1, end).some(v => v.flex >= cut)) {
-        firstIssue ??= `${(points[peak]!.t / 1000).toFixed(2)} 秒附近有多個蹲底候選，無法對齊。`;
-        skip('unclear-bottom', '蹲到最低時膝角有兩個接近的最低點，無法決定哪一個是最低點'); continue;
+      // A soft stance already sits above the baseline, so measure the movement from that stance.
+      const softFlex = Math.max(softStart === null ? -Infinity : points[start]!.flex, softEnd === null ? -Infinity : points[end]!.flex);
+      if (points[peak]!.flex - softFlex < p.minExcursionDeg) {
+        excluded.push({ startMs:fromMs, endMs:toMs, kind:'too-shallow',
+          reason:`膝蓋比微彎的站姿只多彎約 ${Math.round(points[peak]!.flex - softFlex)}°，未達 ${p.minExcursionDeg}°，不算一次深蹲` });
+        continue;
       }
-      const mid = (points[lo]!.t + points[hi]!.t) / 2;
-      let center = lo;
-      while (center < hi && Math.abs(points[center+1]!.t - mid) < Math.abs(points[center]!.t - mid)) center++;
+      // The bottom is the middle of every near-deepest sample. Close minima are one bottom
+      // phase unless the knee rose more than mergeDipDeg between them.
+      const cut = points[peak]!.flex - p.peakBandDeg;
+      const near: number[] = [];
+      for (let k = Math.max(from, start + 1); k < end; k++) if (points[k]!.flex >= cut) near.push(k);
+      const dip = points[peak]!.flex - Math.min(...points.slice(near[0]!, near[near.length-1]! + 1).map(v => v.flex));
+      if (dip > p.mergeDipDeg) {
+        firstIssue ??= `${(points[peak]!.t / 1000).toFixed(2)} 秒附近有多個蹲底候選，無法對齊。`;
+        skip('unclear-bottom', `兩個接近的最低點之間膝蓋回升約 ${Math.round(dip)}°，無法確認是一次還是兩次深蹲`); continue;
+      }
+      const mid = (points[near[0]!]!.t + points[near[near.length-1]!]!.t) / 2;
+      let center = near[0]!;
+      for (const k of near) if (Math.abs(points[k]!.t - mid) < Math.abs(points[center]!.t - mid)) center = k;
       const startMs = points[start]!.t, bottomMs = points[center]!.t, endMs = points[end]!.t;
       const down = bottomMs - startMs, up = endMs - bottomMs;
       if ([down, up].some(d => d < p.minPhaseMs || d > p.maxPhaseMs)) {

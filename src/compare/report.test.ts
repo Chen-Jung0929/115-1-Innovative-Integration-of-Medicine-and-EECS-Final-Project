@@ -181,7 +181,7 @@ describe('automatic pre/post squat report', () => {
   });
   it('automatically crops, maps both squat alignment events to 50% and preserves degree changes', () => {
     const report = run();
-    expect(report.alignment).toMatchObject({method:'auto-squat',detector:{version:'squat-knee-reps-v3'},event:{
+    expect(report.alignment).toMatchObject({method:'auto-squat',detector:{version:'squat-knee-reps-v4'},event:{
       before:{sourceTimeMs:1300,confirmedBy:'algorithm'},after:{sourceTimeMs:3800,confirmedBy:'algorithm'}}});
     expect(report.before.interval).toEqual({startMs:900,endMs:1800});
     expect(report.after.interval).toEqual({startMs:3000,endMs:4800});
@@ -192,7 +192,7 @@ describe('automatic pre/post squat report', () => {
     expect(report.flexionProxyChangeDeg).toBe(10);
     expect(report.change.romDeg).toBe(10);
     expect(run(b,a).change.romDeg).toBe(-10);
-    expect(comparisonCsv(report)).toContain('squat-knee-reps-v3');
+    expect(comparisonCsv(report)).toContain('squat-knee-reps-v4');
   });
   it('distinguishes the aligned squat plateau from the smallest individual angle in the same rep', () => {
     const frames = a.data.frames.map(f => f.sourceTimeMs === 1400
