@@ -202,6 +202,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Colour key sits under the video so the picture stays clear */
 .frontal-legend { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 8px 0 0; padding: 8px 12px; list-style: none; background: #1c1c1e; border-radius: var(--radius-sm); color: #d1d1d6; font-size: .8rem; line-height: 1.6; }
 .frontal-legend .swatch { display: inline-block; width: 18px; height: 0; border-top-width: 3px; margin-right: 6px; vertical-align: middle; }
+.guide-legend { margin-top: 4px; }
+.guide-legend .guide-note { color: #a1a1a6; }
 .frontal-note { font-size: .92rem; }
 
 /* Live camera */
