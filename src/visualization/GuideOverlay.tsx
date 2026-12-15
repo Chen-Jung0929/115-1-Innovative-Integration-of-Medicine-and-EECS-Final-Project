@@ -5,12 +5,13 @@ import { lowSquat } from '../motion/frontalCues';
 import { footInView } from '../biomechanics/feet';
 import { measureLateral } from '../biomechanics/lateral';
 import { referenceView } from './BodyReferenceOverlay';
+import { BODY, EST, REF, overlayUnit, pill } from './overlayStyle';
 import { ARM_POINTS } from '../tracking/armJump';
 import { frontalComText, frontalGuides, frontalHandText, GUIDE_POLICY, kneeText, trunkShankText, sideComText, sideGuides, sideHandText } from '../biomechanics/guides';
 import type { FrontalFrame } from '../motion/frontalTimeline';
 
 /** Colours picked apart from the check lines (yellow shoulder/hip, blue trunk, mint toe, red baseline). */
-const HAND = '#ffb4e6', PARALLEL = '#ffa53d', COM = '#3ee8ff', KNEE = '#ff9f43';
+const HAND = REF, PARALLEL = REF, COM = EST, KNEE = BODY;
 const BOX_TITLE = 'Beta · 畫面估計，僅供參考';
 
 /** What the overlay needs from a frame: the uploaded-video FrontalFrame has it, the live camera builds it per sample. */
@@ -33,7 +34,7 @@ export function liveGuideFrame(sample: Sample, width: number, height: number): G
 export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undefined, frame: GuideFrame | undefined, width: number, height: number, mirrored = false) {
   ctx.clearRect(0, 0, width, height);
   if (!sample || !frame || !frame.tracked || !sample.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return;
-  const unit = Math.max(2.5, width / 170);
+  const unit = overlayUnit(width);
   // ADR-151: an arm that jumped this frame is not drawn, so it must not feed the hand line or the centre of mass either.
   const jumped = new Set<number>([...(sample.tracking.armJump?.left ? ARM_POINTS.left : []), ...(sample.tracking.armJump?.right ? ARM_POINTS.right : [])]);
   const landmarks = jumped.size ? sample.landmarks.map((p, i) => jumped.has(i) ? { ...p, visibility: 0 } : p) : sample.landmarks;
@@ -71,18 +72,18 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
     ctx.font = `600 ${Math.round(size * 0.85)}px system-ui, sans-serif`;
     let w = ctx.measureText(BOX_TITLE).width;
-    ctx.font = `700 ${size}px system-ui, sans-serif`;
+    ctx.font = `600 ${size}px system-ui, sans-serif`;
     for (const [t] of lines) w = Math.max(w, ctx.measureText(t).width + sw + unit);
     // Below the baseline labels drawn at the very top of the frame.
     const x0 = unit * 2, y0 = unit * 13, h = row * (lines.length + 1) + pad;
-    ctx.fillStyle = 'rgba(0,0,0,.66)'; ctx.fillRect(x0, y0, Math.min(w + pad * 2, width - x0 * 2), h);
+    pill(ctx, x0, y0, Math.min(w + pad * 2, width - x0 * 2), h, unit * 2, 'rgba(0,0,0,.66)');
     ctx.font = `600 ${Math.round(size * 0.85)}px system-ui, sans-serif`; ctx.fillStyle = 'rgba(255,255,255,.75)';
     ctx.fillText(BOX_TITLE, x0 + pad, y0 + pad / 2 + row / 2);
-    ctx.font = `700 ${size}px system-ui, sans-serif`;
+    ctx.font = `600 ${size}px system-ui, sans-serif`;
     lines.forEach(([t, c], i) => {
       const y = y0 + pad / 2 + row * (i + 1.5);
       ctx.fillStyle = c; ctx.fillRect(x0 + pad, y - unit * 0.6, sw, unit * 1.2);
-      ctx.fillText(t, x0 + pad + sw + unit, y);
+      ctx.fillStyle = '#fff'; ctx.fillText(t, x0 + pad + sw + unit, y);
     });
   };
 
@@ -150,15 +151,4 @@ export function GuideOverlay({ sample, frame, width, height, mirrored = false }:
     if (ctx) drawGuides(ctx, sample, frame, width, height, mirrored);
   }, [sample, frame, width, height, mirrored]);
   return <canvas ref={ref} width={width} height={height} className="frontal-layer guide-layer" aria-label="治療師參考線：手腳對齊、上身與小腿、膝蓋內外與重心（Beta，僅供參考）" />;
-}
-
-/** Colour key for the extra reference lines. */
-export function GuideLegend({ view, live = false }: { view: FrontalFrame['view'] | undefined; live?: boolean }) {
-  const items: [string, string, boolean][] = view === 'side'
-    ? [['手腳對齊線（舉手時，看手有沒有往前掉）', HAND, true], ['小腿方向（蹲得夠低時，比較上身和小腿的前傾）', PARALLEL, true], ['身體重心（估計）', COM, true]]
-    : [['手腳對齊線（舉手時）', HAND, true], ['膝蓋往內／往外', KNEE, false], ['身體重心（估計）', COM, true]];
-  return <ul className="frontal-legend guide-legend" aria-label="更多參考線顏色說明">
-    {items.map(([t, c, dashed]) => <li key={t}><span className="swatch" style={{ borderTopColor: c, borderTopStyle: dashed ? 'dashed' : 'solid' }} />{t}</li>)}
-    <li className="guide-note">文字在畫面左上角。Beta：畫面估計，僅供參考{live && '。光線不足或腿和背景分不開時，讀數會跳動'}</li>
-  </ul>;
 }

@@ -162,7 +162,7 @@ test('default 10 Hz analysis, and the typed camera pitch for the 3D view (ADR-08
 test('actual MediaPipe on an approved local human MP4 (requires supplied assets)', async ({ page }) => {
   test.skip(!process.env.POSE_MODEL_PATH || !process.env.POSE_VIDEO_PATH, 'No approved model / real-human MP4 provided');
   await page.goto('/'); await page.getByLabel('影片檔：').setInputFiles(process.env.POSE_VIDEO_PATH!);
-  await page.getByText('辨識模型設定').click();
+  await page.getByText('進階設定').click();
   await page.getByLabel('本機 .task 模型').setInputFiles(process.env.POSE_MODEL_PATH!);
   await page.getByRole('button',{name:'開始分析'}).click();
   await expect(page.getByRole('button',{name:'下載 CSV',exact:true})).toBeVisible({timeout:80000});
@@ -176,7 +176,7 @@ test('actual MediaPipe adapter loads local WASM and rejects an invalid task mode
   const wasm: string[] = [];
   page.on('response', r => { if (r.url().includes('/mediapipe/wasm/') && r.url().endsWith('.wasm') && r.status() === 200) wasm.push(r.url()); });
   await page.goto('/?hz=5'); await page.getByLabel('影片檔：').setInputFiles(synthetic);await openResearchTools(page); await selectRoi(page);
-  await page.getByText('辨識模型設定').click();
+  await page.getByText('進階設定').click();
   await page.getByLabel('本機 .task 模型').setInputFiles({name:'invalid.task',mimeType:'application/octet-stream',buffer:Buffer.from('invalid task model')});
   await page.getByRole('button',{name:'開始分析'}).click();
   await expect(page.getByRole('alert')).toBeVisible({timeout:30000});
@@ -425,7 +425,7 @@ test('actual A/B/C comparison with approved local assets (mechanism smoke, not i
  await page.getByRole('button',{name:'框選受測者',exact:true}).click();
  if(process.env.POSE_TARGET_ROI){const roi=JSON.parse(process.env.POSE_TARGET_ROI);for(const key of ['width','height','x','y'])await page.getByLabel(`ROI ${key}`,{exact:true}).fill(String(roi[key]));}
  await page.getByRole('button',{name:'確認 ROI（Apply）',exact:true}).click();
- await page.getByText('辨識模型設定',{exact:true}).click();await page.getByLabel('本機 .task 模型').setInputFiles(process.env.POSE_MODEL_PATH!);
+ await page.getByText('進階設定',{exact:true}).click();await page.getByLabel('本機 .task 模型').setInputFiles(process.env.POSE_MODEL_PATH!);
  await page.getByRole('button',{name:'依序比較 A / B / C',exact:true}).click();await expect(page.getByText('同源比較完成。',{exact:false})).toBeVisible({timeout:240000});
  const pending=page.waitForEvent('download');await page.getByRole('button',{name:'下載 A/B/C 比較 JSON（含原始三次結果）',exact:true}).click();
  const result=JSON.parse(readFileSync((await(await pending).path())!,'utf8'));

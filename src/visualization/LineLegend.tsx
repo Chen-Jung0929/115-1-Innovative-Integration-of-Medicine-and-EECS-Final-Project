@@ -1,0 +1,34 @@
+import type { ViewKind } from '../biomechanics/lateral';
+import { ALERT, BODY, EST, REF, REF_OLD } from './overlayStyle';
+
+type Item = [text: string, color: string, dashed: boolean];
+
+/**
+ * Colour key under the video: four meanings always in sight, each line's name one tap away.
+ * `checks`: the squat check lines are drawn; `guides`: the Beta lines are drawn; `pelvis`: which estimated pelvis points.
+ */
+export function LineLegend({ view, checks = true, guides = false, live = false, oldBaseline = false, pelvis }: {
+  view: ViewKind | null | undefined; checks?: boolean; guides?: boolean; live?: boolean; oldBaseline?: boolean; pelvis?: 'side' | 'frontal' | undefined;
+}) {
+  const side = view === 'side', items: Item[] = [];
+  if (side) items.push(['上身（髖到肩）和小腿', BODY, false]);
+  else items.push(['肩線、髖關節連線、身體中線', BODY, false]);
+  if (checks) {
+    items.push(side ? ['基準線：站直時過腳踝的垂直線', REF, false] : ['基準線：站直時的身體中線', REF, false]);
+    if (oldBaseline) items.push(['淡色基準線：腳已移動，暫不判斷', REF_OLD, true]);
+    items.push(['腳尖線：看膝蓋的位置', REF, true], side ? ['過髖的垂直線：看上身前傾', REF, true] : ['站直時的肩線和髖線：看有沒有歪', REF, true]);
+  }
+  if (guides) {
+    items.push(['手腳對齊線：舉手時才出現', REF, true]);
+    if (side) items.push(['小腿方向：蹲得夠低時，和上身比較', REF, true]); else items.push(['箭頭：膝蓋往內或往外', BODY, false]);
+    items.push(['十字準星：身體重心', EST, true]);
+  }
+  if (pelvis) items.push([pelvis === 'side' ? 'C7、PSIS、ASIS：骨盆前後的標記點' : '兩側 ASIS：骨盆左右高低', EST, true]);
+  const key: [string, string][] = [['身體', BODY], ['參考線', REF], ...(guides || pelvis ? [['估計位置', EST] as [string, string]] : []), ...(checks ? [['要注意', ALERT] as [string, string]] : [])];
+  return <details className="line-legend">
+    <summary aria-label="標線說明"><span className="line-key">{key.map(([t, c]) => <span key={t}><i style={{ background: c }} />{t}</span>)}</span></summary>
+    <ul>{items.map(([t, c, dashed]) => <li key={t}><span className="swatch"><i style={{ borderTopColor: c, borderTopStyle: dashed ? 'dashed' : 'solid' }} /></span>{t}</li>)}</ul>
+    {side && checks && <p>「%」是和小腿長度相比。</p>}
+    {guides && <p>左上角的讀數是 Beta：畫面估計，僅供參考。{live && '光線不足或腿和背景分不開時，讀數會跳動。'}</p>}
+  </details>;
+}

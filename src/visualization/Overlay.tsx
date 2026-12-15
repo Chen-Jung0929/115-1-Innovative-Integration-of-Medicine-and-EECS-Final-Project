@@ -10,8 +10,9 @@ export function drawSkeleton(ctx: CanvasRenderingContext2D, sample: Sample | und
   // ADR-151: an arm whose elbow/wrist jumped this frame is left out rather than drawn in the wrong place.
   const jumped = new Set<number>([...(sample.tracking.armJump?.left ? ARM_POINTS.left : []), ...(sample.tracking.armJump?.right ? ARM_POINTS.right : [])]);
   const good = (i: number) => { if (jumped.has(i)) return false; const p = sample.landmarks[i]; return p && [p.x,p.y,p.visibility,p.presence ?? 1].every(Number.isFinite) && p.visibility >= 0.5 && p.visibility <= 1 && (p.presence ?? 1) >= 0.5 && (p.presence ?? 1) <= 1 && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1; };
-  ctx.globalAlpha = muted ? 0.3 : 1;
-  ctx.lineWidth = Math.max(2, width / 250); ctx.strokeStyle = sample.tracking.accepted && (!sample.review || sample.review.label === 'correct-target') ? '#35f1bc' : '#ff5050'; ctx.fillStyle = '#fff';
+  // Under the check lines the skeleton is only context: thin, faded white, so it adds no extra colour.
+  ctx.globalAlpha = muted ? 0.35 : 1;
+  ctx.lineWidth = Math.max(2, width / 250); ctx.strokeStyle = sample.tracking.accepted && (!sample.review || sample.review.label === 'correct-target') ? (muted ? '#fff' : '#35f1bc') : '#ff5050'; ctx.fillStyle = '#fff';
   for (const [a,b] of connections) if (a !== undefined && b !== undefined && shown(a) && shown(b) && good(a) && good(b)) {
     const p = sample.landmarks[a]!, q = sample.landmarks[b]!;
     ctx.beginPath(); ctx.moveTo(p.x * width, p.y * height); ctx.lineTo(q.x * width, q.y * height); ctx.stroke();

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { sourcePoint, type Point } from '../biomechanics/knee';
 import { classifyView, LATERAL_INDICES, LATERAL_POLICY, nearSide, type ViewKind } from '../biomechanics/lateral';
+import { BODY } from './overlayStyle';
 import type { Landmark, Sample } from '../domain/analysis';
 
 const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
@@ -42,10 +43,10 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
   const view = referenceView(sample.landmarks, width, height);
   if (!view) return;
   const point = (i: number) => sourcePoint(sample.landmarks, i, width, height);
-  const stroke = (a: Point | string, b: Point | string, color: string, dashed = false) => {
+  const stroke = (a: Point | string, b: Point | string, color: string) => {
     if (typeof a === 'string' || typeof b === 'string') return;
     const unit = Math.max(2.5, width / 170);
-    ctx.setLineDash(dashed ? [unit * 2, unit * 1.5] : []);
+    ctx.setLineDash([]);
     ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
     ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = unit * 2; ctx.stroke();
@@ -53,13 +54,13 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
   };
   if (view === 'side') {
     const [shoulder, hip] = LATERAL_INDICES[nearSide(sample.landmarks)];
-    stroke(point(shoulder), point(hip), '#78b9ff', true);
+    stroke(point(shoulder), point(hip), BODY);
   } else {
     const ls = point(11), rs = point(12), lh = point(23), rh = point(24);
-    stroke(ls, rs, '#ffdd57');
-    stroke(lh, rh, '#ffdd57');
+    stroke(ls, rs, BODY);
+    stroke(lh, rh, BODY);
     if (typeof ls !== 'string' && typeof rs !== 'string' && typeof lh !== 'string' && typeof rh !== 'string') {
-      stroke(midpoint(ls, rs), midpoint(lh, rh), '#78b9ff', true);
+      stroke(midpoint(ls, rs), midpoint(lh, rh), BODY);
     }
   }
 }

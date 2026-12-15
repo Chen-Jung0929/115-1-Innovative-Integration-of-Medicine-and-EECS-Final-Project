@@ -42,8 +42,9 @@ import { frontalTimeline, occludedSide, type BaselineSource, type ViewChoice } f
 import { defaultChartMetric, flexionSource } from '../motion/primaryAngle';
 import { cardAlt, cardValue, HIP_NOTE, KNEE_NOTE, signedDeg, SOURCE_SUFFIX, ViewSourceNote } from './flexionDisplay';
 import { flexion3D } from '../biomechanics/lift3d';
-import { FrontalOverlay, FrontalCuePanel, FrontalLegend, linesDrawn } from '../visualization/FrontalOverlay';
-import { GuideLegend, GuideOverlay } from '../visualization/GuideOverlay';
+import { FrontalOverlay, FrontalCuePanel, linesDrawn } from '../visualization/FrontalOverlay';
+import { GuideOverlay } from '../visualization/GuideOverlay';
+import { LineLegend } from '../visualization/LineLegend';
 import { CUE_POLICY } from '../motion/frontalCues';
 import { createLiveKeep, LivePanel } from './LivePanel';
 import { VideoReview } from './VideoReview';
@@ -416,12 +417,19 @@ export function App() {
       {videoResult && <VideoResultSummary result={videoResult} />}
       {!info && <p className="muted small">單人、固定鏡頭、全身入鏡。</p>}
       {workspace?.restore}
-      <details className="fold"><summary>辨識模型設定</summary>
-        <p>上傳影片的標準、快速模式與即時鏡頭使用 <a href={LIVE_MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Full</a>。研究重跑可選 <a href={MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Heavy</a>。選了本機 .task 時，影片與鏡頭都用這個檔案。辨識套件版本 {MODEL_VERSION}。</p>
-        <label>本機 .task 模型<input type="file" accept=".task" disabled={busy} onChange={e => { setModel(e.target.files?.[0] ?? null); e.target.value = ''; if(storedSession)setStale(true); }} /></label>
-        {model && <p>{model.name} <button className="secondary" disabled={busy} onClick={() => { setModel(null); if(storedSession)setStale(true); }}>恢復預設模型</button></p>}
-        <p>研究 JSON 會記錄實際模型來源、套件版本與 SHA-256。</p>
-        {storedSession && <p>上次影片分析來源：{storedSession.metadata.model.assetId}<br />SHA-256：{storedSession.metadata.model.assetSha256}</p>}
+      <details className="fold"><summary>進階設定</summary>
+        <div className="setting-list">
+          <div className="setting-row"><span>辨識模型<small>{model ? model.name : '內建模型，一般不用更換'}</small></span>
+            <span className="setting-actions">
+              {model && <button className="secondary" disabled={busy} onClick={() => { setModel(null); if(storedSession)setStale(true); }}>恢復內建</button>}
+              <label className="file-pick"><span className="file-btn">更換</span><input type="file" aria-label="本機 .task 模型" accept=".task" disabled={busy} onChange={e => { setModel(e.target.files?.[0] ?? null); e.target.value = ''; if(storedSession)setStale(true); }} /></label>
+            </span></div>
+        </div>
+        <details className="tech-info"><summary>技術資訊</summary>
+          <p>標準、快速模式與即時鏡頭使用 <a href={LIVE_MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Full</a>，研究重跑使用 <a href={MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Heavy</a>。換成自己的 .task 檔後，影片與鏡頭都用那個檔案。辨識套件版本 {MODEL_VERSION}。</p>
+          <p>研究 JSON 會記錄模型來源、套件版本與 SHA-256。</p>
+          {storedSession && <p>上次影片分析來源：{storedSession.metadata.model.assetId}<br />SHA-256：{storedSession.metadata.model.assetSha256}</p>}
+        </details>
       </details>
     </section>
     {stale && storedSession && <aside className="banner" role="status">舊分析已過期，請重新分析。
@@ -432,14 +440,14 @@ export function App() {
         <div className="toolbar">
           {fromRecording && activitySelector}
           {info && <label className="switch"><input type="checkbox" role="switch" checked={frontalView} onChange={e=>setFrontalView(e.target.checked)} /><span>{squatChecks ? '姿勢檢查線' : '參考線'}</span></label>}
-          {info && showSquatLines && <label className="switch"><input type="checkbox" role="switch" checked={moreGuides} onChange={e=>setMoreGuides(e.target.checked)} /><span>更多參考線 Beta</span></label>}
           <label className="compact">顯示側別<select value={side} onChange={e => setSide(e.target.value as typeof side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
         </div>
       </div>
-      {showSquatLines && <details className="fold check-settings"><summary>檢查設定</summary><div className="toolbar">
-          <label className="compact">基準線位置<select aria-label="基準線位置" value={baselineSource} onChange={e=>setBaselineSource(e.target.value as BaselineSource)}><option value="standing-trunk">站直時的軀幹中線（預設）</option><option value="heel-midpoint">兩腳跟中點</option></select></label>
-          <label className="compact">檢查方式<select aria-label="檢查方式" value={viewChoice} onChange={e=>setViewChoice(e.target.value as ViewChoice)}><option value="auto">自動判斷拍攝角度（預設）</option><option value="frontal">一律用正面檢查</option><option value="side">一律用側面檢查</option></select></label>
-          {viewChoice==='auto' && <label className="switch"><input type="checkbox" role="switch" checked={obliqueRef} onChange={e=>setObliqueRef(e.target.checked)} /><span>斜角也判斷（僅供參考）</span></label>}
+      {showSquatLines && <details className="fold check-settings"><summary>檢查設定</summary><div className="setting-list">
+          {info && <label className="setting-row switch"><span>更多參考線 Beta<small>手腳對齊、上身和小腿、身體重心</small></span><input type="checkbox" role="switch" aria-label="更多參考線 Beta" checked={moreGuides} onChange={e=>setMoreGuides(e.target.checked)} /></label>}
+          <label className="setting-row">拍攝角度<select aria-label="檢查方式" value={viewChoice} onChange={e=>setViewChoice(e.target.value as ViewChoice)}><option value="auto">自動判斷</option><option value="frontal">正面</option><option value="side">側面</option></select></label>
+          {viewChoice==='auto' && <label className="setting-row switch"><span>斜角也檢查<small>僅供參考</small></span><input type="checkbox" role="switch" aria-label="斜角也檢查" checked={obliqueRef} onChange={e=>setObliqueRef(e.target.checked)} /></label>}
+          <label className="setting-row">正面基準線<select aria-label="基準線位置" value={baselineSource} onChange={e=>setBaselineSource(e.target.value as BaselineSource)}><option value="standing-trunk">身體中線</option><option value="heel-midpoint">兩腳跟中間</option></select></label>
         </div></details>}
       <div className={session ? "workspace" : "workspace preview-only"}><div className="stage-col">
         <VideoReview video={video} duration={info?.duration} time={timeMs / 1000}
@@ -480,9 +488,10 @@ export function App() {
           </div>}
         </VideoReview>
         {showSquatLines && session && !selecting && !playbackStatus?.warning && <FrontalCuePanel {...cue} />}
-        {showSquatLines && session && !selecting && linesDrawn(frontalFrame) && <FrontalLegend view={frontalFrame?.view} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />}
-        {showSquatLines && moreGuides && session && !selecting && linesDrawn(frontalFrame) && (frontalFrame?.view === 'side' || !frontalFrame?.approximate) && <GuideLegend view={frontalFrame?.view} />}
-        {pelvisDrawing && <p className="small muted">紫線 · {pelvisDrawing.source === 'student' ? '團隊模型估計骨盆位置' : '備用骨盆估計'}</p>}
+        {showReferenceLines && useSquatOverlay
+          ? <LineLegend view={frontalFrame?.view} guides={moreGuides && (frontalFrame?.view === 'side' || !frontalFrame?.approximate)} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />
+          : pelvisDrawing && <LineLegend view={pelvisDrawing.kind} checks={false} pelvis={pelvisDrawing.kind} />}
+        {pelvisDrawing?.source === 'enhancer' && <p className="small muted">目前使用備用的骨盆估計。</p>}
         {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">無穩定站姿，基準線採用最直立的幾格。</p>}
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>
         {session && <p className="muted small">{reviewTimeText(timeMs, sample, !!held, playbackEstimated)}</p>}
@@ -556,7 +565,7 @@ export function App() {
       {(!info || showTeamMarkers) && <p>紫色骨盆線與 C7、ASIS、PSIS 是模型估計位置，供深蹲與坐到站觀察；正面或斜前方拍時只標兩側 ASIS。骨盆前傾只看相對站姿的變化。</p>}
       {squatChecks && <>
         <h3>深蹲姿勢與角度</h3>
-        <p>請先站穩約 1 秒。正面紅線是站姿中線，側面紅線通過近側腳踝。淡色虛線代表基準已移動，請重新站穩。斜角的姿勢提示僅供參考。</p>
+        <p>請先站穩約 1 秒。畫面上白色是身體，藍色是參考線，紫色是估計位置，紅色是要注意的地方。正面的藍色基準線是站姿中線，側面的通過近側腳踝。淡色虛線代表基準已移動，請重新站穩。斜角的姿勢提示僅供參考。</p>
         <p>側面以畫面 2D 為主。其他視角優先顯示團隊模型估計的站姿變化。無法建立站姿基準時，正面與斜角改用 3D 骨架估計，缺少 3D 資料時使用 2D。</p>
         <p>團隊依 Full 或 Heavy 選用對應的角度模型。模型以實驗室 9 人的深蹲資料驗證，日常手機拍攝仍待確認。不同來源的角度不宜直接相減。提示依據 2D，門檻仍待治療師確認。</p>
       </>}

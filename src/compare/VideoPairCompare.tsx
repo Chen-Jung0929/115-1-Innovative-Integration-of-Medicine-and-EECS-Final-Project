@@ -17,7 +17,8 @@ import { AnalysisProgress } from '../app/AnalysisProgress';
 import type { LiveKeep } from '../app/LivePanel';
 import { durationLabel } from '../app/analysisTiming';
 import { PairReviewWindow } from './PairReviewWindow';
-import { FrontalLegend, FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
+import { FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
+import { LineLegend } from '../visualization/LineLegend';
 import { frontalTimeline } from '../motion/frontalTimeline';
 import { sampleWithFootHold } from '../motion/footHold';
 import { angleModelVariant } from '../app/studentAsset';
@@ -532,7 +533,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       </div>}
       {report && <div className="pair-notes">
         {!playing && !shownFrames && !seekError && <p className="small">正在對照影格…</p>}
-        {showLines && views.map(view=><FrontalLegend key={view} view={view}/>)}
+        {showLines && views.map(view=><LineLegend key={view} view={view}/>)}
       </div>}
       </PairReviewWindow>
     </section>

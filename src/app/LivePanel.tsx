@@ -18,8 +18,9 @@ import { clinicalFlexion } from '../biomechanics/clinicalFlexion';
 import { downloadFile, toCsv } from '../export/csv';
 import { Overlay } from '../visualization/Overlay';
 import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
-import { GuideLegend, GuideOverlay, liveGuideFrame } from '../visualization/GuideOverlay';
-import { PELVIS_LEGEND_FRONTAL, PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
+import { GuideOverlay, liveGuideFrame } from '../visualization/GuideOverlay';
+import { LineLegend } from '../visualization/LineLegend';
+import { PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
 import { createLiveOverlayFrames, createRecordingLayer, type LiveOverlayFrame, type RecordingStyle } from '../visualization/recordingLayer';
 import { AngleChart } from '../visualization/AngleChart';
 import pkg from '../../package.json';
@@ -609,12 +610,13 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         <label className="compact">顯示側別<select value={side} onChange={e => onSide(e.target.value as Side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
       </div>
       {/* Rarely changed settings stay folded, so on a phone the camera picture is close to the top. */}
-      <details className="fold live-more"><summary>更多設定</summary><div className="live-options">
-        {record && <label className="switch"><input type="checkbox" role="switch" checked={recordSkeleton} disabled={state !== 'off'} onChange={e => setRecordSkeleton(e.target.checked)} /><span>同時錄含骨架影片（較耗電腦效能）</span></label>}
-        <label className="switch"><input type="checkbox" role="switch" checked={beep} onChange={e => { setBeep(e.target.checked); if (e.target.checked) primeBeep(); }} /><span>開始時提示音</span></label>
-        <label className="switch"><input type="checkbox" role="switch" checked={mirrored} disabled={state !== 'off'} onChange={e => setMirrored(e.target.checked)} /><span>畫面像照鏡子</span></label>
-        <label className="switch"><input type="checkbox" role="switch" checked={referenceLines} onChange={e => setReferenceLines(e.target.checked)} /><span>參考線</span></label>
-        {referenceLines && <label className="switch"><input type="checkbox" role="switch" checked={moreGuides} onChange={e => setMoreGuides(e.target.checked)} /><span>深蹲參考線 Beta（不錄進影片）</span></label>}
+      <details className="fold live-more"><summary>更多設定</summary><div className="setting-list">
+        <label className="setting-row switch"><span>參考線</span><input type="checkbox" role="switch" aria-label="參考線" checked={referenceLines} onChange={e => setReferenceLines(e.target.checked)} /></label>
+        {referenceLines && <label className="setting-row switch"><span>深蹲參考線 Beta<small>不會錄進影片</small></span><input type="checkbox" role="switch" aria-label="深蹲參考線 Beta" checked={moreGuides} onChange={e => setMoreGuides(e.target.checked)} /></label>}
+        {record && <label className="setting-row switch"><span>同時錄含骨架影片<small>較耗電腦效能</small></span><input type="checkbox" role="switch" aria-label="同時錄含骨架影片" checked={recordSkeleton} disabled={state !== 'off'} onChange={e => setRecordSkeleton(e.target.checked)} /></label>}
+        <label className="setting-row switch"><span>開始時提示音</span><input type="checkbox" role="switch" aria-label="開始時提示音" checked={beep} onChange={e => { setBeep(e.target.checked); if (e.target.checked) primeBeep(); }} /></label>
+        <label className="setting-row switch"><span>畫面像照鏡子</span><input type="checkbox" role="switch" aria-label="畫面像照鏡子" checked={mirrored} disabled={state !== 'off'} onChange={e => setMirrored(e.target.checked)} /></label>
+        </div><div className="live-options live-sensor">
         {sensor === 'off' && TILT_SENSOR_LIKELY && <button className="secondary" onClick={() => void enableSensor()}>讀取手機俯角</button>}
         {sensor === 'on' && <span className="muted small">{livePitch === null ? '等待手機傾斜感測器…（筆電通常沒有）' : `鏡頭俯角 ${livePitch.toFixed(0)}°（手機感測器）`}</span>}
         {sensor === 'denied' && <span className="muted small">未取得傾斜感測器權限（iPhone 需在 https 網址按按鈕允許）。</span>}
@@ -645,7 +647,6 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           {live && measuring && startCue > 0 && <StartCue key={startCue} />}
           {markerSample && pelvisDrawing && <PelvisOverlay sample={markerSample} points={pelvisDrawing} width={size.width} height={size.height} mirrored={mirrored} />}
         </div>
-        {guideFrame && (guideFrame.view === 'side' || guideFrame.view === 'frontal') && <GuideLegend view={guideFrame.view} live />}
         {live && referenceLines && markers.failed && <div className="actions">
           <span role="status" className="small">團隊標線載入失敗</span>
           <button type="button" className="secondary small" onClick={markers.retry}>重試標線</button>
@@ -653,7 +654,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {live && referenceLines && !markers.model && !markers.failed && <p role="status" className="small muted">載入團隊標線…</p>}
         {showReferenceLines && markers.model && sample?.tracking.accepted && !pelvisDrawing &&
           <p className="small muted">這一格無法估計骨盆標線</p>}
-        {pelvisDrawing && <p className="small muted">紫線 · 團隊模型估計{pelvisDrawing.kind === 'frontal' ? ` ${PELVIS_LEGEND_FRONTAL}` : `${pelvisDrawing.c7 ? ' C7、' : ' '}ASIS、PSIS`}</p>}
+        {(guideFrame || pelvisDrawing) && <LineLegend view={guideFrame?.view ?? pelvisDrawing?.kind} checks={false} guides={!!guideFrame && guideFrame.view !== 'oblique'} live pelvis={pelvisDrawing?.kind} />}
         {live && measuring && livePerf && <PerformanceDetails perf={livePerf} />}
       </div><div className="readout"><div className="group"><h3 className="group-title">
         2D 膝彎曲 · 站直約 0°
