@@ -17,6 +17,10 @@
 
 紫線呈現模型估計位置。兩點靠近時圓圈會縮小，投影距離不到一個來源像素時只標位置，無法判讀連線方向。骨盆前傾變化仍限側面。詳見[視角規則](docs/updates/frontal-asis-display.md)與[第 55 輪驗證](docs/updates/iteration-55-pelvis-marker-spacing.md)。
 
+## 治療師參考線（Beta，尚未驗證）
+
+上傳深蹲影片後，「動作檢查」的「更多參考線 Beta」會多畫：舉手時手和腳是否在同一條垂直線（手有沒有往前掉）、側面蹲得夠低時上身和小腿的前傾差幾度、正面膝蓋往內或往外，以及估計的身體重心位置。即時鏡頭在「更多設定」可開「深蹲參考線 Beta」，預設關閉，不會錄進影片。這些都是畫面估計，僅供參考，還沒有和動作捕捉比對。單一鏡頭無法可靠看出軀幹與骨盆旋轉，所以沒有做。詳見[說明](docs/updates/therapist-reference-lines.md)。
+
 ## 桌機深蹲前後測
 
 **錄影前可先準備模型。** 在「前後測比較」按「預載 Heavy」，接著按「錄製前測」。也能略過預載，直接從即時鏡頭開始。請留在同一分頁，讓前測、後測和比較共用已下載的辨識程式。首次仍需連網。詳見[預載操作](docs/updates/iteration-52-heavy-preload.md)與[連續錄影驗證](docs/updates/iteration-53-shared-recording-runtime.md)。

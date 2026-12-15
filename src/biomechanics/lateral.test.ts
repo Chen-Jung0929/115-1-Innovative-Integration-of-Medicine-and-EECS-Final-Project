@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { classifyView, measureLateral, measureSidePlumb, nearSide, sideAnchor, LATERAL_INDICES, type SidePlumb } from './lateral';
 import type { ScalarValue } from '../domain/measurement';
 import { humanPose } from '../test/fixtures';
-import { CUE_POLICY, deepEnough, lateralCues, mergeSideCues } from '../motion/frontalCues';
+import { CUE_POLICY, deepEnough, lateralCues, lowSquat, mergeSideCues } from '../motion/frontalCues';
 import type { Landmark } from '../domain/analysis';
 const v = (x: number, y: number, visibility = 1): Landmark => ({ x, y, visibility });
 
@@ -148,5 +148,15 @@ describe('literature side checks (provisional, ADR-098)', () => {
     expect(deepEnough(measureLateral(side(), 100, 100))).toBe(false);
     expect(deepEnough(null)).toBe(false);
     expect(lateralCues(lat(0, 0, .5), 80)).toEqual([]);
+  });
+});
+
+describe('low enough to compare trunk and shank', () => {
+  it('standing is not low; knee bent ≥ 90° or hip below the knee is', () => {
+    const m = measureLateral(side(), 100, 100);
+    expect(lowSquat(m, 5)).toBe(false);
+    expect(lowSquat(m, 89)).toBe(false);
+    expect(lowSquat(m, 90)).toBe(true);
+    expect(lowSquat({ ...m, hipDepth: { valid: true, value: 0.1, invalidReasons: [] } }, null)).toBe(true);
   });
 });

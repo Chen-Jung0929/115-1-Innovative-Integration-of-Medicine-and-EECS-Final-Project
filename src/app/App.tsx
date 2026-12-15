@@ -43,6 +43,7 @@ import { defaultChartMetric, flexionSource } from '../motion/primaryAngle';
 import { cardAlt, cardValue, HIP_NOTE, KNEE_NOTE, signedDeg, SOURCE_SUFFIX, ViewSourceNote } from './flexionDisplay';
 import { flexion3D } from '../biomechanics/lift3d';
 import { FrontalOverlay, FrontalCuePanel, FrontalLegend, linesDrawn } from '../visualization/FrontalOverlay';
+import { GuideLegend, GuideOverlay } from '../visualization/GuideOverlay';
 import { CUE_POLICY } from '../motion/frontalCues';
 import { createLiveKeep, LivePanel } from './LivePanel';
 import { VideoReview } from './VideoReview';
@@ -117,6 +118,8 @@ export function App() {
   const shownExercise = chosenActivity === 'auto' ? recognisedNow : markerReview || chosenActivity === 'unspecified' ? null : chosenActivity;
   const activity: VideoActivity = recognisedView(shownExercise);
   const [frontalView,setFrontalView]=useState(true);
+  /** Extra therapist reference lines (尚未驗證): hand–foot, trunk vs shank, knee in/out, centre of mass. */
+  const [moreGuides,setMoreGuides]=useState(true);
   const squatChecks = activity === 'squat';
   const showSquatLines = squatChecks && frontalView;
   const visibleChartMetric = squatChecks || chartMetric === 'knee3d' ? chartMetric : 'knee';
@@ -429,6 +432,7 @@ export function App() {
         <div className="toolbar">
           {fromRecording && activitySelector}
           {info && <label className="switch"><input type="checkbox" role="switch" checked={frontalView} onChange={e=>setFrontalView(e.target.checked)} /><span>{squatChecks ? '姿勢檢查線' : '參考線'}</span></label>}
+          {info && showSquatLines && <label className="switch"><input type="checkbox" role="switch" checked={moreGuides} onChange={e=>setMoreGuides(e.target.checked)} /><span>更多參考線 Beta</span></label>}
           <label className="compact">顯示側別<select value={side} onChange={e => setSide(e.target.value as typeof side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
         </div>
       </div>
@@ -469,6 +473,7 @@ export function App() {
               onError={() => { if (info) { setError(`影片播放解碼失敗：${DECODE_HELP}`); setSession(null); } }} />
             <Overlay sample={drawnFeet} width={sourceWidth} height={sourceHeight} side={side} diagnostic={workspace?.diagnostic ?? false} muted={showReferenceLines} />
             {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} shoulderLabelForward={!!pelvisDrawing?.c7} />}
+            {showReferenceLines && useSquatOverlay && moreGuides && <GuideOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} />}
             {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} width={sourceWidth} height={sourceHeight} />}
             {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} />}
             {workspace?.overlay}
@@ -476,6 +481,7 @@ export function App() {
         </VideoReview>
         {showSquatLines && session && !selecting && !playbackStatus?.warning && <FrontalCuePanel {...cue} />}
         {showSquatLines && session && !selecting && linesDrawn(frontalFrame) && <FrontalLegend view={frontalFrame?.view} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />}
+        {showSquatLines && moreGuides && session && !selecting && linesDrawn(frontalFrame) && (frontalFrame?.view === 'side' || !frontalFrame?.approximate) && <GuideLegend view={frontalFrame?.view} />}
         {pelvisDrawing && <p className="small muted">紫線 · {pelvisDrawing.source === 'student' ? '團隊模型估計骨盆位置' : '備用骨盆估計'}</p>}
         {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">無穩定站姿，基準線採用最直立的幾格。</p>}
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>
