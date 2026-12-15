@@ -5,6 +5,7 @@ import { flexionProxy } from '../biomechanics/knee';
 import { gateReason } from '../tracking/gate';
 import { BASELINE_POLICY, createBaselineAnchor, type BaselinePolicy, type BaselineState } from './baseline';
 import { createCueTracker, instantCues, lateralCues, mergeSideCues, type Cue } from './frontalCues';
+import { FOOT_POINTS, createFootHold, withHeldFoot, type FootHold } from './footHold';
 import { LATERAL_POLICY, classifyView, measureLateral, measureSidePlumb, nearSide, sideAnchor, viewRatio, type LateralMetrics, type SidePlumb, type ViewKind } from '../biomechanics/lateral';
 
 /**
@@ -55,6 +56,8 @@ export const OFFLINE_CALIBRATION = { version: 'offline-standing-calibration-v1',
 
 export interface FrontalFrame {
   sampleIndex: number;
+  /** ADR-152: held near-foot positions (side view, after a standing lock) for drawing and knee-past-toe only; null = raw points. */
+  footHold: FootHold | null;
   /** False when person tracking rejected this sample (lost/switched subject) or review rejected it. */
   tracked: boolean;
   baseline: BaselineState;
@@ -122,12 +125,17 @@ function gated(m: FrontalMetrics, s: Sample): FrontalMetrics {
  * saved session. Only samples whose subject passed QC (and was not rejected by human review) feed
  * the baseline or produce prompts.
  */
-export function frontalTimeline(samples: readonly Sample[], width: number, height: number, source: BaselineSource = 'standing-trunk', obliqueAsFrontal = false, choice: ViewChoice = 'auto'): FrontalFrame[] {
+/**
+ * `holdFeet` (ADR-152): hold the near foot after a standing lock in side views. Callers turn it off for Heavy-model
+ * sessions: on the lab clips Heavy's toe drifted less and the held standing toe was farther from the toe marker.
+ */
+export function frontalTimeline(samples: readonly Sample[], width: number, height: number, source: BaselineSource = 'standing-trunk', obliqueAsFrontal = false, choice: ViewChoice = 'auto', holdFeet = true): FrontalFrame[] {
   // A manual frontal choice also measures oblique poses (as reference); a true side pose still cannot be measured frontally.
   const ratio = obliqueAsFrontal || choice === 'frontal' ? OBLIQUE_MIN_SHOULDER_RATIO : FRONTAL_POLICY.minFrontalShoulderRatio;
   const offline = offlineCalibration(samples, width, height, source, ratio);
   const anchor = createBaselineAnchor();
   const sideLock = createBaselineAnchor(SIDE_BASELINE_POLICY);
+  const footHold = createFootHold(width, height);
   const offlineSide = offlineSideCalibration(samples, width, height, choice === 'side');
   let sideLiveOnly = false;
   const clipView = wholeVideoView(samples, width, height);
@@ -183,8 +191,15 @@ export function frontalTimeline(samples: readonly Sample[], width: number, heigh
     const r = approximate && !manual ? clipRatio ?? viewRatio(s.landmarks, width, height) : null;
     const view: ViewKind | null = manual ? choice : approximate ? (r !== null && r < OBLIQUE_SPLIT_RATIO ? 'side' : 'frontal') : detected;
     let lateral: LateralMetrics | null = null;
+    // ADR-152: near foot held at its standing position in a side view; used only for drawing and knee-past-toe.
+    // True side views only: not an oblique clip checked as side, nor a manual side choice (evaluated on true side clips).
+    const nearForHold = holdFeet && usable && view === 'side' && !approximate ? nearSide(s.landmarks) : null;
+    const hold = footHold.observe({ timeMs: s.sourceTimeMs, landmarks: s.landmarks, side: nearForHold, nearFlexDeg: nearForHold ? knee[nearForHold] : null });
     if (view === 'side') {
-      const m = measureLateral(s.landmarks, width, height);
+      const raw = measureLateral(s.landmarks, width, height);
+      // Held heel and toe only: the knee and ankle (shank length that scales kneeForward) stay raw.
+      const feet = hold ? { ...hold, points: hold.points.filter(q => q.index !== FOOT_POINTS[hold.side][0]) } : null;
+      const m = feet ? { ...raw, kneeForward: measureLateral(withHeldFoot(s.landmarks, feet), width, height).kneeForward } : raw;
       const reason = gateReason(s.tracking, [m.side]);
       lateral = reason ? { side: m.side, kneeForward: blocked(reason), trunkLean: blocked(reason), tibiaLean: blocked(reason), hipDepth: blocked(reason) } : m;
     }
@@ -212,7 +227,7 @@ export function frontalTimeline(samples: readonly Sample[], width: number, heigh
     // Side prompts are debounced separately, then merged for display, so adding the trunk lean does not restart the hold.
     const tracked = tracker.update(s.sourceTimeMs, instant);
     const cues = view === 'side' ? mergeSideCues(tracked) : tracked;
-    return { sampleIndex: s.sampleIndex, tracked: usable, baseline, metrics, neutral: useOffline ? offline.neutral : neutral, view, lateral, cues, calibration, clipView, approximate, relocking: liveOnly && baseline.state !== 'locked', sideBaseline, sidePlumb, sideCalibration, manual, sideFootAway, footAway };
+    return { sampleIndex: s.sampleIndex, tracked: usable, baseline, metrics, neutral: useOffline ? offline.neutral : neutral, view, lateral, cues, calibration, clipView, approximate, relocking: liveOnly && baseline.state !== 'locked', sideBaseline, sidePlumb, sideCalibration, manual, sideFootAway, footAway, footHold: hold };
   });
 }
 

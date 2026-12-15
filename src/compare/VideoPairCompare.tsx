@@ -19,6 +19,8 @@ import { durationLabel } from '../app/analysisTiming';
 import { PairReviewWindow } from './PairReviewWindow';
 import { FrontalLegend, FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
 import { frontalTimeline } from '../motion/frontalTimeline';
+import { sampleWithFootHold } from '../motion/footHold';
+import { angleModelVariant } from '../app/studentAsset';
 import { phaseClock, playbackPose, playbackRoles as roles, reviewRateFactor, type ReviewSpeed } from './pairPlayback';
 import { Overlay } from '../visualization/Overlay';
 import { AlignmentError, type Role } from './alignment';
@@ -236,7 +238,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   const timelines = useMemo(() => {
     if (!sessions) return null;
     const build = (s: Session) => new Map(frontalTimeline(s.samples, s.metadata.sourceWidthPx,
-      s.metadata.sourceHeightPx).map(f=>[f.sampleIndex,f]));
+      s.metadata.sourceHeightPx,undefined,undefined,undefined,angleModelVariant(s.metadata.model)!=='heavy').map(f=>[f.sampleIndex,f]));
     return {before:build(sessions.before),after:build(sessions.after)};
   },[sessions]);
   const playbackSamples = useMemo(() => {
@@ -458,8 +460,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
             {!clip && <button className="record-source" type="button" onClick={() => onRecord(role)}>
               錄製{label[role]}
             </button>}
-            {session && frame && <Overlay sample={frame.drawn ?? frame.sample} width={width} height={height} side="both" muted={showLines && linesDrawn(posture)} />}
-            {session && frame && showLines && <FrontalOverlay sample={frame.drawn ?? frame.sample} frame={posture} width={width} height={height}/>}
+            {session && frame && <Overlay sample={sampleWithFootHold(frame.drawn ?? frame.sample, posture?.footHold)} width={width} height={height} side="both" muted={showLines && linesDrawn(posture)} />}
+            {session && frame && showLines && <FrontalOverlay sample={sampleWithFootHold(frame.drawn ?? frame.sample, posture?.footHold)} frame={posture} width={width} height={height}/>}
           </div>
           {report && <p className="pair-frame-reading small"><span>{sideLabel[side]} 2D 內角</span>
             <output aria-label={label[role]+'目前取樣角度'} title={reviewedSample ? `來源取樣 ${(reviewedSample.sourceTimeMs / 1000).toFixed(3)} 秒` : undefined}>
