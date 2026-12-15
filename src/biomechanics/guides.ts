@@ -20,8 +20,10 @@ export const GUIDE_POLICY = {
   handOverFootShank: 0.2,
   /** Side view: trunk–tibia angle beyond this many degrees either way = hip or knee bias (Straub & Powers 2024). */
   biasDeg: 10,
-  /** Frontal: knee offset from the toe line shown once it reaches this many hip widths. */
-  kneeOffsetHipWidths: 0.1,
+  /** Frontal: knee offset from the toe line shown once it reaches this many hip widths. 0.1 named offsets nobody could see on the picture (user report 2026-12-15). */
+  kneeOffsetHipWidths: 0.2,
+  /** Frontal: from here on the offset is named without 「略」 (same 0.45 as the knee-inward prompt, CUE_POLICY.kneeToeHipWidths). */
+  kneeClearHipWidths: 0.45,
   /** Frontal: knee flexion proxy at or above this = squatting (same 30° as the knee prompts, CUE_POLICY.kneeMinFlexionDeg). */
   squatKneeFlexionDeg: 30,
   /** Frontal: wrist within this many hip widths of its foot line = "hand over the foot". */
@@ -171,49 +173,41 @@ export function frontalGuides(landmarks: readonly Landmark[], width: number, hei
   return { feet, knee, com };
 }
 
-/** Plain-language labels (shown on the video). */
-export function sideHandText(offset: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string {
-  if (Math.abs(offset) <= p.handOverFootShank) return '手在腳的正上方';
-  return offset > 0 ? '手往前掉（在腳的前方）' : '手在腳的後方';
+/**
+ * Plain-language labels (shown on the video beside the part they are about). Only what is off gets words: every
+ * function returns null when there is nothing to point out, and the quiet line alone says "fine".
+ */
+export function sideHandText(offset: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string | null {
+  if (Math.abs(offset) <= p.handOverFootShank) return null;
+  return offset > 0 ? '手往前掉' : '手偏後';
 }
 /**
  * Trunk–tibia angle (trunk lean minus shank lean) low in the squat (the caller checks depth). Described, not judged:
  * Straub & Powers 2024 (IJSPT 19(4):490–501) read more than 10° either way as a hip- or knee-extensor bias, and within
  * 10° as neutral. Our angle is a 2D image estimate, so the bias is an inference, not a measured load.
  */
-export function trunkShankText(diffDeg: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string {
+export function trunkShankText(diffDeg: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string | null {
   const d = Math.round(diffDeg);
-  if (d > p.biasDeg) return `上身比小腿多前傾 ${d}°：偏髖部出力`;
-  if (d < -p.biasDeg) return `小腿比上身多前傾 ${-d}°：偏膝蓋出力`;
-  return `上身和小腿差 ${Math.abs(d)}°：髖膝出力差不多`;
+  if (d > p.biasDeg) return `上身多前傾 ${d}°：偏髖出力`;
+  if (d < -p.biasDeg) return `小腿多前傾 ${-d}°：偏膝出力`;
+  return null;
 }
-export function sideComText(alongFoot: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string {
+export function sideComText(alongFoot: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string | null {
   if (alongFoot < 0) return '重心在腳跟後面';
-  if (alongFoot < 1 / 3) return '重心在腳跟上方';
-  if (alongFoot <= 2 / 3) return '重心在腳掌中間';
-  if (alongFoot <= 1) return '重心在前腳掌';
-  // Between the toe point and the tolerance: the toe point is short of the toe tip, so say "near the toes".
-  if (alongFoot <= p.comPastToeFoot) return '重心約在腳尖';
-  return '重心超過腳尖';
+  // The toe point is short of the toe tip, so only clearly beyond it counts.
+  return alongFoot > p.comPastToeFoot ? '重心超過腳尖' : null;
 }
-export function frontalComText(towardLeft: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string {
-  if (Math.abs(towardLeft) <= p.comCentredHalfStance) return '重心在兩腳中間';
-  return towardLeft > 0 ? '重心偏向左腳' : '重心偏向右腳';
+export function frontalComText(towardLeft: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string | null {
+  if (Math.abs(towardLeft) <= p.comCentredHalfStance) return null;
+  return towardLeft > 0 ? '重心偏左腳' : '重心偏右腳';
 }
-/** Both raised hands against their foot lines (+ = outside); one raised hand is described on its own. */
-export function frontalHandText(out: { left: number | null; right: number | null }, p: typeof GUIDE_POLICY = GUIDE_POLICY): string | null {
-  const t = p.handOverFootHipWidths, word = (v: number) => (Math.abs(v) <= t ? 0 : v > 0 ? 1 : -1);
-  const l = out.left, r = out.right;
-  if (l === null && r === null) return null;
-  if (l === null || r === null) {
-    const v = (l ?? r)!, who = l !== null ? '左手' : '右手';
-    return word(v) === 0 ? `${who}在腳的正上方` : `${who}在腳的${v > 0 ? '外側' : '內側'}`;
-  }
-  const a = word(l), b = word(r);
-  if (a === 0 && b === 0) return '手在腳的正上方';
-  if (a === b) return a > 0 ? '手比腳寬' : '手比腳窄';
-  return '兩手不對稱';
+/** One raised hand against its own foot line (+ = outside). */
+export function frontalHandText(side: 'left' | 'right', out: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string | null {
+  if (Math.abs(out) <= p.handOverFootHipWidths) return null;
+  return `${side === 'left' ? '左' : '右'}手偏${out > 0 ? '外' : '內'}`;
 }
-export function kneeText(side: 'left' | 'right', inward: number): string {
-  return `${side === 'left' ? '左' : '右'}膝${inward > 0 ? '往內' : '往外'}`;
+export function kneeText(side: 'left' | 'right', inward: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string | null {
+  const size = Math.abs(inward);
+  if (size < p.kneeOffsetHipWidths) return null;
+  return `${side === 'left' ? '左' : '右'}膝${size < p.kneeClearHipWidths ? '略' : ''}往${inward > 0 ? '內' : '外'}`;
 }

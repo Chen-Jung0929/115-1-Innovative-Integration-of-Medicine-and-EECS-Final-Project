@@ -121,6 +121,7 @@ export function App() {
   const [frontalView,setFrontalView]=useState(true);
   /** Extra therapist reference lines (尚未驗證): hand–foot, trunk vs shank, knee in/out, centre of mass. */
   const [moreGuides,setMoreGuides]=useState(true);
+  const [lineNames,setLineNames]=useState(false);
   const squatChecks = activity === 'squat';
   const showSquatLines = squatChecks && frontalView;
   const visibleChartMetric = squatChecks || chartMetric === 'knee3d' ? chartMetric : 'knee';
@@ -474,8 +475,8 @@ export function App() {
               onError={() => { if (info) { setError(`影片播放解碼失敗：${DECODE_HELP}`); setSession(null); } }} />
             <Overlay sample={drawnFeet} width={sourceWidth} height={sourceHeight} side={side} diagnostic={workspace?.diagnostic ?? false} muted={showReferenceLines} />
             {/* Beta guides sit under the check lines, so no guide line crosses a value on the picture. */}
-            {showReferenceLines && useSquatOverlay && moreGuides && <GuideOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} />}
-            {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} shoulderLabelForward={!!pelvisDrawing?.c7} />}
+            {showReferenceLines && useSquatOverlay && moreGuides && <GuideOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} names={lineNames} />}
+            {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} shoulderLabelForward={!!pelvisDrawing?.c7} names={lineNames} />}
             {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} width={sourceWidth} height={sourceHeight} />}
             {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} />}
             {workspace?.overlay}
@@ -483,7 +484,7 @@ export function App() {
         </VideoReview>
         {showSquatLines && session && !selecting && !playbackStatus?.warning && <FrontalCuePanel {...cue} />}
         {showReferenceLines && useSquatOverlay
-          ? <LineLegend view={frontalFrame?.view} guides={moreGuides && (frontalFrame?.view === 'side' || !frontalFrame?.approximate)} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />
+          ? <LineLegend names={lineNames} onNames={setLineNames} view={frontalFrame?.view} guides={moreGuides && (frontalFrame?.view === 'side' || !frontalFrame?.approximate)} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />
           : pelvisDrawing && <LineLegend view={pelvisDrawing.kind} checks={false} pelvis={pelvisDrawing.kind} />}
         {pelvisDrawing?.source === 'enhancer' && <p className="small muted">目前使用備用的骨盆估計。</p>}
         {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">無穩定站姿，基準線採用最直立的幾格。</p>}

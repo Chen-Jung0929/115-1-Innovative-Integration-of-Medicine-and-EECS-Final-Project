@@ -5,17 +5,18 @@ import { lowSquat } from '../motion/frontalCues';
 import { footInView } from '../biomechanics/feet';
 import { measureLateral } from '../biomechanics/lateral';
 import { referenceView } from './BodyReferenceOverlay';
-import { BODY, EST, REF, overlayUnit, pill, useTextScale } from './overlayStyle';
+import { BODY, EST, REF, drawWords, kneeWedge, overlayUnit, useTextScale, type Word } from './overlayStyle';
 import { ARM_POINTS } from '../tracking/armJump';
-import { frontalComText, frontalGuides, frontalHandText, GUIDE_POLICY, kneeText, trunkShankText, sideComText, sideGuides, sideHandText } from '../biomechanics/guides';
+import { frontalComText, frontalGuides, frontalHandText, kneeText, trunkShankText, sideComText, sideGuides, sideHandText } from '../biomechanics/guides';
 import type { FrontalFrame } from '../motion/frontalTimeline';
 
 /** Same four colour meanings as the check lines (overlayStyle.ts). */
-const HAND = REF, PARALLEL = REF, COM = EST, KNEE = BODY;
-const BOX_TITLE = 'Beta · 畫面估計，僅供參考';
+const HAND = REF, PARALLEL = REF, COM = EST;
+/** A line with nothing to point out stays faint. */
+const QUIET = 0.5;
 
 /** What the overlay needs from a frame: the uploaded-video FrontalFrame has it, the live camera builds it per sample. */
-export type GuideFrame = Pick<FrontalFrame, 'view' | 'lateral' | 'tracked' | 'approximate'>;
+export type GuideFrame = Pick<FrontalFrame, 'view' | 'lateral' | 'tracked' | 'approximate'> & Partial<Pick<FrontalFrame, 'cues'>>;
 
 /** Live camera: view and side metrics of the current sample alone (no whole clip to judge from). */
 export function liveGuideFrame(sample: Sample, width: number, height: number): GuideFrame {
@@ -27,11 +28,10 @@ export function liveGuideFrame(sample: Sample, width: number, height: number): G
  * Extra therapist reference lines (尚未驗證, display only): hand–foot vertical lines, the shank direction
  * drawn through the hip to compare with the trunk, frontal knee in/out offset and an estimated centre of
  * mass. Drawn on its own canvas under the squat check lines; every number is 2D image geometry.
- * The words go in one box in the top-left corner instead of beside the body, so they never sit on the
- * check-line labels drawn by FrontalOverlay/PelvisOverlay (or under the video controls at the bottom).
+ * Words appear only beside the part that is off (`names`: also the name of every line).
  * Mirrored preview: the lines are flipped here and not with CSS, so the words stay readable.
  */
-export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undefined, frame: GuideFrame | undefined, width: number, height: number, mirrored = false, textScale = 1) {
+export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undefined, frame: GuideFrame | undefined, width: number, height: number, mirrored = false, textScale = 1, names = false, bodyNames = false) {
   ctx.clearRect(0, 0, width, height);
   if (!sample || !frame || !frame.tracked || !sample.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return;
   const unit = overlayUnit(width);
@@ -40,7 +40,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
   const landmarks = jumped.size ? sample.landmarks.map((p, i) => jumped.has(i) ? { ...p, visibility: 0 } : p) : sample.landmarks;
   ctx.save();
   if (mirrored) { ctx.translate(width, 0); ctx.scale(-1, 1); }
-  const lines: [string, string][] = [];
+  const words: Word[] = [];
   const line = (a: Point, b: Point, color: string, w = unit * 0.8, dash: number[] = []) => {
     ctx.setLineDash(dash); ctx.lineCap = 'round';
     ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = w + unit; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
@@ -60,62 +60,41 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     // Filled centre: tells it from the open ASIS/PSIS circles when they overlap.
     ctx.fillStyle = COM; ctx.beginPath(); ctx.arc(p.x, p.y, unit * 1.1, 0, 2 * Math.PI); ctx.fill();
   };
-  const arrow = (a: Point, b: Point, color: string) => {
-    const dir = Math.sign(b.x - a.x) || 1;
-    // The check lines draw a white dot on the knee above this layer: stop short of it so the head stays visible,
-    // and keep a minimum length when the offset is only a few pixels.
-    const tip = { x: b.x - dir * unit * 3, y: b.y }, neck = tip.x - dir * unit * 3.2;
-    const tail = { x: dir * (tip.x - a.x) < unit * 7 ? tip.x - dir * unit * 7 : a.x, y: a.y };
-    line(tail, { x: neck, y: b.y }, color, unit * 1.1);
-    ctx.beginPath(); ctx.moveTo(tip.x, tip.y); ctx.lineTo(neck, b.y - unit * 2.5); ctx.lineTo(neck, b.y + unit * 2.5); ctx.closePath();
-    ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.lineWidth = unit; ctx.lineJoin = 'round'; ctx.stroke(); ctx.fillStyle = color; ctx.fill();
-  };
-  const box = () => {
-    ctx.restore();
-    if (!lines.length) return;
-    const size = Math.round(unit * 4.8 * textScale), pad = unit * 1.6, row = size * 1.35, sw = unit * 2.4;
-    ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-    ctx.font = `600 ${Math.round(size * 0.85)}px system-ui, sans-serif`;
-    let w = ctx.measureText(BOX_TITLE).width;
-    ctx.font = `600 ${size}px system-ui, sans-serif`;
-    for (const [t] of lines) w = Math.max(w, ctx.measureText(t).width + sw + unit);
-    // Below the baseline labels drawn at the very top of the frame.
-    const x0 = unit * 2, y0 = unit * 13, h = row * (lines.length + 1) + pad;
-    pill(ctx, x0, y0, Math.min(w + pad * 2, width - x0 * 2), h, unit * 2, 'rgba(0,0,0,.66)');
-    ctx.font = `600 ${Math.round(size * 0.85)}px system-ui, sans-serif`; ctx.fillStyle = 'rgba(255,255,255,.75)';
-    ctx.fillText(BOX_TITLE, x0 + pad, y0 + pad / 2 + row / 2);
-    ctx.font = `600 ${size}px system-ui, sans-serif`;
-    lines.forEach(([t, c], i) => {
-      const y = y0 + pad / 2 + row * (i + 1.5);
-      ctx.fillStyle = c; ctx.fillRect(x0 + pad, y - unit * 0.6, sw, unit * 1.2);
-      ctx.fillStyle = '#fff'; ctx.fillText(t, x0 + pad + sw + unit, y);
-    });
-  };
+  const quiet = (ok: boolean, draw: () => void) => { ctx.globalAlpha = ok ? QUIET : 1; draw(); ctx.globalAlpha = 1; };
+  const say = (text: string | null, name: string, at: Point, align: 'left' | 'right') => { const t = text ?? (names ? name : null); if (t) words.push({ text: t, at, align }); };
+  const at = (i: number): Point => ({ x: landmarks[i]!.x * width, y: landmarks[i]!.y * height });
+  const box = () => { ctx.restore(); drawWords(ctx, words, width, textScale, mirrored); };
 
   if (frame.view === 'side' && frame.lateral) {
     const lat = frame.lateral;
     const g = sideGuides(landmarks, width, height, lat.side);
     // Same rule as the toe line: no foot-based line on guessed foot points.
     if (!g || !footInView(sample.landmarks, lat.side)) { ctx.restore(); return; }
+    const ahead = g.forward > 0 ? 'left' as const : 'right' as const, behind = g.forward > 0 ? 'right' as const : 'left' as const;
     // Hand–foot line: vertical through the middle of the foot, up to above the hand.
     if (g.hand) {
-      const top = Math.max(0, Math.min(g.hand.wrist.y, g.midFoot.y) - unit * 10);
-      line({ x: g.midFoot.x, y: g.midFoot.y }, { x: g.midFoot.x, y: top }, HAND, unit * 0.7, [unit * 1.2, unit * 1.6]);
-      ring(g.hand.wrist, HAND);
-      if (Math.abs(g.hand.offset) > GUIDE_POLICY.handOverFootShank) line({ x: g.midFoot.x, y: g.hand.wrist.y }, g.hand.wrist, HAND, unit * 0.6);
-      lines.push([sideHandText(g.hand.offset), HAND]);
+      const { wrist, offset } = g.hand, text = sideHandText(offset), top = Math.max(0, Math.min(wrist.y, g.midFoot.y) - unit * 10);
+      quiet(!text, () => line({ x: g.midFoot.x, y: g.midFoot.y }, { x: g.midFoot.x, y: top }, HAND, unit * 0.7, [unit * 1.2, unit * 1.6]));
+      ring(wrist, HAND);
+      if (text) line({ x: g.midFoot.x, y: wrist.y }, wrist, HAND, unit * 1.2);
+      say(text, '手腳對齊線', { x: wrist.x + g.forward * unit * 5, y: wrist.y }, ahead);
     }
     // Shank direction through the hip, only low in the squat (same depth rule as the trunk–shank prompt).
     const low = lowSquat(lat, flexionProxy(lat.side === 'left' ? sample.left : sample.right));
     if (g.parallel && low) {
-      line(g.parallel.from, g.parallel.to, PARALLEL, unit * 1.1, [unit * 3, unit * 1.6]);
-      lines.push([trunkShankText(g.parallel.diffDeg), PARALLEL]);
+      const { from, to, diffDeg } = g.parallel, text = trunkShankText(diffDeg), shoulder = at(lat.side === 'left' ? 11 : 12);
+      quiet(!text, () => line(from, to, PARALLEL, unit * 1.1, [unit * 3, unit * 1.6]));
+      // At the free end of the line; above the shoulder value when the line ends close to the shoulder.
+      const close = Math.abs(to.y - (shoulder.y - unit * 7)) < unit * 9;
+      say(text, '小腿方向', { x: to.x + g.forward * unit * 3, y: close ? shoulder.y - unit * 16 : to.y - unit * 2 }, ahead);
     }
     if (g.com) {
-      line(g.com.point, { x: g.com.point.x, y: g.midFoot.y }, COM, unit * 0.5, [unit * 0.8, unit * 1.2]);
-      comMark(g.com.point);
-      lines.push([sideComText(g.com.alongFoot), COM]);
+      const { point, alongFoot } = g.com, text = sideComText(alongFoot);
+      if (text) line(point, { x: point.x, y: g.midFoot.y }, COM, unit * 0.9, [unit * 1.2, unit * 1.6]);
+      comMark(point);
+      say(text, '重心', { x: point.x + g.forward * unit * 5, y: point.y + unit * 15 }, ahead); // below the ASIS label
     }
+    if (names && bodyNames) { const s = at(lat.side === 'left' ? 11 : 12), h = at(lat.side === 'left' ? 23 : 24); words.push({ text: '上身', at: { x: Math[g.forward > 0 ? 'min' : 'max'](s.x, h.x) - g.forward * unit * 4, y: s.y + (h.y - s.y) * 0.3 }, align: behind }); } // above the PSIS mark
     box();
     return;
   }
@@ -125,35 +104,44 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
   // Same rule as the toe lines: a foot hidden or cut off gets no foot-based line (and no centre-of-mass estimate).
   const clear = { left: footInView(sample.landmarks, 'left'), right: footInView(sample.landmarks, 'right') };
   const g = { ...g0, feet: { left: clear.left ? g0.feet.left : null, right: clear.right ? g0.feet.right : null }, knee: { left: clear.left ? g0.knee.left : null, right: clear.right ? g0.knee.right : null }, com: clear.left && clear.right ? g0.com : null };
+  // Screen direction away from the body's midline on each side.
+  const leftDir = Math.sign(at(23).x - at(24).x) || 1, outDir = { left: leftDir, right: -leftDir };
+  const away = (dir: number) => dir > 0 ? 'left' as const : 'right' as const;
   // Hand–foot lines: one vertical per foot; drawn only while that arm is raised.
   for (const s of ['left', 'right'] as const) {
     const f = g.feet[s];
-    if (!f?.wrist) continue;
-    line({ x: f.x, y: f.footY }, { x: f.x, y: Math.max(0, f.wrist.y - unit * 10) }, HAND, unit * 0.7, [unit * 1.2, unit * 1.6]);
-    ring(f.wrist, HAND);
+    if (!f?.wrist || f.wristOut === null) continue;
+    const { wrist } = f, text = frontalHandText(s, f.wristOut);
+    quiet(!text, () => line({ x: f.x, y: f.footY }, { x: f.x, y: Math.max(0, wrist.y - unit * 10) }, HAND, unit * 0.7, [unit * 1.2, unit * 1.6]));
+    ring(wrist, HAND);
+    if (text) line({ x: f.x, y: wrist.y }, wrist, HAND, unit * 1.2);
+    say(text, '手腳對齊線', { x: wrist.x + outDir[s] * unit * 5, y: wrist.y }, away(outDir[s]));
   }
-  const hands = frontalHandText({ left: g.feet.left?.wristOut ?? null, right: g.feet.right?.wristOut ?? null });
-  if (hands) lines.push([hands, HAND]);
-  // Knee in/out: arrow from the toe line to the knee.
+  // Knee in/out: the gap to the toe line is filled. A prompted knee is drawn in red by the check lines instead.
+  const prompted = new Set(frame.cues?.flatMap(c => c.parts));
   for (const s of ['left', 'right'] as const) {
-    const k = g.knee[s];
-    if (!k || Math.abs(k.inward) < GUIDE_POLICY.kneeOffsetHipWidths) continue;
-    arrow({ x: k.toeX, y: k.knee.y }, k.knee, KNEE);
-    lines.push([kneeText(s, k.inward), KNEE]);
+    const k = g.knee[s], text = k && kneeText(s, k.inward), toe = at(s === 'left' ? 31 : 32);
+    if (!k || !text || prompted.has(`knee-${s}`)) continue;
+    kneeWedge(ctx, toe, k.knee, unit, BODY);
+    words.push({ text, at: { x: (outDir[s] > 0 ? Math.max(k.knee.x, k.toeX) : Math.min(k.knee.x, k.toeX)) + outDir[s] * unit * 5, y: k.knee.y }, align: away(outDir[s]) });
   }
   if (g.com) {
-    line(g.com.point, { x: g.com.point.x, y: g.com.floorY }, COM, unit * 0.5, [unit * 0.8, unit * 1.2]);
-    comMark(g.com.point);
-    lines.push([frontalComText(g.com.towardLeft), COM]);
+    const { point, towardLeft, floorY } = g.com, text = frontalComText(towardLeft);
+    if (text) line(point, { x: point.x, y: floorY }, COM, unit * 0.9, [unit * 1.2, unit * 1.6]);
+    comMark(point);
+    say(text, '重心', { x: point.x + unit * 6, y: point.y }, 'left');
+  }
+  if (names && bodyNames) for (const [a, b, name] of [[11, 12, '肩線'], [23, 24, '髖關節連線']] as const) {
+    const p = at(a), q = at(b), end = p.x > q.x ? p : q; words.push({ text: name, at: { x: end.x + unit * 5, y: end.y }, align: 'left' });
   }
   box();
 }
 
-export function GuideOverlay({ sample, frame, width, height, mirrored = false }: { sample: Sample | undefined; frame: GuideFrame | undefined; width: number; height: number; mirrored?: boolean }) {
+export function GuideOverlay({ sample, frame, width, height, mirrored = false, names = false, bodyNames = false }: { sample: Sample | undefined; frame: GuideFrame | undefined; width: number; height: number; mirrored?: boolean; /** Write each line's name beside it. */ names?: boolean; /** Also name the shoulder, hip and trunk lines (live camera, where no check lines name them). */ bodyNames?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null), textScale = useTextScale(ref);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d');
-    if (ctx) drawGuides(ctx, sample, frame, width, height, mirrored, textScale);
-  }, [sample, frame, width, height, mirrored, textScale]);
+    if (ctx) drawGuides(ctx, sample, frame, width, height, mirrored, textScale, names, bodyNames);
+  }, [sample, frame, width, height, mirrored, textScale, names, bodyNames]);
   return <canvas ref={ref} width={width} height={height} className="frontal-layer guide-layer" aria-label="治療師參考線：手腳對齊、上身與小腿、膝蓋內外與重心（Beta，僅供參考）" />;
 }

@@ -46,3 +46,33 @@ export function tag(ctx: CanvasRenderingContext2D, text: string, at: Point, widt
   pill(ctx, x, at.y - h / 2, w, h, unit * 2, alert ? 'rgba(200,30,22,.92)' : 'rgba(0,0,0,.66)');
   ctx.fillStyle = '#fff'; ctx.fillText(text, x + pad, at.y + unit * 0.2);
 }
+
+/** A word beside the part it is about. `alert`: past a limit. */
+export interface Word { text: string; at: Point; align: 'left' | 'right'; alert?: boolean }
+
+/** Draws the words, moving one up when it would cover an earlier one. `mirrored`: flips the places, never the letters. */
+export function drawWords(ctx: CanvasRenderingContext2D, words: readonly Word[], width: number, textScale = 1, mirrored = false) {
+  const unit = overlayUnit(width) * textScale, h = unit * 7.6, used: { x: number; y: number; w: number }[] = [];
+  for (const word of words) {
+    const right = (word.align === 'right') !== mirrored;
+    ctx.font = tagFont(unit);
+    const w = ctx.measureText(word.text).width + unit * 3, x = mirrored ? width - word.at.x : word.at.x;
+    const left = Math.max(unit, Math.min(width - w - unit, right ? x - w : x));
+    let y = Math.max(h / 2, word.at.y);
+    for (let i = 0; i < words.length; i++) { const hit = used.find(u => left < u.x + u.w && u.x < left + w && Math.abs(u.y - y) < h); if (!hit) break; y = hit.y >= h * 1.5 ? hit.y - h : hit.y + h; }
+    used.push({ x: left, y, w });
+    tag(ctx, word.text, { x, y }, width, right ? 'right' : 'left', word.alert ?? false, textScale);
+  }
+}
+
+/** How far the knee is off its toe line, as a filled wedge from the toe to the knee: the size of the fault is the size of the shape. */
+export function kneeWedge(ctx: CanvasRenderingContext2D, toe: Point, knee: Point, unit: number, color: string) {
+  const line = { x: toe.x, y: knee.y };
+  ctx.save(); ctx.setLineDash([]); ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(toe.x, toe.y); ctx.lineTo(line.x, line.y); ctx.lineTo(knee.x, knee.y); ctx.closePath();
+  ctx.globalAlpha = 0.42; ctx.fillStyle = color; ctx.fill(); ctx.globalAlpha = 1;
+  ctx.beginPath(); ctx.moveTo(line.x, line.y); ctx.lineTo(knee.x, knee.y);
+  ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = unit * 3; ctx.stroke();
+  ctx.strokeStyle = color; ctx.lineWidth = unit * 1.8; ctx.stroke();
+  ctx.restore();
+}

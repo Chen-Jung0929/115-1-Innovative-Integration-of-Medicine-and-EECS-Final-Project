@@ -7,7 +7,7 @@ const v = (x: number, y: number, visibility = 1): Landmark => ({ x, y, visibilit
 /** Side view facing image right, left side near. `deep`: thighs about level; else standing. */
 function pose(deep: boolean): Landmark[] {
   const p: Landmark[] = Array.from({ length: 33 }, () => v(0.5, 0.2, 0.2));
-  const K = deep ? v(0.56, 0.72) : v(0.5, 0.7), H = deep ? v(0.38, 0.73) : v(0.49, 0.5), S = deep ? v(0.5, 0.5) : v(0.5, 0.25);
+  const K = deep ? v(0.56, 0.72) : v(0.5, 0.7), H = deep ? v(0.38, 0.73) : v(0.49, 0.5), S = deep ? v(0.58, 0.5) : v(0.5, 0.25);
   for (const o of [0, 1]) {
     p[7 + o] = v(S.x + 0.02, S.y - 0.08); p[11 + o] = S; p[13 + o] = v(S.x + 0.02, S.y + 0.1); p[15 + o] = v(S.x + 0.05, S.y + 0.18);
     p[23 + o] = H; p[25 + o] = K; p[27 + o] = v(0.49, 0.9); p[29 + o] = v(0.46, 0.92); p[31 + o] = v(0.56, 0.93);
@@ -41,22 +41,22 @@ describe('guide overlay', () => {
     expect(f.view).toBe('side'); expect(f.lateral).not.toBeNull(); expect(f.tracked).toBe(true);
   });
   it('trunk–shank words only low in the squat', () => {
-    expect(draw(pose(false)).texts.some(x => x.t.includes('小腿'))).toBe(false);
-    expect(draw(pose(true)).texts.some(x => x.t.includes('小腿'))).toBe(true);
+    expect(draw(pose(false)).texts.some(x => x.t.includes('多前傾'))).toBe(false);
+    expect(draw(pose(true)).texts.some(x => x.t.includes('多前傾'))).toBe(true);
   });
   it('mirrored: lines are flipped, words are not, and the canvas state is restored', () => {
     const a = draw(pose(true)), b = draw(pose(true), true);
     expect(a.xs.length).toBeGreaterThan(0);
     expect(b.xs).toHaveLength(a.xs.length);
     b.xs.forEach((x, i) => expect(x).toBeCloseTo(300 - a.xs[i]!, 6));
-    expect(b.texts.length).toBeGreaterThan(1); expect(b.texts.some(x => x.flipped)).toBe(false);
+    expect(b.texts.length).toBeGreaterThan(0); expect(b.texts.some(x => x.flipped)).toBe(false);
     expect([a.depth(), b.depth()]).toEqual([0, 0]);
   });
   it('feet held while the raw heel and toe swap (ADR-152): the words follow the drawn points, not the raw leans', () => {
     const raw = pose(true); [raw[29], raw[31]] = [raw[31]!, raw[29]!]; [raw[30], raw[32]] = [raw[32]!, raw[30]!];
     const r = recorder();
     drawGuides(r.ctx, sample(pose(true)), liveGuideFrame(sample(raw), 300, 400), 300, 400);
-    const said = (t: { t: string }[]) => t.map(x => x.t).filter(x => x.includes('小腿'));
+    const said = (t: { t: string }[]) => t.map(x => x.t).filter(x => x.includes('多前傾'));
     expect(said(r.texts)).toEqual(said(draw(pose(true)).texts));
     expect(said(r.texts)).toHaveLength(1);
   });

@@ -7,8 +7,9 @@ type Item = [text: string, color: string, dashed: boolean];
  * Colour key under the video: four meanings always in sight, each line's name one tap away.
  * `checks`: the squat check lines are drawn; `guides`: the Beta lines are drawn; `pelvis`: which estimated pelvis points.
  */
-export function LineLegend({ view, checks = true, guides = false, live = false, oldBaseline = false, pelvis }: {
+export function LineLegend({ view, checks = true, guides = false, live = false, oldBaseline = false, pelvis, names = false, onNames }: {
   view: ViewKind | null | undefined; checks?: boolean; guides?: boolean; live?: boolean; oldBaseline?: boolean; pelvis?: 'side' | 'frontal' | undefined;
+  /** Line names written on the picture, and the switch for it (left out where the overlay cannot show them). */ names?: boolean; onNames?: (on: boolean) => void;
 }) {
   const side = view === 'side', items: Item[] = [];
   if (side) items.push([checks ? '上身（髖到肩）和小腿' : '上身（髖到肩）', BODY, false]);
@@ -20,15 +21,18 @@ export function LineLegend({ view, checks = true, guides = false, live = false, 
   }
   if (guides) {
     items.push(['手腳對齊線：舉手時才出現', REF, true]);
-    if (side) items.push(['小腿方向：蹲得夠低時，和上身比較', REF, true]); else items.push(['箭頭：膝蓋往內或往外', BODY, false]);
+    if (side) items.push(['小腿方向：蹲得夠低時，和上身比較', REF, true]); else items.push([checks ? '色塊：膝蓋偏離腳尖線多少，紅色是偏太多' : '色塊：膝蓋偏離腳尖線多少', BODY, false]);
     items.push(['十字準星（中間實心）：身體重心', EST, true]);
   }
   if (pelvis) items.push([pelvis === 'side' ? 'C7、PSIS、ASIS：團隊模型估計的標記點，看骨盆前後；手舉高擋住後頸時不顯示 C7' : '兩側 ASIS：團隊模型估計的標記點，看骨盆左右高低', EST, true]);
   const key: [string, string][] = [['身體', BODY], ...(checks || guides ? [['參考線', REF] as [string, string]] : []), ...(guides || pelvis ? [['估計位置', EST] as [string, string]] : []), ...(checks ? [['要注意', ALERT] as [string, string]] : [])];
-  return <details className="line-legend">
+  return <div className="line-legend-row"><details className="line-legend">
     <summary aria-label="標線說明"><span className="line-key">{key.map(([t, c]) => <span key={t}><i style={{ background: c }} />{t}</span>)}</span></summary>
     <ul>{items.map(([t, c, dashed]) => <li key={t}><span className="swatch"><i style={{ borderTopColor: c, borderTopStyle: dashed ? 'dashed' : 'solid' }} /></span>{t}</li>)}</ul>
     {side && checks && <p>「%」是和小腿長度相比。</p>}
-    {guides && <p>左上角的讀數是 Beta：畫面估計，僅供參考。{live && '光線不足或腿和背景分不開時，讀數會跳動。'}</p>}
-  </details>;
+    {guides && <p>線正常時不寫字，偏掉時才在那個部位旁邊寫出來。</p>}
+  </details>
+    {onNames && <button type="button" className="secondary small" aria-pressed={names} onClick={() => onNames(!names)}>{names ? '隱藏線名' : '標出線名'}</button>}
+    {guides && <p className="small muted">Beta 參考線是畫面估計，僅供參考。{live && '光線不足或腿和背景分不開時會跳動。'}</p>}
+  </div>;
 }

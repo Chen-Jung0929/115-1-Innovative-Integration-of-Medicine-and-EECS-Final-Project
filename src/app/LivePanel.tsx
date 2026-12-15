@@ -162,6 +162,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const [referenceLines, setReferenceLines] = useState(store.preferences.referenceLines);
   /** Extra squat reference lines on the live picture; off by default and not drawn into the recording. */
   const [moreGuides, setMoreGuides] = useState(store.preferences.moreGuides);
+  const [lineNames, setLineNames] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const engine = useRef<PoseEngine | null>(null);
@@ -642,7 +643,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           <video ref={video} playsInline muted aria-label="即時鏡頭畫面" />
           <Overlay sample={sample} width={size.width} height={size.height} side={side} muted={showReferenceLines} />
           {showReferenceLines && <BodyReferenceOverlay sample={sample} width={size.width} height={size.height} />}
-          {guideFrame && <GuideOverlay sample={sample} frame={guideFrame} width={size.width} height={size.height} mirrored={mirrored} />}
+          {guideFrame && <GuideOverlay sample={sample} frame={guideFrame} width={size.width} height={size.height} mirrored={mirrored} names={lineNames} bodyNames />}
           {live && measuring && startCue > 0 && <StartCue key={startCue} />}
           {markerSample && pelvisDrawing && <PelvisOverlay sample={markerSample} points={pelvisDrawing} width={size.width} height={size.height} mirrored={mirrored} />}
         </div>
@@ -653,7 +654,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {live && referenceLines && !markers.model && !markers.failed && <p role="status" className="small muted">載入團隊標線…</p>}
         {showReferenceLines && markers.model && sample?.tracking.accepted && !pelvisDrawing &&
           <p className="small muted">這一格無法估計骨盆標線</p>}
-        {(guideFrame || pelvisDrawing) && <LineLegend view={guideFrame?.view ?? pelvisDrawing?.kind} checks={false} guides={!!guideFrame && guideFrame.view !== 'oblique'} live pelvis={pelvisDrawing?.kind} />}
+        {(guideFrame || pelvisDrawing) && <LineLegend view={guideFrame?.view ?? pelvisDrawing?.kind} checks={false} guides={!!guideFrame && guideFrame.view !== 'oblique'} live pelvis={pelvisDrawing?.kind} names={lineNames} {...(guideFrame ? { onNames: setLineNames } : {})} />}
         {live && measuring && livePerf && <PerformanceDetails perf={livePerf} />}
       </div><div className="readout"><div className="group"><h3 className="group-title">
         2D 膝彎曲 · 站直約 0°
