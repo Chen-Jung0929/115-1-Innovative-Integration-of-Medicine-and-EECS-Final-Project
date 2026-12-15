@@ -9,7 +9,7 @@ import { referenceView } from './BodyReferenceOverlay';
 import { BODY, EST, REF, kneeWedge, overlayUnit } from './overlayStyle';
 import type { BoardEntry, Word, WordBoard } from './OverlayWords';
 import { ARM_POINTS } from '../tracking/armJump';
-import { GUIDE_POLICY, GUIDE_POLICY_LEAVING, type GuidePolicy, frontalComText, frontalGuides, frontalHandText, kneeText, trunkShankText, sideComText, sideGuides, sideHandText } from '../biomechanics/guides';
+import { GUIDE_POLICY, GUIDE_POLICY_LEAVING, GUIDE_POLICY_LINGER, type GuidePolicy, frontalComText, frontalGuides, frontalHandText, kneeText, trunkShankText, sideComText, sideGuides, sideHandText } from '../biomechanics/guides';
 import type { FrontalFrame } from '../motion/frontalTimeline';
 
 /** Same four colour meanings as the check lines (overlayStyle.ts). */
@@ -27,7 +27,8 @@ export function liveGuideFrame(sample: Sample, width: number, height: number): G
 }
 
 export interface GuideOptions { mirrored?: boolean; /** Also name every line and mark. */ names?: boolean; /** Also name the shoulder, hip and trunk lines (live camera, where no check lines name them). */ bodyNames?: boolean;
-  /** Word keys (`wordKey`) that have held long enough to be shown; leave out to show all. */ held?: ReadonlySet<string> | undefined }
+  /** Word keys (`wordKey`) that have held long enough to be shown; leave out to show all. */ held?: ReadonlySet<string> | undefined;
+  /** Only for the hold itself: judge by the leaving limits, without drawing a held remark on until the hold lets go. */ judging?: boolean }
 const NOTHING: BoardEntry = { words: [], marks: [] };
 /** The same remark whatever its number or size, so a changing value does not restart its hold. */
 export const wordKey = (text: string) => text.replace(/[\d略]+/g, '');
@@ -39,7 +40,7 @@ export const wordKey = (text: string) => text.replace(/[\d略]+/g, '');
  * Returns the words instead of drawing them (OverlayWords.tsx): only what is off, plus every name with `names`.
  * Mirrored preview: the lines are flipped here and not with CSS, so the words stay readable.
  */
-export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undefined, frame: GuideFrame | undefined, width: number, height: number, { mirrored = false, names = false, bodyNames = false, held }: GuideOptions = {}): BoardEntry {
+export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undefined, frame: GuideFrame | undefined, width: number, height: number, { mirrored = false, names = false, bodyNames = false, held, judging = false }: GuideOptions = {}): BoardEntry {
   ctx.clearRect(0, 0, width, height);
   if (!sample || !frame || !frame.tracked || !sample.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return NOTHING;
   const unit = overlayUnit(width);
@@ -71,9 +72,9 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
   const quiet = (ok: boolean, draw: () => void) => { ctx.globalAlpha = ok ? QUIET : 1; draw(); ctx.globalAlpha = 1; };
   const say = (text: string | null, name: string, at: Point, align: 'left' | 'right') => { const t = text ?? (names ? name : null); if (t) words.push({ text: t, at, align, level: text ? 'note' : 'name' }); };
   const at = (i: number): Point => ({ x: landmarks[i]!.x * width, y: landmarks[i]!.y * height });
-  /** The remark if it is past its limit and has held; one already shown may stay a little inside the limit. */
-  const steady = (say: (p: GuidePolicy) => string | null): string | null => {
-    const text = say(GUIDE_POLICY) ?? (held ? say(GUIDE_POLICY_LEAVING) : null);
+  /** The remark if it is past its limit and has held; one already shown stays until the hold lets go of it, so it never flashes. */
+  const steady = (say: (p: GuidePolicy) => string | null, now = true): string | null => {
+    const text = (now ? say(GUIDE_POLICY) : null) ?? (!held ? null : judging ? (now ? say(GUIDE_POLICY_LEAVING) : null) : say(GUIDE_POLICY_LINGER));
     return text && (!held || held.has(wordKey(text))) ? text : null;
   };
   const done = (): BoardEntry => {
@@ -100,13 +101,16 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     }
     // Shank direction through the hip, only low in the squat (same depth rule as the trunk–shank prompt).
     const low = lowSquat(lat, flexionProxy(lat.side === 'left' ? sample.left : sample.right));
-    if (g.parallel && low) {
-      const { from, to, diffDeg } = g.parallel, text = steady(p => trunkShankText(diffDeg, p));
+    const leaning = g.parallel && steady(p => trunkShankText(g.parallel!.diffDeg, p), low);
+    if (g.parallel && (low || leaning)) {
+      const { from, to } = g.parallel, text = leaning;
       quiet(!text, () => line(from, to, PARALLEL, unit * 1.1, [unit * 3, unit * 1.6]));
       say(text, '小腿方向', { x: to.x + g.forward * unit * 3, y: to.y - unit * 2 }, ahead);
     }
+    // Someone standing upright is in balance, so a centre of mass off the foot there only means badly placed foot points.
+    const flexed = flexionProxy(lat.side === 'left' ? sample.left : sample.right), squatting = flexed !== null && flexed >= GUIDE_POLICY.squatKneeFlexionDeg;
     if (g.com) {
-      const { point, alongFoot, overFeet } = g.com, text = steady(p => overFeet ? null : sideComText(alongFoot, p));
+      const { point, alongFoot, overFeet } = g.com, text = steady(p => overFeet && p !== GUIDE_POLICY_LINGER ? null : sideComText(alongFoot, p), squatting);
       if (text) line(point, { x: point.x, y: g.midFoot.y }, COM, unit * 0.9, [unit * 1.2, unit * 1.6]);
       comMark(point); marks.push(point);
       say(text, '重心', { x: point.x + g.forward * unit * 5, y: point.y }, ahead);
@@ -157,7 +161,7 @@ const NO_INK = new Proxy({}, { get: () => () => undefined, set: () => true }) as
 /** Feeds one sample to the hold: what is past its limit now, plus what is shown and not yet clearly back inside. */
 function holdStep(hold: ReturnType<typeof createWordHold>, sample: Sample, frame: GuideFrame, width: number, height: number) {
   // A red prompt replaces the knee remark on screen; for the hold the knee is still off.
-  const bare = { ...frame, cues: [] }, keys = (held?: ReadonlySet<string>) => drawGuides(NO_INK, sample, bare, width, height, { held }).words.map(w => wordKey(w.text));
+  const bare = { ...frame, cues: [] }, keys = (held?: ReadonlySet<string>) => drawGuides(NO_INK, sample, bare, width, height, held ? { held, judging: true } : {}).words.map(w => wordKey(w.text));
   return hold(sample.sourceTimeMs, shown => [...keys(), ...keys(shown)]);
 }
 /** Uploaded video: the remarks to show at each sample, by sample index. */

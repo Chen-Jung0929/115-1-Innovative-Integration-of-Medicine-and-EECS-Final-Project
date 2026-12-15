@@ -63,8 +63,10 @@ export function OverlayWords({ board, width, height }: { board: WordBoard; width
     const placed = placeWords(board.values(), t => ctx.measureText(t).width, width, height, unit);
     // All leader lines first, so none runs across a word.
     for (const p of placed) if (p.leader) {
-      const x = Math.max(p.x, Math.min(p.x + p.w, p.word.at.x)), y = Math.max(p.y, Math.min(p.y + p.h, p.word.at.y));
-      for (const [w, c] of [[unit * 0.9, 'rgba(0,0,0,.6)'], [unit * 0.4, 'rgba(255,255,255,.85)']] as const) { ctx.lineWidth = w; ctx.strokeStyle = c; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(p.word.at.x, p.word.at.y); ctx.stroke(); }
+      // A word moved to the other side of its part: end there instead of running through the part.
+      const { at, align } = p.word, ax = align === 'left' && p.x + p.w < at.x ? at.x - unit * 10 : align === 'right' && p.x > at.x ? at.x + unit * 10 : at.x;
+      const x = Math.max(p.x, Math.min(p.x + p.w, ax)), y = Math.max(p.y, Math.min(p.y + p.h, at.y));
+      for (const [w, c] of [[unit * 0.9, 'rgba(0,0,0,.6)'], [unit * 0.4, 'rgba(255,255,255,.85)']] as const) { ctx.lineWidth = w; ctx.strokeStyle = c; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ax, at.y); ctx.stroke(); }
     }
     for (const p of placed) tagAt(ctx, p.word.text, p, unit, p.word.level === 'alert');
   });

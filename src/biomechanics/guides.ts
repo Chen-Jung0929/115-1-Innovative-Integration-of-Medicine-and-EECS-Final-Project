@@ -38,13 +38,19 @@ export const GUIDE_POLICY = {
    * foreshortens the foot, so the centre of mass is called past the toes only beyond this fraction of the heel→toe-point length.
    */
   comPastToeFoot: 1.25,
+  /** Side view: the same room behind the heel point. Without it people simply standing were called behind their heels (review 2026-12-15). */
+  comBehindHeelFoot: 0.25,
   /** Side view: feet this many shank lengths apart front to back = split stance, so one foot alone says nothing about hands or balance. */
   splitStanceShank: 0.4,
 } as const;
 export type GuidePolicy = { [K in keyof typeof GUIDE_POLICY]: (typeof GUIDE_POLICY)[K] extends number ? number : string };
 /** A remark already on screen stays until the value is clearly back inside, so it does not blink around the limit. */
 export const GUIDE_POLICY_LEAVING: GuidePolicy = {
-  ...GUIDE_POLICY, handOverFootShank: 0.15, biasDeg: 8, kneeOffsetHipWidths: 0.16, handOverFootHipWidths: 0.2, comCentredHalfStance: 0.42, comPastToeFoot: 1.2,
+  ...GUIDE_POLICY, handOverFootShank: 0.15, biasDeg: 8, kneeOffsetHipWidths: 0.16, handOverFootHipWidths: 0.2, comCentredHalfStance: 0.42, comPastToeFoot: 1.2, comBehindHeelFoot: 0.2,
+};
+/** No limits, only the direction: what a remark still says while it is held for a moment after its value went back. */
+export const GUIDE_POLICY_LINGER: GuidePolicy = {
+  ...GUIDE_POLICY, handOverFootShank: 0, biasDeg: 0, kneeOffsetHipWidths: 0, handOverFootHipWidths: 0, comCentredHalfStance: 0, comPastToeFoot: 1, comBehindHeelFoot: 0,
 };
 
 /**
@@ -145,7 +151,7 @@ export function sideGuides(landmarks: readonly Landmark[], width: number, height
   if (c) {
     // Balance is over both feet: with one foot further forward, beyond the near toes is not yet off balance.
     const along = [heel, toe, ...(split ? [farHeel!, farToe!] : [])].map(q => (q.x - heel.x) * forward / footLen), alongFoot = (c.x - heel.x) * forward / footLen;
-    com = { point: c, alongFoot, overFeet: alongFoot >= Math.min(...along) && alongFoot <= Math.max(...along) + p.comPastToeFoot - 1 };
+    com = { point: c, alongFoot, overFeet: alongFoot >= Math.min(...along) - p.comBehindHeelFoot && alongFoot <= Math.max(...along) + p.comPastToeFoot - 1 };
   }
   return { forward, midFoot, heel, toe, hand, parallel, com, split };
 }
@@ -212,7 +218,7 @@ export function trunkShankText(diffDeg: number, p: GuidePolicy = GUIDE_POLICY): 
   return null;
 }
 export function sideComText(alongFoot: number, p: GuidePolicy = GUIDE_POLICY): string | null {
-  if (alongFoot < 0) return '重心在腳跟後面';
+  if (alongFoot < -p.comBehindHeelFoot) return '重心在腳跟後面';
   // The toe point is short of the toe tip, so only clearly beyond it counts.
   return alongFoot > p.comPastToeFoot ? '重心超過腳尖' : null;
 }

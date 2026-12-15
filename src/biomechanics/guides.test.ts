@@ -116,7 +116,8 @@ describe('side guides', () => {
     expect(two.com!.alongFoot).toBeGreaterThan(1.25); expect(two.com!.overFeet).toBe(true);
   });
   it('centre of mass position along the foot in words', () => {
-    expect(sideComText(-0.1)).toBe('重心在腳跟後面');
+    expect(sideComText(-0.3)).toBe('重心在腳跟後面');
+    expect(sideComText(-0.1)).toBeNull(); // people simply standing (review 2026-12-15)
     for (const ok of [0.1, 0.5, 0.9, 1.1]) expect(sideComText(ok)).toBeNull(); // toe point is short of the toe tip
     expect(sideComText(1.4)).toBe('重心超過腳尖');
     expect(sideGuides(side(30, null), 100, 100, 'left')!.com).not.toBeNull();

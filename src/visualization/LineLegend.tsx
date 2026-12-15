@@ -21,7 +21,7 @@ export function LineLegend({ view, checks = true, guides = false, live = false, 
   }
   if (guides) {
     items.push(['手腳對齊線：舉手時才出現', REF, true]);
-    if (side) items.push(['小腿方向：蹲得夠低時，和上身比較', REF, true]); else items.push([checks ? '色塊：膝蓋偏離腳尖線多少，紅色是偏太多' : '色塊：膝蓋偏離腳尖線多少', BODY, false]);
+    if (side) items.push(['小腿方向：蹲得夠低時，和上身比較', REF, true]); else items.push([checks ? '色塊：膝蓋偏離腳尖線多少，紅色是偏太多；小腿變紅是往內斜' : '色塊：膝蓋偏離腳尖線多少', BODY, false]);
     items.push(['十字準星（中間實心）：身體重心', EST, true]);
   }
   if (pelvis) items.push([pelvis === 'side' ? 'C7、PSIS、ASIS：團隊模型估計的標記點，看骨盆前後；手舉高擋住後頸時不顯示 C7' : '兩側 ASIS：團隊模型估計的標記點，看骨盆左右高低', EST, true]);

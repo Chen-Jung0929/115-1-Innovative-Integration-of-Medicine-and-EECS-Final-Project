@@ -78,4 +78,16 @@ describe('guide overlay', () => {
     const held = heldGuides(seq, 300, 400), has = (i: number) => [...held.get(i)!].some(t => t.includes('多前傾'));
     expect([0, 1, 2, 3, 4, 5].map(has)).toEqual([false, false, false, false, false, true]);
   });
+  it('a remark that was shown is drawn until the hold lets go', () => {
+    const near = pose(true); for (const i of [11, 12]) near[i] = v(0.492, 0.5); // trunk about 4° from the shank: inside every limit
+    const seq = [true, true, true, false, false, false, false].map((off, i) => { const s = { ...sample(off ? pose(true) : near), sampleIndex: i, sourceTimeMs: i * 100 } as Sample; return { sample: s, frame: liveGuideFrame(s, 300, 400) }; });
+    const held = heldGuides(seq, 300, 400), r = recorder();
+    const drawn = seq.map(({ sample, frame }, i) => drawGuides(r.ctx, sample, frame, 300, 400, { held: held.get(i) }).words.some(w => w.text.includes('上身多前傾')));
+    expect([...held.values()].map(h => h.size > 0)).toEqual([false, false, true, true, false, false, false]);
+    expect(drawn).toEqual([false, false, true, true, false, false, false]);
+  });
+  it('someone standing is never called off balance, whatever the foot points say', () => {
+    const p = pose(false); for (const i of [29, 30, 31, 32]) p[i] = v(p[i]!.x + 0.3, p[i]!.y);
+    expect(draw(p).texts.some(x => x.t.includes('重心'))).toBe(false);
+  });
 });
