@@ -99,6 +99,18 @@ export function levelWithHips(sample: Sample, asisL: Point, asisR: Point, width:
 }
 
 /**
+ * The near arm is raised overhead (upper arm more than 120° from the trunk), so the shoulder covers the back of the
+ * neck and nobody can check the C7 estimate against the picture: C7 is left out (ADR-155). An arm held straight
+ * forward (about 90°) keeps it.
+ */
+function armHidesNeck(sample: Sample, near: 'left' | 'right', width: number, height: number): boolean {
+  const [s, e, h] = (near === 'left' ? [11, 13, 23] : [12, 14, 24]).map(i => sample.landmarks[i]);
+  if (!s || !e || !h || e.visibility < 0.5) return false;
+  const ax = (e.x - s.x) * width, ay = (e.y - s.y) * height, bx = (h.x - s.x) * width, by = (h.y - s.y) * height;
+  return ax * bx + ay * by < -0.5 * Math.hypot(ax, ay) * Math.hypot(bx, by);
+}
+
+/**
  * Near-side ASIS, PSIS (and C7 when the point model ran) in video pixels for one frame. Preferred: the team's point
  * model (ADR-107, trained on mocap markers, ≈2–3 cm off in validation). Fallback: the enhancer points projected with
  * a per-frame world → image fit (ADR-103), e.g. while the model file loads or for older sessions without z/world.
@@ -118,7 +130,7 @@ export function pelvisPointsForFrame(sample: Sample, pelvis: PelvisWorld | undef
   if (p) {
     const asis = near === 'left' ? p.ASIS_L : p.ASIS_R;
     const psis = near === 'left' ? p.PSIS_L : p.PSIS_R;
-    if (inFrame(asis) && inFrame(psis)) return { kind: 'side', asis, psis, c7: inFrame(p.C7) ? p.C7 : null, source: 'student' };
+    if (inFrame(asis) && inFrame(psis)) return { kind: 'side', asis, psis, c7: inFrame(p.C7) && !armHidesNeck(sample, near, width, height) ? p.C7 : null, source: 'student' };
   }
   if (!pelvis || classifyView(sample.landmarks, width, height) !== 'side') return null;
   const A = fitWorldToImage(sample.landmarks, width, height);
@@ -182,9 +194,9 @@ export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points
   const unit = Math.max(2.5, width / 170);
   const leader = drawMarkerPair(ctx, asis, psis, c7, unit);
   ctx.font = `600 ${Math.round(unit * 4.2 * textScale)}px system-ui, sans-serif`; ctx.textBaseline = 'top';
-  // Label placement (ADR-105): keep clear of the side-view labels FrontalOverlay draws (700 weight, 5 units, middle
-  // baseline): trunk lean beside the hip–shoulder midpoint and knee-forward beside the knee, both on the side the person faces, shoulder-vs-line centred
-  // above the shoulder, 「腳尖線」 above the toe, baseline texts along the top edge; and of both pelvis circles.
+  // Label placement (ADR-105): keep clear of the side-view labels FrontalOverlay draws (600 weight, 5 units, middle
+  // baseline): trunk lean behind the hip–shoulder midpoint, knee-forward in front of the knee, shoulder-vs-line above the
+  // shoulder, baseline texts along the top edge; and of both pelvis circles.
   // Both labels are placed together: least overlap first, then closest to their own point, ASIS on the front side
   // and PSIS on the back side preferred, and never on top of each other. A short leader line marks a far label.
   const fontPx = Math.round(unit * 4.2 * textScale);
@@ -200,7 +212,7 @@ export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points
     const left = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
     busy.push({ x: left - unit, y: yMid - h / 2, w: w + unit * 2, h });
   };
-  if (H && S) valueBox('上身前傾 -00°', front > 0 ? Math.max(H.x, S.x) + unit * 4 : Math.min(H.x, S.x) - unit * 4, (H.y + S.y) / 2, front > 0 ? 'left' : 'right');
+  if (H && S) valueBox('上身前傾 -00°', front > 0 ? Math.min(H.x, S.x) - unit * 4 : Math.max(H.x, S.x) + unit * 4, (H.y + S.y) / 2, front > 0 ? 'right' : 'left'); // behind the trunk, as drawn
   if (K) valueBox('膝超過腳尖 000%', K.x + front * unit * 5, K.y, front > 0 ? 'left' : 'right');
   // Same spot as FrontalOverlay: run toward the front when C7 is drawn (`shoulderLabelForward`, ADR-107).
   if (S) { if (c7) { const w = ctx.measureText('肩在線前 000%').width; valueBox('肩在線前 000%', front > 0 ? Math.min(S.x + unit * 4, width - w - unit) : Math.max(S.x - unit * 4, w + unit), S.y - unit * 7, front > 0 ? 'left' : 'right'); } else valueBox('肩在線前 000%', S.x, S.y - unit * 7, 'center'); }
@@ -271,7 +283,7 @@ export function PelvisOverlay({ sample, points, width, height, mirrored = false 
 /**
  * Frontal clip (ADR-140): the left and right ASIS, the dashed line between them and one 「ASIS（估計）」 label beside each
  * point, on its outer side. PSIS and C7 are on the back and are not drawn from the front. The labels keep clear of the
- * joint dots, the hip-joint line and the 「肩線」/「髖關節連線」/「腳尖線」/「基準線」 texts FrontalOverlay draws.
+ * joint dots, the hip-joint line and the 「基準線」 text FrontalOverlay draws.
  */
 function drawFrontal(ctx: CanvasRenderingContext2D, sample: Sample, points: Extract<PelvisDrawing, { kind: 'frontal' }>, width: number, height: number, mirrored: boolean, suffix: string, textScale: number) {
   const display = (p: Point): Point => mirrored ? { x: width - p.x, y: p.y } : p;

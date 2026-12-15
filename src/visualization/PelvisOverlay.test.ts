@@ -64,6 +64,13 @@ describe('pelvis drawing by camera position (ADR-140)', () => {
     expect(d.kind).toBe('side');
     expect(d.c7).not.toBeNull();
   });
+  it('C7 is left out while the near arm is raised overhead and kept with the arm straight forward (ADR-155)', () => {
+    const withArm = (dx: number, dy: number) => [11, 12].reduce((l, i) => { l[i + 2] = { ...l[i + 2]!, x: l[i]!.x + dx / front.W, y: l[i]!.y + dy / front.H, visibility: .9 }; return l; }, front.landmarks.map(p => ({ ...p })));
+    const draw = (dx: number, dy: number) => pelvisPointsForFrame(makeSample({ landmarks: withArm(dx, dy) }), undefined, model, front.W, front.H, 'side')!;
+    expect(draw(0, -100).c7).toBeNull();
+    expect(draw(0, -100).kind).toBe('side'); // ASIS and PSIS stay
+    expect(draw(0, 100).c7).not.toBeNull();
+  });
   it('a frontal clip draws nothing while the point model is not loaded (no enhancer fallback from the front)', () => {
     const s = makeSample({ landmarks: front.landmarks });
     expect(pelvisPointsForFrame(s, undefined, undefined, front.W, front.H, 'frontal')).toBeNull();

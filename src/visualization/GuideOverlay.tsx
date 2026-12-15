@@ -10,7 +10,7 @@ import { ARM_POINTS } from '../tracking/armJump';
 import { frontalComText, frontalGuides, frontalHandText, GUIDE_POLICY, kneeText, trunkShankText, sideComText, sideGuides, sideHandText } from '../biomechanics/guides';
 import type { FrontalFrame } from '../motion/frontalTimeline';
 
-/** Colours picked apart from the check lines (yellow shoulder/hip, blue trunk, mint toe, red baseline). */
+/** Same four colour meanings as the check lines (overlayStyle.ts). */
 const HAND = REF, PARALLEL = REF, COM = EST, KNEE = BODY;
 const BOX_TITLE = 'Beta · 畫面估計，僅供參考';
 
@@ -57,13 +57,18 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     ctx.lineWidth = unit * 0.7; ctx.strokeStyle = COM; ctx.stroke();
     ctx.beginPath(); ctx.moveTo(p.x - r * 1.5, p.y); ctx.lineTo(p.x + r * 1.5, p.y); ctx.moveTo(p.x, p.y - r * 1.5); ctx.lineTo(p.x, p.y + r * 1.5);
     ctx.lineWidth = unit * 0.5; ctx.stroke();
+    // Filled centre: tells it from the open ASIS/PSIS circles when they overlap.
+    ctx.fillStyle = COM; ctx.beginPath(); ctx.arc(p.x, p.y, unit * 1.1, 0, 2 * Math.PI); ctx.fill();
   };
   const arrow = (a: Point, b: Point, color: string) => {
     const dir = Math.sign(b.x - a.x) || 1;
-    // Keep the arrow visible when the offset is only a few pixels.
-    const start = Math.abs(b.x - a.x) < unit * 5 ? { x: b.x - dir * unit * 5, y: a.y } : a;
-    line(start, b, color, unit * 0.9);
-    ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x - dir * unit * 2.8, b.y - unit * 1.8); ctx.lineTo(b.x - dir * unit * 2.8, b.y + unit * 1.8); ctx.closePath(); ctx.fill();
+    // The check lines draw a white dot on the knee above this layer: stop short of it so the head stays visible,
+    // and keep a minimum length when the offset is only a few pixels.
+    const tip = { x: b.x - dir * unit * 3, y: b.y }, neck = tip.x - dir * unit * 3.2;
+    const tail = { x: dir * (tip.x - a.x) < unit * 7 ? tip.x - dir * unit * 7 : a.x, y: a.y };
+    line(tail, { x: neck, y: b.y }, color, unit * 1.1);
+    ctx.beginPath(); ctx.moveTo(tip.x, tip.y); ctx.lineTo(neck, b.y - unit * 2.5); ctx.lineTo(neck, b.y + unit * 2.5); ctx.closePath();
+    ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.lineWidth = unit; ctx.lineJoin = 'round'; ctx.stroke(); ctx.fillStyle = color; ctx.fill();
   };
   const box = () => {
     ctx.restore();

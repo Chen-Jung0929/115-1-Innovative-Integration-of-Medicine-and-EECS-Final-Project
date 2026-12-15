@@ -44,6 +44,8 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
       return [{ x: c.x + dx, y: c.y + dy }, { x: c.x - dx, y: c.y - dy }];
     };
     const n = frame.neutral;
+    /** Prompted lines are wider as well as red, so a warning does not rest on colour alone. */
+    const wide = (part: BodyPart, base = 1) => unit * base * (hot.has(part) ? 2 : 1);
     /** Field report 2026-12-14: a toe hidden by a desk was still drawn. Hide its line and ask for the feet instead. */
     // Above the video's own control bar, which covers roughly the bottom 8 % while it is shown.
     const feetHint = () => label(FEET_HINT, { x: width / 2, y: height * 0.87 }, 'center');
@@ -55,7 +57,7 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
       const toeClear = footInView(sample.landmarks, lat.side);
       const T = toeClear ? toePoint : null;
       const kneeHot = hot.has('side-knee'), trunkHot = hot.has('side-trunk'), plumbHot = hot.has('side-plumb');
-      // Value labels go on the side the person faces (heel → toe), so they never run back across the hip (ADR-105).
+      // Knee and shoulder values go on the side the person faces (heel → toe), so they never run back across the hip (ADR-105).
       const front = T && E ? (Math.sign(T.x - E.x) || 1) : 1;
       // Side baseline: locked vertical through the near MediaPipe ankle point, a stand-in for the lateral malleolus (~2 cm anterior in a true side view), drawn first so the body lines sit on top.
       const sb = frame.sideBaseline;
@@ -84,7 +86,8 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
         const len = Math.hypot(S.x - H.x, S.y - H.y);
         line(H, { x: H.x, y: H.y - len }, REF, unit * 0.7, [unit * 2.5, unit * 2]);
         line(H, S, trunkHot ? ALERT : BODY, unit * 1.2);
-        if (lat.trunkLean.valid) label(`上身前傾 ${Math.round(lat.trunkLean.value)}°`, { x: front > 0 ? Math.max(H.x, S.x) + unit * 4 : Math.min(H.x, S.x) - unit * 4, y: (H.y + S.y) / 2 }, front > 0 ? 'left' : 'right', trunkHot);
+        // Behind the trunk: in front of it the shank direction line ran into the value, so it read as that line's angle.
+        if (lat.trunkLean.valid) label(`上身前傾 ${Math.round(lat.trunkLean.value)}°`, { x: front > 0 ? Math.min(H.x, S.x) - unit * 4 : Math.max(H.x, S.x) + unit * 4, y: (H.y + S.y) / 2 }, front > 0 ? 'right' : 'left', trunkHot);
       }
       if (A && K) line(A, K, BODY, unit * 0.9);
       if (K && lat.kneeForward.valid && toeClear) {
@@ -113,10 +116,10 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
         const [q1, q2] = tilted(f.hipMid, n.pelvisTilt, half(f.lh, f.rh), f.leftDir); line(q1, q2, REF, unit * 0.7, [unit * 2.5, unit * 2]);
       }
       const [s1, s2] = tilted(f.shoulderMid, Math.atan2(f.ls.y - f.rs.y, Math.abs(f.ls.x - f.rs.x)) * 180 / Math.PI, half(f.ls, f.rs), f.leftDir);
-      line(s1, s2, hot.has('shoulder') ? ALERT : BODY, unit);
+      line(s1, s2, hot.has('shoulder') ? ALERT : BODY, wide('shoulder'));
       const [p1, p2] = tilted(f.hipMid, Math.atan2(f.lh.y - f.rh.y, Math.abs(f.lh.x - f.rh.x)) * 180 / Math.PI, half(f.lh, f.rh), f.leftDir);
-      line(p1, p2, hot.has('pelvis') ? ALERT : BODY, unit);
-      line(f.hipMid, f.shoulderMid, hot.has('trunk') ? ALERT : BODY, unit);
+      line(p1, p2, hot.has('pelvis') ? ALERT : BODY, wide('pelvis'));
+      line(f.hipMid, f.shoulderMid, hot.has('trunk') ? ALERT : BODY, wide('trunk'));
       dot(f.shoulderMid, BODY); // left–right stand-in for 胸骨上緣 (height not verified; ~1–4 cm below sternum markers in mocap)
       dot(f.hipMid, BODY); // left–right stand-in for 恥骨聯合 (height not verified)
     }
@@ -127,7 +130,7 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
     for (const [toe, knee, part, foot] of [[L.leftToe, L.leftKnee, 'knee-left', 'left'], [L.rightToe, L.rightKnee, 'knee-right', 'right']] as const) {
       const t = clear[foot] ? pt(toe) : null, k = pt(knee);
       const c = hot.has(part) ? ALERT : REF;
-      if (t && k) line({ x: t.x, y: t.y }, { x: t.x, y: k.y - unit * 10 }, c, unit * 0.8, [unit * 2, unit * 1.6]);
+      if (t && k) line({ x: t.x, y: t.y }, { x: t.x, y: k.y - unit * 10 }, c, wide(part, 0.8), [unit * 2.5, unit * 2.5]);
       if (k) dot(k, hot.has(part) ? ALERT : '#fff', unit * 2);
       if (t) dot(t, BODY);
     }
