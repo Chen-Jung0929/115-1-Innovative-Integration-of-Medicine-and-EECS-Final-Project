@@ -6,6 +6,7 @@ import {TRACKING_POLICY as POLICY} from './policy';
 import {kneeObservation} from '../biomechanics/jointQuality';
 import {kneeAngle} from '../biomechanics/knee';
 import {createJointQuality} from './jointQuality';
+import {createArmJumpGuard} from './armJump';
 export const IDENTITY_POLICY='controlled-single-bounded-recovery-v8-steady-restart';
 /**
  * restart-after-still-standing-v1 (ADR-088, controlled single-person mode, uploaded video only: the live
@@ -139,6 +140,7 @@ export function createFullFrameIdentity(width:number,height:number,options:{crop
  let feetRef:readonly Landmark[]|null=null,chainBroken=false,teleportPending=false;
  const controlled=options.controlledSingle===true&&!options.crop;
  const joints=createJointQuality(width,height,options.jointConfirmations??2,options.jointMaxGapMs);
+ const arms=createArmJumpGuard(width,height);
  return {requireManual(reason:string){state='MANUAL_REVIEW_REQUIRED';manualReason=reason;neverRecover=true;noRestart=true;},observe(candidates:readonly Landmark[][],time:number,reference:Roi){
   let decision=previous?associateByContinuity(candidates,previous.body,(time-previous.time)/1000,width,height):selectInitialSubject(candidates,reference,width,height);
   if((options.crop||controlled)&&candidates.length>1)decision={selectedIndex:null,proposedIndex:null,reason:'ambiguous-candidates'};
@@ -294,7 +296,8 @@ export function createFullFrameIdentity(width:number,height:number,options:{crop
   if(accepted){steady=null;previous={body:body!,time};lastGood={points,time};feetRef=points;chainBroken=false;state='TRACKING';returns=0;planted=null;}
   if(reasons.includes('temporal-torso-jump-or-scale-change'))continuity='discontinuous';
   const jointQuality=joints.observe(points,time,accepted,options.crop?reference:undefined);
-  const tracking:TrackingQuality={...(recovery?{recovery}:{}),state,accepted,identity:accepted?'consistent-unverified':!candidates.length?'target-lost':'identity-uncertain',landmarkConfidence:qc.landmarkConfidence,plausibility:qc.plausibility,continuity,reasons:[...new Set(reasons)],joints:jointQuality};
+  const arm=arms.observe(points,time,accepted);
+  const tracking:TrackingQuality={...(recovery?{recovery}:{}),state,accepted,identity:accepted?'consistent-unverified':!candidates.length?'target-lost':'identity-uncertain',landmarkConfidence:qc.landmarkConfidence,plausibility:qc.plausibility,continuity,reasons:[...new Set(reasons)],joints:jointQuality,...(arm.left||arm.right?{armJump:arm}:{})};
   decision={...decision,selectedIndex:accepted?decision.selectedIndex:null};
   return {decision,tracking,landmarks:points};
  }};

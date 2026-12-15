@@ -29,6 +29,8 @@ export interface TrackingQuality {
   recovery?:{kind:'controlled-single-temporal';confirmations:number;required:number;elapsedMs:number};
   // accepted describes torso/subject consistency only; joint gates are independent.
   joints?: {left:JointQuality;right:JointQuality};
+  /** ADR-151: this frame's elbow/wrist of that side jumped (not drawn, no arm readings). Raw landmarks unchanged. */
+  armJump?: {left:boolean;right:boolean};
   state:TrackingState;
   accepted: boolean;
   identity: 'consistent-unverified' | 'identity-uncertain' | 'target-lost';
