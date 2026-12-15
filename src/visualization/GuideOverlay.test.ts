@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Landmark, Sample } from '../domain/analysis';
-import { drawGuides, liveGuideFrame } from './GuideOverlay';
+import { drawGuides, heldGuides, liveGuideFrame } from './GuideOverlay';
 
 const v = (x: number, y: number, visibility = 1): Landmark => ({ x, y, visibility });
 
@@ -16,23 +16,23 @@ function pose(deep: boolean): Landmark[] {
 }
 const sample = (landmarks: Landmark[]) => ({ landmarks, sourceTimeMs: 0, tracking: { accepted: true }, left: { valid: false }, right: { valid: false } }) as unknown as Sample;
 
-/** Records each text with the x-flip in force, every line with its on-screen x, and the save/restore depth. */
+/** Records every line with its on-screen x, and the save/restore depth. */
 function recorder() {
-  const texts: { t: string; flipped: boolean }[] = [], xs: number[] = [], stack: { f: number; o: number }[] = [];
+  const xs: number[] = [], stack: { f: number; o: number }[] = [];
   let m = { f: 1, o: 0 };
   const own: Record<string, unknown> = {
     save: () => stack.push(m), restore: () => { m = stack.pop()!; },
     translate: (x: number) => { m = { f: m.f, o: m.o + m.f * x }; }, scale: (x: number) => { m = { f: m.f * x, o: m.o }; },
-    fillText: (t: string) => texts.push({ t, flipped: m.f < 0 }), moveTo: (x: number) => xs.push(m.o + m.f * x),
+    moveTo: (x: number) => xs.push(m.o + m.f * x),
     measureText: (t: string) => ({ width: t.length * 5 }),
   };
   const ctx = new Proxy(own, { get: (o, k) => k in o ? o[k as string] : () => undefined, set: () => true }) as unknown as CanvasRenderingContext2D;
-  return { ctx, texts, xs, depth: () => stack.length };
+  return { ctx, xs, depth: () => stack.length };
 }
 const draw = (landmarks: Landmark[], mirrored = false) => {
   const r = recorder(), s = sample(landmarks);
-  drawGuides(r.ctx, s, liveGuideFrame(s, 300, 400), 300, 400, mirrored);
-  return r;
+  const entry = drawGuides(r.ctx, s, liveGuideFrame(s, 300, 400), 300, 400, { mirrored });
+  return { ...r, texts: entry.words.map(w => ({ t: w.text, x: w.at.x, align: w.align })) };
 };
 
 describe('guide overlay', () => {
@@ -44,25 +44,26 @@ describe('guide overlay', () => {
     expect(draw(pose(false)).texts.some(x => x.t.includes('多前傾'))).toBe(false);
     expect(draw(pose(true)).texts.some(x => x.t.includes('多前傾'))).toBe(true);
   });
-  it('mirrored: lines are flipped, words are not, and the canvas state is restored', () => {
+  it('mirrored: lines and word places are flipped (the letters are drawn later, unflipped), and the canvas state is restored', () => {
     const a = draw(pose(true)), b = draw(pose(true), true);
     expect(a.xs.length).toBeGreaterThan(0);
     expect(b.xs).toHaveLength(a.xs.length);
     b.xs.forEach((x, i) => expect(x).toBeCloseTo(300 - a.xs[i]!, 6));
-    expect(b.texts.length).toBeGreaterThan(0); expect(b.texts.some(x => x.flipped)).toBe(false);
+    expect(b.texts.length).toBeGreaterThan(0);
+    b.texts.forEach((w, i) => { expect(w.x).toBeCloseTo(300 - a.texts[i]!.x, 6); expect(w.align).not.toBe(a.texts[i]!.align); });
     expect([a.depth(), b.depth()]).toEqual([0, 0]);
   });
   it('feet held while the raw heel and toe swap (ADR-152): the words follow the drawn points, not the raw leans', () => {
     const raw = pose(true); [raw[29], raw[31]] = [raw[31]!, raw[29]!]; [raw[30], raw[32]] = [raw[32]!, raw[30]!];
     const r = recorder();
-    drawGuides(r.ctx, sample(pose(true)), liveGuideFrame(sample(raw), 300, 400), 300, 400);
+    const { words } = drawGuides(r.ctx, sample(pose(true)), liveGuideFrame(sample(raw), 300, 400), 300, 400);
     const said = (t: { t: string }[]) => t.map(x => x.t).filter(x => x.includes('多前傾'));
-    expect(said(r.texts)).toEqual(said(draw(pose(true)).texts));
-    expect(said(r.texts)).toHaveLength(1);
+    expect(said(words.map(w => ({ t: w.text })))).toEqual(said(draw(pose(true)).texts));
+    expect(words.filter(w => w.text.includes('多前傾'))).toHaveLength(1);
   });
   it('a raised arm that jumped (ADR-151) gives no hand line and does not move the centre of mass', () => {
     const p = pose(true); for (const i of [13, 14, 15, 16]) p[i] = v(0.7, 0.2);
-    const run = (armJump?: { left: boolean; right: boolean }) => { const r = recorder(), s = sample(p); if (armJump) s.tracking = { ...s.tracking, armJump } as typeof s.tracking; drawGuides(r.ctx, s, liveGuideFrame(s, 300, 400), 300, 400); return r.texts.map(x => x.t); };
+    const run = (armJump?: { left: boolean; right: boolean }) => { const r = recorder(), s = sample(p); if (armJump) s.tracking = { ...s.tracking, armJump } as typeof s.tracking; return drawGuides(r.ctx, s, liveGuideFrame(s, 300, 400), 300, 400).words.map(w => w.text); };
     expect(run().some(t => t.includes('手'))).toBe(true);
     const off = run({ left: true, right: true });
     expect(off.some(t => t.includes('手'))).toBe(false); expect(off.some(t => t.includes('重心'))).toBe(false);
@@ -71,5 +72,10 @@ describe('guide overlay', () => {
     const p = pose(true); [p[29], p[31]] = [p[31]!, p[29]!]; [p[30], p[32]] = [p[32]!, p[30]!];
     const r = draw(p, true);
     expect(r.texts).toHaveLength(0); expect(r.xs).toHaveLength(0); expect(r.depth()).toBe(0);
+  });
+  it('a remark needs 200 ms before it is shown, so one noisy sample does not flash', () => {
+    const seq = [false, true, false, true, true, true].map((deep, i) => { const s = { ...sample(pose(deep)), sampleIndex: i, sourceTimeMs: i * 100 } as Sample; return { sample: s, frame: liveGuideFrame(s, 300, 400) }; });
+    const held = heldGuides(seq, 300, 400), has = (i: number) => [...held.get(i)!].some(t => t.includes('多前傾'));
+    expect([0, 1, 2, 3, 4, 5].map(has)).toEqual([false, false, false, false, false, true]);
   });
 });

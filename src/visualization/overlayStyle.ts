@@ -30,39 +30,17 @@ export function useTextScale(ref: RefObject<HTMLCanvasElement | null>): number {
   return scale;
 }
 
-export function pill(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, fill: string) {
+function pill(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, fill: string) {
   ctx.fillStyle = fill; ctx.beginPath();
   if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h);
   ctx.fill();
 }
 
-/** White text on a dark rounded plate (red plate = alert), vertically centred on `at.y` and kept inside the frame. */
-export function tag(ctx: CanvasRenderingContext2D, text: string, at: Point, width: number, align: 'left' | 'right' | 'center' = 'left', alert = false, textScale = 1) {
-  const unit = overlayUnit(width) * textScale, pad = unit * 1.5, h = unit * 7;
+/** White text on a dark rounded plate (red plate = alert). */
+export function tagAt(ctx: CanvasRenderingContext2D, text: string, box: { x: number; y: number; w: number; h: number }, unit: number, alert: boolean) {
   ctx.font = tagFont(unit); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  const w = ctx.measureText(text).width + pad * 2;
-  const want = align === 'left' ? at.x : align === 'right' ? at.x - w : at.x - w / 2;
-  const x = Math.max(unit, Math.min(width - w - unit, want));
-  pill(ctx, x, at.y - h / 2, w, h, unit * 2, alert ? 'rgba(200,30,22,.92)' : 'rgba(0,0,0,.66)');
-  ctx.fillStyle = '#fff'; ctx.fillText(text, x + pad, at.y + unit * 0.2);
-}
-
-/** A word beside the part it is about. `alert`: past a limit. */
-export interface Word { text: string; at: Point; align: 'left' | 'right'; alert?: boolean }
-
-/** Draws the words, moving one up when it would cover an earlier one. `mirrored`: flips the places, never the letters. */
-export function drawWords(ctx: CanvasRenderingContext2D, words: readonly Word[], width: number, textScale = 1, mirrored = false) {
-  const unit = overlayUnit(width) * textScale, h = unit * 7.6, used: { x: number; y: number; w: number }[] = [];
-  for (const word of words) {
-    const right = (word.align === 'right') !== mirrored;
-    ctx.font = tagFont(unit);
-    const w = ctx.measureText(word.text).width + unit * 3, x = mirrored ? width - word.at.x : word.at.x;
-    const left = Math.max(unit, Math.min(width - w - unit, right ? x - w : x));
-    let y = Math.max(h / 2, word.at.y);
-    for (let i = 0; i < words.length; i++) { const hit = used.find(u => left < u.x + u.w && u.x < left + w && Math.abs(u.y - y) < h); if (!hit) break; y = hit.y >= h * 1.5 ? hit.y - h : hit.y + h; }
-    used.push({ x: left, y, w });
-    tag(ctx, word.text, { x, y }, width, right ? 'right' : 'left', word.alert ?? false, textScale);
-  }
+  pill(ctx, box.x, box.y, box.w, box.h, unit * 2, alert ? 'rgba(200,30,22,.92)' : 'rgba(0,0,0,.66)');
+  ctx.fillStyle = '#fff'; ctx.fillText(text, box.x + unit * 1.5, box.y + box.h / 2 + unit * 0.2);
 }
 
 /** How far the knee is off its toe line, as a filled wedge from the toe to the knee: the size of the fault is the size of the shape. */

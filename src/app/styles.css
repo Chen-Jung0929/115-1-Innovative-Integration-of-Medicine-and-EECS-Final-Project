@@ -209,6 +209,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .line-legend-row > .switch { padding: 4px 0; }
 .line-legend-row > .line-legend { margin: 0; }
 .line-legend-row > p { grid-column: 1 / -1; margin: 2px 0 0; }
+@media (max-width: 600px) { .line-legend-row:has(> .line-legend[open]) { grid-template-columns: 1fr; } }
 .line-key { display: inline-flex; flex-wrap: wrap; gap: 4px 16px; }
 .line-key > span { display: inline-flex; align-items: center; gap: 6px; }
 .line-key i { width: 11px; height: 11px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }

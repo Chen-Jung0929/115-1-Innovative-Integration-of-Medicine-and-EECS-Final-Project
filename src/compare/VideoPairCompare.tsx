@@ -17,6 +17,7 @@ import { AnalysisProgress } from '../app/AnalysisProgress';
 import type { LiveKeep } from '../app/LivePanel';
 import { durationLabel } from '../app/analysisTiming';
 import { PairReviewWindow } from './PairReviewWindow';
+import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
 import { LineLegend } from '../visualization/LineLegend';
 import { frontalTimeline } from '../motion/frontalTimeline';
@@ -84,6 +85,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   const [speed, setSpeed] = useState<ReviewSpeed>(0.5);
   const [showLines, setShowLines] = useState(true);
   const [lineNames, setLineNames] = useState(false);
+  const [wordBoards] = useState<Pair<WordBoard>>(() => ({ before: new Map(), after: new Map() }));
   const [playing, setPlaying] = useState(false);
   const [seekError, setSeekError] = useState('');
   const [playbackError, setPlaybackError] = useState(false);
@@ -463,7 +465,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
               錄製{label[role]}
             </button>}
             {session && frame && <Overlay sample={sampleWithFootHold(frame.drawn ?? frame.sample, posture?.footHold)} width={width} height={height} side="both" muted={showLines && linesDrawn(posture)} />}
-            {session && frame && showLines && <FrontalOverlay sample={sampleWithFootHold(frame.drawn ?? frame.sample, posture?.footHold)} frame={posture} width={width} height={height} names={lineNames}/>}
+            {session && frame && showLines && <FrontalOverlay sample={sampleWithFootHold(frame.drawn ?? frame.sample, posture?.footHold)} frame={posture} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
+            {session && frame && showLines && <OverlayWords board={wordBoards[role]} width={width} height={height}/>}
           </div>
           {report && <p className="pair-frame-reading small"><span>{sideLabel[side]} 2D 內角</span>
             <output aria-label={label[role]+'目前取樣角度'} title={reviewedSample ? `來源取樣 ${(reviewedSample.sourceTimeMs / 1000).toFixed(3)} 秒` : undefined}>

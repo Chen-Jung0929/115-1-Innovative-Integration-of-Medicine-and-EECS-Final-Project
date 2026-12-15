@@ -8,7 +8,8 @@ import { deepEnough, type BodyPart } from '../motion/frontalCues';
 import { OBLIQUE_MIN_SHOULDER_RATIO, type FrontalFrame } from '../motion/frontalTimeline';
 import type { TrackingNotice } from '../app/plain';
 import { OBLIQUE_TIP } from '../app/shootingTips';
-import { ALERT, BODY, REF, REF_OLD, drawWords, kneeWedge, overlayUnit, tag, useTextScale, type Word } from './overlayStyle';
+import { ALERT, BODY, REF, REF_OLD, kneeWedge, overlayUnit } from './overlayStyle';
+import type { Word, WordBoard } from './OverlayWords';
 
 /** Locked baseline the feet have left (ADR-102): kept only as a faded old position until a new standing lock. */
 const OLD_LABEL = '舊基準線，等重新站直', WHOLE_VIDEO_AWAY = '腳不在基準線上';
@@ -17,17 +18,15 @@ const OLD_LABEL = '舊基準線，等重新站直', WHOLE_VIDEO_AWAY = '腳不�
  * Draws the handout p.5 landmarks, the locked heel-midpoint baseline and the frontal check lines on
  * top of the video. Drawing only: every number comes from motion/frontalTimeline.ts.
  */
-/**
- * `shoulderLabelForward` (ADR-107): when the point model draws C7, it sits just above and behind the shoulder, where the
- * centred 「肩在線前／後」 value would go, so the value starts at the shoulder and runs toward the front instead.
- */
-export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForward = false, names = false }: { sample: Sample | undefined; frame: FrontalFrame | undefined; width: number; height: number; shoulderLabelForward?: boolean; /** Also write what is fine: every line's name and value. Off: only what is past a limit, or needs the person to act. */ names?: boolean }) {
-  const ref = useRef<HTMLCanvasElement>(null), textScale = useTextScale(ref);
+export function FrontalOverlay({ sample, frame, width, height, board, names = false }: { sample: Sample | undefined; frame: FrontalFrame | undefined; width: number; height: number; board: WordBoard; /** Also write what is fine: every line's name and value. Off: only what is past a limit, or needs the person to act. */ names?: boolean }) {
+  const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d'); if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
+    const clearBoard = () => { board.delete('checks'); };
     if (!sample || !frame || !sample.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return;
-    const unit = overlayUnit(width);
+    const unit = overlayUnit(width), words: Word[] = [], marks: Point[] = [];
+    board.set('checks', { words, marks });
     const hot = new Set<BodyPart>(frame.cues.flatMap(c => c.parts));
     const pt = (i: number): Point | null => { const p = sourcePoint(sample.landmarks, i, width, height); return typeof p === 'string' ? null : p; };
     const line = (a: Point, b: Point, color: string, w = unit, dash: number[] = []) => {
@@ -36,8 +35,9 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
       ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = w + unit * 1.2; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
       ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.setLineDash([]);
     };
-    const dot = (p: Point, color: string, r = unit * 1.6) => { ctx.fillStyle = color; ctx.strokeStyle = '#101b1e'; ctx.lineWidth = unit * 0.5; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); };
-    const label = (text: string, at: Point, align: 'left' | 'right' | 'center' = 'left', alert = false) => tag(ctx, text, at, width, align, alert, textScale);
+    const dot = (p: Point, color: string, r = unit * 1.6) => { marks.push(p); ctx.fillStyle = color; ctx.strokeStyle = '#101b1e'; ctx.lineWidth = unit * 0.5; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); };
+    const label = (text: string, at: Point, align: Word['align'] = 'left', level: Word['level'] = 'name') => { words.push({ text, at, align, level }); };
+    const past = (alert: boolean) => alert ? 'alert' as const : 'name' as const;
     /** Line through `c` at `tiltDeg` (+ = person's left side lower), half-length `half`. */
     const tilted = (c: Point, tiltDeg: number, half: number, leftDir: number): [Point, Point] => {
       const r = tiltDeg * Math.PI / 180, dx = Math.cos(r) * half * leftDir, dy = Math.sin(r) * half;
@@ -48,7 +48,7 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
     const wide = (part: BodyPart, base = 1) => unit * base * (hot.has(part) ? 2 : 1);
     /** Field report 2026-12-14: a toe hidden by a desk was still drawn. Hide its line and ask for the feet instead. */
     // Above the video's own control bar, which covers roughly the bottom 8 % while it is shown.
-    const feetHint = () => label(FEET_HINT, { x: width / 2, y: height * 0.87 }, 'center');
+    const feetHint = () => label(FEET_HINT, { x: width / 2, y: height * 0.87 }, 'center', 'note');
 
     // Side view (handout p.12): toe plumb line, trunk vs vertical, values next to the body.
     if (frame.view === 'side' && frame.lateral) {
@@ -63,7 +63,7 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
       const sb = frame.sideBaseline;
       if (sb.state === 'locked' && frame.sideFootAway) {
         line({ x: sb.x, y: 0 }, { x: sb.x, y: Math.min(height, sb.heelY + unit * 8) }, REF_OLD, unit * 0.9, [unit * 3, unit * 2.5]);
-        label(frame.sideCalibration === 'whole-video' ? WHOLE_VIDEO_AWAY : OLD_LABEL, { x: sb.x + unit * 2, y: unit * 6 });
+        label(frame.sideCalibration === 'whole-video' ? WHOLE_VIDEO_AWAY : OLD_LABEL, { x: sb.x + unit * 2, y: unit * 6 }, 'left', 'note');
       } else if (sb.state === 'locked') {
         const bc = plumbHot ? ALERT : REF;
         // Prompted: thicker as well as red, so it does not rest on colour alone.
@@ -75,11 +75,7 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
         if (S && sh?.valid) {
           line({ x: sb.x, y: S.y }, S, bc, unit * 0.7, [unit * 1.5, unit * 1.5]);
           const shText = `肩${sh.value >= 0 ? '在線前' : '在線後'} ${Math.round(Math.abs(sh.value) * 100)}%`;
-          if (!names && !plumbHot) { /* fine: the dashed line alone */ }
-          else if (shoulderLabelForward) {
-            // Start a little in front of the shoulder (clear of the C7 circle), kept inside the frame.
-            label(shText, { x: S.x + front * unit * 4, y: S.y - unit * 7 }, front > 0 ? 'left' : 'right', plumbHot);
-          } else label(shText, { x: S.x, y: S.y - unit * 7 }, 'center', plumbHot);
+          if (names || plumbHot) label(shText, { x: S.x + front * unit * 4, y: S.y - unit * 7 }, front > 0 ? 'left' : 'right', past(plumbHot));
         }
       }
       if (T && K) line({ x: T.x, y: T.y }, { x: T.x, y: K.y - unit * 14 }, kneeHot ? ALERT : REF, unit, [unit * 2.5, unit * 1.8]);
@@ -88,37 +84,35 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
         line(H, { x: H.x, y: H.y - len }, REF, unit * 0.7, [unit * 2.5, unit * 2]);
         line(H, S, trunkHot ? ALERT : BODY, unit * 1.2);
         // Behind the trunk: in front of it the shank direction line ran into the value, so it read as that line's angle.
-        if (lat.trunkLean.valid && (names || trunkHot)) label(`上身前傾 ${Math.round(lat.trunkLean.value)}°`, { x: front > 0 ? Math.min(H.x, S.x) - unit * 4 : Math.max(H.x, S.x) + unit * 4, y: (H.y + S.y) / 2 }, front > 0 ? 'right' : 'left', trunkHot);
+        if (lat.trunkLean.valid && (names || trunkHot)) label(`上身前傾 ${Math.round(lat.trunkLean.value)}°`, { x: front > 0 ? Math.min(H.x, S.x) - unit * 4 : Math.max(H.x, S.x) + unit * 4, y: (H.y + S.y) / 2 }, front > 0 ? 'right' : 'left', past(trunkHot));
       }
       if (A && K) line(A, K, BODY, unit * 0.9);
       if (names) {
-        const back = front > 0 ? 'right' as const : 'left' as const, ahead = front > 0 ? 'left' as const : 'right' as const, words: Word[] = [];
-        if (H && S) words.push({ text: '垂直線', at: { x: H.x - front * unit * 3, y: H.y - Math.hypot(S.x - H.x, S.y - H.y) - unit * 2 }, align: back });
-        if (A && K) words.push({ text: '小腿', at: { x: (A.x + K.x) / 2 - front * unit * 5, y: (A.y + K.y) / 2 }, align: back });
-        if (T) words.push({ text: '腳尖線', at: { x: T.x + front * unit * 4, y: T.y - unit * 10 }, align: ahead });
-        drawWords(ctx, words, width, textScale);
+        const back = front > 0 ? 'right' as const : 'left' as const, ahead = front > 0 ? 'left' as const : 'right' as const;
+        if (H && S) label('垂直線', { x: H.x - front * unit * 3, y: H.y - Math.hypot(S.x - H.x, S.y - H.y) - unit * 2 }, back);
+        if (A && K) label('小腿', { x: (A.x + K.x) / 2 - front * unit * 5, y: (A.y + K.y) / 2 }, back);
+        if (T) label('腳尖線', { x: T.x + front * unit * 4, y: T.y - unit * 10 }, ahead);
       }
       if (K && lat.kneeForward.valid && toeClear && (names || kneeHot)) {
         const v = lat.kneeForward.value;
-        label(v > 0 ? `膝超過腳尖 ${Math.round(v * 100)}%` : '膝在腳尖後方', { x: K.x + front * unit * 5, y: K.y }, front > 0 ? 'left' : 'right', kneeHot);
+        label(v > 0 ? `膝超過腳尖 ${Math.round(v * 100)}%` : '膝在腳尖後方', { x: K.x + front * unit * 5, y: K.y }, front > 0 ? 'left' : 'right', past(kneeHot));
       }
       for (const q of [S, H, A, E]) if (q) dot(q, '#fff', unit * 1.6);
       if (K) dot(K, kneeHot ? ALERT : BODY, unit * 2.2);
       if (T) dot(T, BODY);
       if (!toeClear) feetHint();
-      return;
+      return clearBoard;
     }
     const f = frame.approximate ? frontalFrame(sample.landmarks, width, height, OBLIQUE_MIN_SHOULDER_RATIO) : frontalFrame(sample.landmarks, width, height);
     // Every remaining line is a FRONTAL check: in an oblique view draw nothing (the prompt box asks for a frontal/side recording).
-    if (frame.view !== 'frontal' || typeof f === 'string') return;
+    if (frame.view !== 'frontal' || typeof f === 'string') return clearBoard;
     // Vertical baseline, locked at the standing calibration.
     const b = frame.baseline;
-    if (b.state === 'locked' && frame.footAway) { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, REF_OLD, unit * 1, [unit * 3, unit * 2.5]); label(OLD_LABEL, { x: b.x + unit * 2, y: unit * 6 }); }
+    if (b.state === 'locked' && frame.footAway) { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, REF_OLD, unit * 1, [unit * 3, unit * 2.5]); label(OLD_LABEL, { x: b.x + unit * 2, y: unit * 6 }, 'left', 'note'); }
     else if (b.state === 'locked') { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, REF, unit * 1.2); if (names) label('基準線', { x: b.x + unit * 2, y: unit * 6 }); }
 
     /** Beside its line: what is off (red) when prompted, else the line's name when asked for. */
-    const words: Word[] = [];
-    const say = (cue: string | undefined, name: string, at: Point, align: 'left' | 'right') => { const text = cue ?? (names ? name : null); if (text) words.push({ text, at, align, alert: !!cue }); };
+    const say = (cue: string | undefined, name: string, at: Point, align: 'left' | 'right') => { const text = cue ?? (names ? name : null); if (text) label(text, at, align, past(!!cue)); };
     const cue = (id: string) => frame.cues.some(c => c.id === id);
     if (typeof f !== 'string') {
       const half = (a: Point, c: Point) => Math.hypot(a.x - c.x, a.y - c.y) / 2 * 1.6;
@@ -145,16 +139,22 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
     const feetOk = feetInView(sample.landmarks, width, height).ok;
     for (const [toe, knee, part, foot] of [[L.leftToe, L.leftKnee, 'knee-left', 'left'], [L.rightToe, L.rightKnee, 'knee-right', 'right']] as const) {
       const t = clear[foot] ? pt(toe) : null, k = pt(knee);
-      const c = hot.has(part) ? ALERT : REF;
-      const out = Math.sign((pt(foot === 'left' ? L.leftHip : L.rightHip)?.x ?? 0) - (pt(foot === 'left' ? L.rightHip : L.leftHip)?.x ?? 0)) || 1;
-      if (t && k) {
-        if (hot.has(part)) kneeWedge(ctx, t, k, unit, ALERT);
-        const edge = out > 0 ? Math.max(t.x, k.x) : Math.min(t.x, k.x), align = out > 0 ? 'left' as const : 'right' as const;
-        if (hot.has(part)) words.push({ text: `${foot === 'left' ? '左' : '右'}膝往內`, at: { x: edge + out * unit * 5, y: k.y }, align, alert: true });
-        // One name is enough for the pair of toe lines.
-        if (names && out > 0) words.push({ text: '腳尖線', at: { x: t.x + unit * 3, y: t.y - unit * 10 }, align: 'left' });
+      // The knee prompt has two causes (ADR-098): knee inside the toe line, or only the shin leaning in. Mark the one that fired.
+      const kneeCue = frame.cues.find(q => q.id === part), shinOnly = !!kneeCue?.source, offLine = !!kneeCue && !shinOnly;
+      const c = offLine ? ALERT : REF, name = foot === 'left' ? '左' : '右';
+      const out = Math.sign((pt(foot === 'left' ? L.leftHip : L.rightHip)?.x ?? 0) - (pt(foot === 'left' ? L.rightHip : L.leftHip)?.x ?? 0)) || 1, align = out > 0 ? 'left' as const : 'right' as const;
+      const ankle = pt(foot === 'left' ? 27 : 28);
+      if (k && shinOnly && ankle) {
+        line(ankle, { x: ankle.x, y: k.y }, REF, unit * 0.7, [unit * 2.5, unit * 2]);
+        line(ankle, k, ALERT, unit * 2);
+        label(`${name}小腿往內斜`, { x: Math[out > 0 ? 'max' : 'min'](ankle.x, k.x) + out * unit * 5, y: (ankle.y + k.y) / 2 }, align, 'alert');
       }
-      if (t && k) line({ x: t.x, y: t.y }, { x: t.x, y: k.y - unit * 10 }, c, wide(part, 0.8), [unit * 2.5, unit * 2.5]);
+      if (t && k) {
+        if (offLine) { kneeWedge(ctx, t, k, unit, ALERT); label(`${name}膝往內`, { x: Math[out > 0 ? 'max' : 'min'](t.x, k.x) + out * unit * 5, y: k.y }, align, 'alert'); }
+        // One name is enough for the pair of toe lines.
+        if (names && out > 0) label('腳尖線', { x: t.x + unit * 3, y: t.y - unit * 10 });
+      }
+      if (t && k) line({ x: t.x, y: t.y }, { x: t.x, y: k.y - unit * 10 }, c, unit * (offLine ? 1.6 : 0.8), [unit * 2.5, unit * 2.5]);
       if (k) dot(k, hot.has(part) ? ALERT : '#fff', unit * 2);
       if (t) dot(t, BODY);
     }
@@ -165,9 +165,9 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
     for (const i of [L.leftEar, L.rightEar, L.nose]) { const p = pt(i); if (p) dot(p, '#fff', unit * 1.1); }
     const h = headPoint(sample.landmarks, width, height);
     if (typeof h !== 'string') dot(h, hot.has('head') ? ALERT : '#fff', unit * 2.2);
-    if (cue('head') && typeof h !== 'string') words.push({ text: '頭偏離中線', at: { x: h.x + unit * 5, y: h.y }, align: 'left', alert: true });
-    drawWords(ctx, words, width, textScale);
-  }, [sample, frame, width, height, shoulderLabelForward, textScale, names]);
+    if (cue('head') && typeof h !== 'string') label('頭偏離中線', { x: h.x + unit * 5, y: h.y }, 'left', 'alert');
+    return clearBoard;
+  }, [sample, frame, width, height, board, names]);
   return <canvas ref={ref} width={width} height={height} className="frontal-layer" aria-label="姿勢檢查疊圖：點位、基準線與檢查線" />;
 }
 

@@ -20,6 +20,8 @@ export const GUIDE_POLICY = {
   handOverFootShank: 0.2,
   /** Side view: trunk–tibia angle beyond this many degrees either way = hip or knee bias (Straub & Powers 2024). */
   biasDeg: 10,
+  /** Side view: a larger trunk–shank difference than this comes from badly tracked legs, not from a squat. */
+  implausibleDiffDeg: 60,
   /** Frontal: knee offset from the toe line shown once it reaches this many hip widths. 0.1 named offsets nobody could see on the picture (user report 2026-12-15). */
   kneeOffsetHipWidths: 0.2,
   /** Frontal: from here on the offset is named without 「略」 (same 0.45 as the knee-inward prompt, CUE_POLICY.kneeToeHipWidths). */
@@ -39,6 +41,11 @@ export const GUIDE_POLICY = {
   /** Side view: feet this many shank lengths apart front to back = split stance, so one foot alone says nothing about hands or balance. */
   splitStanceShank: 0.4,
 } as const;
+export type GuidePolicy = { [K in keyof typeof GUIDE_POLICY]: (typeof GUIDE_POLICY)[K] extends number ? number : string };
+/** A remark already on screen stays until the value is clearly back inside, so it does not blink around the limit. */
+export const GUIDE_POLICY_LEAVING: GuidePolicy = {
+  ...GUIDE_POLICY, handOverFootShank: 0.15, biasDeg: 8, kneeOffsetHipWidths: 0.16, handOverFootHipWidths: 0.2, comCentredHalfStance: 0.42, comPastToeFoot: 1.2,
+};
 
 /**
  * Segment masses and centre-of-mass positions (fraction from the proximal point), Dempster via Winter
@@ -109,7 +116,7 @@ export interface SideGuides {
 }
 
 /** Side-view guide geometry for the near side; null when the near leg or foot is not reliable. */
-export function sideGuides(landmarks: readonly Landmark[], width: number, height: number, side: 'left' | 'right', p: typeof GUIDE_POLICY = GUIDE_POLICY): SideGuides | null {
+export function sideGuides(landmarks: readonly Landmark[], width: number, height: number, side: 'left' | 'right', p: GuidePolicy = GUIDE_POLICY): SideGuides | null {
   const n = NEAR[side], g = (i: number) => pt(landmarks, i, width, height);
   const S = g(n.shoulder), H = g(n.hip), K = g(n.knee), A = g(n.ankle), heel = g(n.heel), toe = g(n.toe);
   if (!K || !A || !heel || !toe) return null;
@@ -158,7 +165,7 @@ export interface FrontalGuides {
  * prompts use. Seen from the front the 2D hip–knee–ankle angle stays near straight until the squat is deep, so it is
  * not used to decide "squatting".
  */
-export function frontalGuides(landmarks: readonly Landmark[], width: number, height: number, kneeFlexionDeg: { left: number | null; right: number | null }, p: typeof GUIDE_POLICY = GUIDE_POLICY): FrontalGuides | null {
+export function frontalGuides(landmarks: readonly Landmark[], width: number, height: number, kneeFlexionDeg: { left: number | null; right: number | null }, p: GuidePolicy = GUIDE_POLICY): FrontalGuides | null {
   const g = (i: number) => pt(landmarks, i, width, height);
   const lh = g(23), rh = g(24);
   if (!lh || !rh || Math.abs(lh.x - rh.x) < 4) return null;
@@ -188,7 +195,7 @@ export function frontalGuides(landmarks: readonly Landmark[], width: number, hei
  * Plain-language labels (shown on the video beside the part they are about). Only what is off gets words: every
  * function returns null when there is nothing to point out, and the quiet line alone says "fine".
  */
-export function sideHandText(offset: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string | null {
+export function sideHandText(offset: number, p: GuidePolicy = GUIDE_POLICY): string | null {
   if (Math.abs(offset) <= p.handOverFootShank) return null;
   return offset > 0 ? '手往前掉' : '手偏後';
 }
@@ -197,27 +204,28 @@ export function sideHandText(offset: number, p: typeof GUIDE_POLICY = GUIDE_POLI
  * Straub & Powers 2024 (IJSPT 19(4):490–501) read more than 10° either way as a hip- or knee-extensor bias, and within
  * 10° as neutral. Our angle is a 2D image estimate, so the bias is an inference, not a measured load.
  */
-export function trunkShankText(diffDeg: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string | null {
+export function trunkShankText(diffDeg: number, p: GuidePolicy = GUIDE_POLICY): string | null {
   const d = Math.round(diffDeg);
+  if (Math.abs(d) > p.implausibleDiffDeg) return null;
   if (d > p.biasDeg) return `上身多前傾 ${d}°：偏髖出力`;
   if (d < -p.biasDeg) return `小腿多前傾 ${-d}°：偏膝出力`;
   return null;
 }
-export function sideComText(alongFoot: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string | null {
+export function sideComText(alongFoot: number, p: GuidePolicy = GUIDE_POLICY): string | null {
   if (alongFoot < 0) return '重心在腳跟後面';
   // The toe point is short of the toe tip, so only clearly beyond it counts.
   return alongFoot > p.comPastToeFoot ? '重心超過腳尖' : null;
 }
-export function frontalComText(towardLeft: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string | null {
+export function frontalComText(towardLeft: number, p: GuidePolicy = GUIDE_POLICY): string | null {
   if (Math.abs(towardLeft) <= p.comCentredHalfStance) return null;
   return towardLeft > 0 ? '重心偏左腳' : '重心偏右腳';
 }
 /** One raised hand against its own foot line (+ = outside). */
-export function frontalHandText(side: 'left' | 'right', out: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string | null {
+export function frontalHandText(side: 'left' | 'right', out: number, p: GuidePolicy = GUIDE_POLICY): string | null {
   if (Math.abs(out) <= p.handOverFootHipWidths) return null;
   return `${side === 'left' ? '左' : '右'}手偏${out > 0 ? '外' : '內'}`;
 }
-export function kneeText(side: 'left' | 'right', inward: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string | null {
+export function kneeText(side: 'left' | 'right', inward: number, p: GuidePolicy = GUIDE_POLICY): string | null {
   const size = Math.abs(inward);
   if (size < p.kneeOffsetHipWidths) return null;
   return `${side === 'left' ? '左' : '右'}膝${size < p.kneeClearHipWidths ? '略' : ''}往${inward > 0 ? '內' : '外'}`;

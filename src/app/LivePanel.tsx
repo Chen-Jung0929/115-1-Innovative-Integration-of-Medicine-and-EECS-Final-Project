@@ -18,7 +18,8 @@ import { clinicalFlexion } from '../biomechanics/clinicalFlexion';
 import { downloadFile, toCsv } from '../export/csv';
 import { Overlay } from '../visualization/Overlay';
 import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
-import { GuideOverlay, liveGuideFrame } from '../visualization/GuideOverlay';
+import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
+import { GuideOverlay, liveGuideFrame, useHeldGuides } from '../visualization/GuideOverlay';
 import { LineLegend } from '../visualization/LineLegend';
 import { PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
 import { createLiveOverlayFrames, createRecordingLayer, type LiveOverlayFrame, type RecordingStyle } from '../visualization/recordingLayer';
@@ -163,6 +164,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   /** Extra squat reference lines on the live picture; off by default and not drawn into the recording. */
   const [moreGuides, setMoreGuides] = useState(store.preferences.moreGuides);
   const [lineNames, setLineNames] = useState(false);
+  const [wordBoard] = useState<WordBoard>(() => new Map());
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const engine = useRef<PoseEngine | null>(null);
@@ -537,6 +539,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   }, [live]);
   const showReferenceLines = live && measuring && referenceLines;
   const guideFrame = useMemo(() => showReferenceLines && moreGuides && sample ? liveGuideFrame(sample, size.width, size.height) : undefined, [showReferenceLines, moreGuides, sample, size.width, size.height]);
+  const guideHeld = useHeldGuides(sample, guideFrame, size.width, size.height);
   const markerSample = showReferenceLines && frame?.pelvisView ? frame.sample : undefined;
   const pelvisDrawing = useMemo(() => markerSample ? pelvisPointsForFrame(markerSample, undefined, markers.model, size.width, size.height, frame?.pelvisView) : null,
     [markerSample, frame?.pelvisView, markers.model, size.width, size.height]);
@@ -643,9 +646,10 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           <video ref={video} playsInline muted aria-label="即時鏡頭畫面" />
           <Overlay sample={sample} width={size.width} height={size.height} side={side} muted={showReferenceLines} />
           {showReferenceLines && <BodyReferenceOverlay sample={sample} width={size.width} height={size.height} />}
-          {guideFrame && <GuideOverlay sample={sample} frame={guideFrame} width={size.width} height={size.height} mirrored={mirrored} names={lineNames} bodyNames />}
+          {guideFrame && <GuideOverlay sample={sample} frame={guideFrame} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} bodyNames held={guideHeld} />}
           {live && measuring && startCue > 0 && <StartCue key={startCue} />}
-          {markerSample && pelvisDrawing && <PelvisOverlay sample={markerSample} points={pelvisDrawing} width={size.width} height={size.height} mirrored={mirrored} labels={lineNames} />}
+          {markerSample && pelvisDrawing && <PelvisOverlay sample={markerSample} points={pelvisDrawing} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} />}
+          {showReferenceLines && <OverlayWords board={wordBoard} width={size.width} height={size.height} />}
         </div>
         {live && referenceLines && markers.failed && <div className="actions">
           <span role="status" className="small">團隊標線載入失敗</span>

@@ -42,8 +42,9 @@ import { frontalTimeline, occludedSide, type BaselineSource, type ViewChoice } f
 import { defaultChartMetric, flexionSource } from '../motion/primaryAngle';
 import { cardAlt, cardValue, HIP_NOTE, KNEE_NOTE, signedDeg, SOURCE_SUFFIX, ViewSourceNote } from './flexionDisplay';
 import { flexion3D } from '../biomechanics/lift3d';
+import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { FrontalOverlay, FrontalCuePanel, linesDrawn } from '../visualization/FrontalOverlay';
-import { GuideOverlay } from '../visualization/GuideOverlay';
+import { GuideOverlay, heldGuides } from '../visualization/GuideOverlay';
 import { LineLegend } from '../visualization/LineLegend';
 import { CUE_POLICY } from '../motion/frontalCues';
 import { createLiveKeep, LivePanel } from './LivePanel';
@@ -122,6 +123,7 @@ export function App() {
   /** Extra therapist reference lines (尚未驗證): hand–foot, trunk vs shank, knee in/out, centre of mass. */
   const [moreGuides,setMoreGuides]=useState(true);
   const [lineNames,setLineNames]=useState(false);
+  const [wordBoard]=useState<WordBoard>(()=>new Map());
   const squatChecks = activity === 'squat';
   const showSquatLines = squatChecks && frontalView;
   const visibleChartMetric = squatChecks || chartMetric === 'knee3d' ? chartMetric : 'knee';
@@ -278,6 +280,11 @@ export function App() {
   const pose3d = poses3d && session && sample ? (held ? poseAt(session.samples, poses3d, timeMs, held, smoothMaxGapMs(hz)) : poses3d.get(sample.sampleIndex)) : undefined;
   const frontal = useMemo(() => session && info ? frontalTimeline(session.samples, info.width, info.height, baselineSource, obliqueRef, viewChoice, angleModelVariant(session.metadata.model) !== 'heavy') : [], [session, info, baselineSource, obliqueRef, viewChoice]);
   const frontalFrame = sample ? frontal.find(f => f.sampleIndex === sample.sampleIndex) : undefined;
+  const guideHold = useMemo(() => {
+    if (!moreGuides || !session || !info) return null;
+    const frames = new Map(frontal.map(f => [f.sampleIndex, f]));
+    return heldGuides(session.samples.flatMap(s => { const frame = frames.get(s.sampleIndex); return frame ? [{ sample: sampleWithFootHold(s, frame.footHold) ?? s, frame }] : []; }), info.width, info.height);
+  }, [moreGuides, session, info, frontal]);
   // ADR-152: side view, held near-foot points for drawing only (numbers other than knee-past-toe use the raw sample).
   const drawnFeet = sampleWithFootHold(drawn, frontalFrame?.footHold);
   /** ADR-113: whole-clip view decides whether the big knee/hip number is 2D (side) or the 3D skeleton (frontal/oblique). */
@@ -475,10 +482,11 @@ export function App() {
               onError={() => { if (info) { setError(`影片播放解碼失敗：${DECODE_HELP}`); setSession(null); } }} />
             <Overlay sample={drawnFeet} width={sourceWidth} height={sourceHeight} side={side} diagnostic={workspace?.diagnostic ?? false} muted={showReferenceLines} />
             {/* Beta guides sit under the check lines, so no guide line crosses a value on the picture. */}
-            {showReferenceLines && useSquatOverlay && moreGuides && <GuideOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} names={lineNames} />}
-            {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} shoulderLabelForward={!!pelvisDrawing?.c7} names={lineNames} />}
+            {showReferenceLines && useSquatOverlay && moreGuides && <GuideOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} held={sample && guideHold?.get(sample.sampleIndex)} />}
+            {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
             {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} width={sourceWidth} height={sourceHeight} />}
-            {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} labels={lineNames} />}
+            {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
+            {showReferenceLines && <OverlayWords board={wordBoard} width={sourceWidth} height={sourceHeight} />}
             {workspace?.overlay}
           </div>}
         </VideoReview>
