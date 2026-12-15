@@ -91,21 +91,22 @@ function side(trunkLeanDeg: number, wristX: number | null): Landmark[] {
 
 describe('side guides', () => {
   it('trunk vs shank: the line follows the shank from the hip, the words give the difference without a verdict', () => {
-    const g = sideGuides(side(50, null), 100, 100, 'left', 50, 30)!.parallel!;
+    const g = sideGuides(side(50, null), 100, 100, 'left')!.parallel!;
     expect((g.to.x - g.from.x) / (g.from.y - g.to.y)).toBeCloseTo(Math.tan(30 * Math.PI / 180), 6);
+    expect(g.diffDeg).toBeCloseTo(20, 6);
     expect(trunkShankText(g.diffDeg)).toBe('上身比小腿多前傾 20°：偏髖部出力');
     expect(trunkShankText(-36)).toBe('小腿比上身多前傾 36°：偏膝蓋出力');
     for (const d of [10, 3, 0, -3, -10]) expect(trunkShankText(d)).toBe(`上身和小腿差 ${Math.abs(d)}°：髖膝出力差不多`);
   });
   it('heel and toe points swapped (foot pointing away from the bent knee): no side guides', () => {
     const p = side(50, null); [p[29], p[31]] = [p[31]!, p[29]!];
-    expect(sideGuides(p, 100, 100, 'left', -50, -30)).toBeNull();
+    expect(sideGuides(p, 100, 100, 'left')).toBeNull();
   });
   it('hand ahead of the mid-foot line = hands falling forward; over it = aligned; not raised = none', () => {
-    expect(sideGuides(side(30, null), 100, 100, 'left', 30, 30)!.hand).toBeNull();
+    expect(sideGuides(side(30, null), 100, 100, 'left')!.hand).toBeNull();
     const midFootX = (0.47 + 0.58) / 2;
-    expect(sideHandText(sideGuides(side(30, midFootX), 100, 100, 'left', 30, 30)!.hand!.offset)).toBe('手在腳的正上方');
-    expect(sideHandText(sideGuides(side(30, midFootX + 0.15), 100, 100, 'left', 30, 30)!.hand!.offset)).toBe('手往前掉（在腳的前方）');
+    expect(sideHandText(sideGuides(side(30, midFootX), 100, 100, 'left')!.hand!.offset)).toBe('手在腳的正上方');
+    expect(sideHandText(sideGuides(side(30, midFootX + 0.15), 100, 100, 'left')!.hand!.offset)).toBe('手往前掉（在腳的前方）');
   });
   it('centre of mass position along the foot in words', () => {
     expect(sideComText(-0.1)).toBe('重心在腳跟後面');
@@ -113,6 +114,6 @@ describe('side guides', () => {
     expect(sideComText(0.9)).toBe('重心在前腳掌');
     expect(sideComText(1.1)).toBe('重心約在腳尖'); // toe point is short of the toe tip
     expect(sideComText(1.4)).toBe('重心超過腳尖');
-    expect(sideGuides(side(30, null), 100, 100, 'left', 30, 30)!.com).not.toBeNull();
+    expect(sideGuides(side(30, null), 100, 100, 'left')!.com).not.toBeNull();
   });
 });

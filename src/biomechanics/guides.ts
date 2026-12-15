@@ -96,14 +96,14 @@ export interface SideGuides {
   toe: Point;
   /** Near wrist and how far it is in front of the mid-foot line (shank lengths, + = toward the toes); null when the arm is not raised or not visible. */
   hand: { wrist: Point; offset: number } | null;
-  /** Shank direction drawn through the hip, as long as the trunk, to compare with the trunk; null when a lean is not available. */
+  /** Shank direction drawn through the hip, as long as the trunk, to compare with the trunk; null when the hip or shoulder is not available. */
   parallel: { from: Point; to: Point; diffDeg: number } | null;
   /** Centre of mass and where it falls along the near foot (0 = heel, 1 = MediaPipe toe point, which sits near the base of the toes); null when unavailable. */
   com: { point: Point; alongFoot: number } | null;
 }
 
 /** Side-view guide geometry for the near side; null when the near leg or foot is not reliable. */
-export function sideGuides(landmarks: readonly Landmark[], width: number, height: number, side: 'left' | 'right', trunkLeanDeg: number | null, shankLeanDeg: number | null, p: typeof GUIDE_POLICY = GUIDE_POLICY): SideGuides | null {
+export function sideGuides(landmarks: readonly Landmark[], width: number, height: number, side: 'left' | 'right', p: typeof GUIDE_POLICY = GUIDE_POLICY): SideGuides | null {
   const n = NEAR[side], g = (i: number) => pt(landmarks, i, width, height);
   const S = g(n.shoulder), H = g(n.hip), K = g(n.knee), A = g(n.ankle), heel = g(n.heel), toe = g(n.toe);
   if (!K || !A || !heel || !toe) return null;
@@ -119,9 +119,11 @@ export function sideGuides(landmarks: readonly Landmark[], width: number, height
   const raised = !!wrist && !!S && S.y - wrist.y > p.armsRaisedShank * shank;
   const hand = raised && wrist ? { wrist, offset: (wrist.x - midFoot.x) * forward / shank } : null;
   let parallel: SideGuides['parallel'] = null;
-  if (H && S && trunkLeanDeg !== null && shankLeanDeg !== null) {
+  if (H && S) {
+    // Both leans from the very points drawn (the feet may be held, ADR-152), so words and lines can never disagree.
+    const lean = (low: Point, high: Point) => Math.atan2((high.x - low.x) * forward, low.y - high.y) * 180 / Math.PI;
     const len = Math.hypot(S.x - H.x, S.y - H.y), ux = (K.x - A.x) / shank, uy = (K.y - A.y) / shank;
-    parallel = { from: H, to: { x: H.x + ux * len, y: H.y + uy * len }, diffDeg: trunkLeanDeg - shankLeanDeg };
+    parallel = { from: H, to: { x: H.x + ux * len, y: H.y + uy * len }, diffDeg: lean(H, S) - lean(A, K) };
   }
   const c = centreOfMass(landmarks, width, height);
   const com = c ? { point: c, alongFoot: (c.x - heel.x) * forward / footLen } : null;

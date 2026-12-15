@@ -52,6 +52,21 @@ describe('guide overlay', () => {
     expect(b.texts.length).toBeGreaterThan(1); expect(b.texts.some(x => x.flipped)).toBe(false);
     expect([a.depth(), b.depth()]).toEqual([0, 0]);
   });
+  it('feet held while the raw heel and toe swap (ADR-152): the words follow the drawn points, not the raw leans', () => {
+    const raw = pose(true); [raw[29], raw[31]] = [raw[31]!, raw[29]!]; [raw[30], raw[32]] = [raw[32]!, raw[30]!];
+    const r = recorder();
+    drawGuides(r.ctx, sample(pose(true)), liveGuideFrame(sample(raw), 300, 400), 300, 400);
+    const said = (t: { t: string }[]) => t.map(x => x.t).filter(x => x.includes('小腿'));
+    expect(said(r.texts)).toEqual(said(draw(pose(true)).texts));
+    expect(said(r.texts)).toHaveLength(1);
+  });
+  it('a raised arm that jumped (ADR-151) gives no hand line and does not move the centre of mass', () => {
+    const p = pose(true); for (const i of [13, 14, 15, 16]) p[i] = v(0.7, 0.2);
+    const run = (armJump?: { left: boolean; right: boolean }) => { const r = recorder(), s = sample(p); if (armJump) s.tracking = { ...s.tracking, armJump } as typeof s.tracking; drawGuides(r.ctx, s, liveGuideFrame(s, 300, 400), 300, 400); return r.texts.map(x => x.t); };
+    expect(run().some(t => t.includes('手'))).toBe(true);
+    const off = run({ left: true, right: true });
+    expect(off.some(t => t.includes('手'))).toBe(false); expect(off.some(t => t.includes('重心'))).toBe(false);
+  });
   it('swapped heel and toe points: nothing is drawn, state still restored', () => {
     const p = pose(true); [p[29], p[31]] = [p[31]!, p[29]!]; [p[30], p[32]] = [p[32]!, p[30]!];
     const r = draw(p, true);

@@ -5,6 +5,7 @@ import { lowSquat } from '../motion/frontalCues';
 import { footInView } from '../biomechanics/feet';
 import { measureLateral } from '../biomechanics/lateral';
 import { referenceView } from './BodyReferenceOverlay';
+import { ARM_POINTS } from '../tracking/armJump';
 import { frontalComText, frontalGuides, frontalHandText, GUIDE_POLICY, kneeText, trunkShankText, sideComText, sideGuides, sideHandText } from '../biomechanics/guides';
 import type { FrontalFrame } from '../motion/frontalTimeline';
 
@@ -33,6 +34,9 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
   ctx.clearRect(0, 0, width, height);
   if (!sample || !frame || !frame.tracked || !sample.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return;
   const unit = Math.max(2.5, width / 170);
+  // ADR-151: an arm that jumped this frame is not drawn, so it must not feed the hand line or the centre of mass either.
+  const jumped = new Set<number>([...(sample.tracking.armJump?.left ? ARM_POINTS.left : []), ...(sample.tracking.armJump?.right ? ARM_POINTS.right : [])]);
+  const landmarks = jumped.size ? sample.landmarks.map((p, i) => jumped.has(i) ? { ...p, visibility: 0 } : p) : sample.landmarks;
   ctx.save();
   if (mirrored) { ctx.translate(width, 0); ctx.scale(-1, 1); }
   const lines: [string, string][] = [];
@@ -84,8 +88,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
 
   if (frame.view === 'side' && frame.lateral) {
     const lat = frame.lateral;
-    const trunk = lat.trunkLean.valid ? lat.trunkLean.value : null;
-    const g = sideGuides(sample.landmarks, width, height, lat.side, trunk, lat.tibiaLean.valid ? lat.tibiaLean.value : null);
+    const g = sideGuides(landmarks, width, height, lat.side);
     // Same rule as the toe line: no foot-based line on guessed foot points.
     if (!g || !footInView(sample.landmarks, lat.side)) { ctx.restore(); return; }
     // Hand–foot line: vertical through the middle of the foot, up to above the hand.
@@ -111,7 +114,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     return;
   }
   if (frame.view !== 'frontal' || frame.approximate) { ctx.restore(); return; }
-  const g0 = frontalGuides(sample.landmarks, width, height, { left: flexionProxy(sample.left), right: flexionProxy(sample.right) });
+  const g0 = frontalGuides(landmarks, width, height, { left: flexionProxy(sample.left), right: flexionProxy(sample.right) });
   if (!g0) { ctx.restore(); return; }
   // Same rule as the toe lines: a foot hidden or cut off gets no foot-based line (and no centre-of-mass estimate).
   const clear = { left: footInView(sample.landmarks, 'left'), right: footInView(sample.landmarks, 'right') };
