@@ -99,8 +99,7 @@ export function lateralCues(m: LateralMetrics, nearKneeFlexionDeg: number | null
   const bent = nearKneeFlexionDeg !== null && nearKneeFlexionDeg >= p.kneeMinFlexionDeg;
   if (m.trunkLean.valid && m.trunkLean.value > p.trunkForwardDeg) cues.push({ id: 'trunk-forward', page: 12, text: '上身前傾太多', parts: ['side-trunk'] });
   // ADR-098: at the bottom of the squat, the upper body should stay roughly parallel to the shin.
-  const bottom = deepEnough(m, p) || (nearKneeFlexionDeg !== null && nearKneeFlexionDeg >= p.trunkTibiaMinKneeFlexionDeg);
-  if (bottom && m.trunkLean.valid && m.tibiaLean.valid && m.trunkLean.value - m.tibiaLean.value > p.trunkTibiaMarginDeg)
+  if (lowSquat(m, nearKneeFlexionDeg, p) && m.trunkLean.valid && m.tibiaLean.valid && m.trunkLean.value - m.tibiaLean.value > p.trunkTibiaMarginDeg)
     cues.push({ id: 'trunk-tibia', page: 12, source: 'literature-soma-2025', text: '上身比小腿更往前倒（上身應與小腿大致平行）', parts: ['side-trunk'] });
   // Shoulder far in front of the ankle baseline = upper body too far forward (merged with the lean for display: mergeSideCues).
   if (bent && plumb && plumb.shoulder.valid && plumb.shoulder.value > p.sideShoulderForwardShank) cues.push({ id: 'side-forward', page: 12, text: '肩膀比腳踝線前面很多（上身太往前）', parts: ['side-plumb'] });
@@ -127,6 +126,11 @@ export function mergeSideCues(cues: readonly Cue[]): Cue[] {
 /** ADR-098: full squat depth (hip lower than the knee) in a side view; information only, never a warning. */
 export function deepEnough(m: LateralMetrics | null, p: typeof CUE_POLICY = CUE_POLICY): boolean {
   return !!m && m.hipDepth.valid && m.hipDepth.value > p.hipBelowKneeShank;
+}
+
+/** Low enough in the squat to compare trunk and shank (hip below knee, or knee bent enough). A depth threshold, not the detected lowest point. */
+export function lowSquat(m: LateralMetrics, nearKneeFlexionDeg: number | null, p: typeof CUE_POLICY = CUE_POLICY): boolean {
+  return deepEnough(m, p) || (nearKneeFlexionDeg !== null && nearKneeFlexionDeg >= p.trunkTibiaMinKneeFlexionDeg);
 }
 
 /**

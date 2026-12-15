@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Landmark } from '../domain/analysis';
-import { centreOfMass, frontalComText, frontalGuides, frontalHandText, kneeText, parallelText, sideComText, sideGuides, sideHandText } from './guides';
+import { centreOfMass, frontalComText, frontalGuides, frontalHandText, kneeText, trunkShankText, sideComText, sideGuides, sideHandText } from './guides';
 
 const v = (x: number, y: number, visibility = 1): Landmark => ({ x, y, visibility });
 
@@ -90,19 +90,16 @@ function side(trunkLeanDeg: number, wristX: number | null): Landmark[] {
 }
 
 describe('side guides', () => {
-  it('trunk vs shank: parallel when both lean the same', () => {
-    const g = sideGuides(side(30, null), 100, 100, 'left', 30, 30)!;
-    expect(parallelText(g.parallel!.diffDeg)).toBe('上身與小腿平行');
-    // The comparison line starts at the hip and follows the shank direction.
-    expect((g.parallel!.to.x - g.parallel!.from.x) / (g.parallel!.from.y - g.parallel!.to.y)).toBeCloseTo(Math.tan(30 * Math.PI / 180), 6);
-    expect(parallelText(sideGuides(side(50, null), 100, 100, 'left', 50, 30)!.parallel!.diffDeg)).toBe('上身比小腿多前傾 20°');
+  it('trunk vs shank: the line follows the shank from the hip, the words give the difference without a verdict', () => {
+    const g = sideGuides(side(50, null), 100, 100, 'left', 50, 30)!.parallel!;
+    expect((g.to.x - g.from.x) / (g.from.y - g.to.y)).toBeCloseTo(Math.tan(30 * Math.PI / 180), 6);
+    expect(trunkShankText(g.diffDeg)).toBe('上身比小腿多前傾 20°：偏髖部出力');
+    expect(trunkShankText(-36)).toBe('小腿比上身多前傾 36°：偏膝蓋出力');
+    for (const d of [10, 3, 0, -3, -10]) expect(trunkShankText(d)).toBe(`上身和小腿差 ${Math.abs(d)}°：髖膝出力差不多`);
   });
-  it('a trunk leaning back is named as such, not as "straighter than the shank"', () => {
-    expect(parallelText(-38, -10)).toBe('上身往後仰（沒有跟小腿平行）');
-    expect(parallelText(-20, 10)).toBe('上身沒有比小腿前傾（比小腿直 20°）'); // parallel or more upright is fine
-  });
-  it('no trunk–shank line while standing (shank upright)', () => {
-    expect(sideGuides(side(0, null), 100, 100, 'left', 0, 2)!.parallel).toBeNull();
+  it('heel and toe points swapped (foot pointing away from the bent knee): no side guides', () => {
+    const p = side(50, null); [p[29], p[31]] = [p[31]!, p[29]!];
+    expect(sideGuides(p, 100, 100, 'left', -50, -30)).toBeNull();
   });
   it('hand ahead of the mid-foot line = hands falling forward; over it = aligned; not raised = none', () => {
     expect(sideGuides(side(30, null), 100, 100, 'left', 30, 30)!.hand).toBeNull();

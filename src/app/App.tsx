@@ -429,7 +429,7 @@ export function App() {
         <div className="toolbar">
           {fromRecording && activitySelector}
           {info && <label className="switch"><input type="checkbox" role="switch" checked={frontalView} onChange={e=>setFrontalView(e.target.checked)} /><span>{squatChecks ? '姿勢檢查線' : '參考線'}</span></label>}
-          {info && showSquatLines && <label className="switch"><input type="checkbox" role="switch" checked={moreGuides} onChange={e=>setMoreGuides(e.target.checked)} /><span>更多參考線（尚未驗證）</span></label>}
+          {info && showSquatLines && <label className="switch"><input type="checkbox" role="switch" checked={moreGuides} onChange={e=>setMoreGuides(e.target.checked)} /><span>更多參考線 Beta</span></label>}
           <label className="compact">顯示側別<select value={side} onChange={e => setSide(e.target.value as typeof side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
         </div>
       </div>

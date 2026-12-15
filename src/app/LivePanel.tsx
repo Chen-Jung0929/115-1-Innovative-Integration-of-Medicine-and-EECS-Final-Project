@@ -18,6 +18,7 @@ import { clinicalFlexion } from '../biomechanics/clinicalFlexion';
 import { downloadFile, toCsv } from '../export/csv';
 import { Overlay } from '../visualization/Overlay';
 import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
+import { GuideLegend, GuideOverlay, liveGuideFrame } from '../visualization/GuideOverlay';
 import { PELVIS_LEGEND_FRONTAL, PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
 import { createLiveOverlayFrames, createRecordingLayer, type LiveOverlayFrame, type RecordingStyle } from '../visualization/recordingLayer';
 import { AngleChart } from '../visualization/AngleChart';
@@ -115,7 +116,7 @@ export type CameraRecording = { id: string; startedAt: number; endedAt: number |
 export type SegmentLink = { recordingId: string; offsetMs: number };
 /** Saved live results kept by the parent while the camera page is closed (ADR-092). Mutated in place. */
 export type LiveKeep = {
-  preferences: { facing: Facing; mirrored: boolean; record: boolean; referenceLines: boolean };
+  preferences: { facing: Facing; mirrored: boolean; record: boolean; referenceLines: boolean; moreGuides: boolean };
   results: Session[];
   links: Record<string, SegmentLink>;
   getRecordings: () => CameraRecording[];
@@ -126,7 +127,7 @@ export function createLiveKeep(): LiveKeep {
   const listeners = new Set<() => void>();
   let recordings: CameraRecording[] = [];
   return {
-    preferences: { facing: 'user', mirrored: true, record: true, referenceLines: true },
+    preferences: { facing: 'user', mirrored: true, record: true, referenceLines: true, moreGuides: false },
     results: [], links: {},
     getRecordings: () => recordings,
     setRecordings: next => { recordings = next; for (const listener of listeners) listener(); },
@@ -158,6 +159,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const fallbackKeep = useRef<LiveKeep | null>(null);
   const store = keep ?? (fallbackKeep.current ??= createLiveKeep());
   const [referenceLines, setReferenceLines] = useState(store.preferences.referenceLines);
+  /** Extra squat reference lines on the live picture; off by default and not drawn into the recording. */
+  const [moreGuides, setMoreGuides] = useState(store.preferences.moreGuides);
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const engine = useRef<PoseEngine | null>(null);
@@ -193,8 +196,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const beepRef = useRef(beep); beepRef.current = beep;
   const [startCue, setStartCue] = useState(0);
   useEffect(() => {
-    store.preferences = { facing, mirrored, record, referenceLines };
-  }, [store, facing, mirrored, record, referenceLines]);
+    store.preferences = { facing, mirrored, record, referenceLines, moreGuides };
+  }, [store, facing, mirrored, record, referenceLines, moreGuides]);
   const rec = useRef<{ id: string; raw: SegmentRecorder | null; skel: SegmentRecorder | null; mediaStartMs: number | null; timer: ReturnType<typeof setTimeout>; stalls: ReturnType<typeof createStallMonitor> } | null>(null);
   const pendingLink = useRef<SegmentLink | null>(null);
   const composite = useRef<{
@@ -531,6 +534,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     if (live) document.getElementById('live-view-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [live]);
   const showReferenceLines = live && measuring && referenceLines;
+  const guideFrame = useMemo(() => showReferenceLines && moreGuides && sample ? liveGuideFrame(sample, size.width, size.height) : undefined, [showReferenceLines, moreGuides, sample, size.width, size.height]);
   const markerSample = showReferenceLines && frame?.pelvisView ? frame.sample : undefined;
   const pelvisDrawing = useMemo(() => markerSample ? pelvisPointsForFrame(markerSample, undefined, markers.model, size.width, size.height, frame?.pelvisView) : null,
     [markerSample, frame?.pelvisView, markers.model, size.width, size.height]);
@@ -610,6 +614,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         <label className="switch"><input type="checkbox" role="switch" checked={beep} onChange={e => { setBeep(e.target.checked); if (e.target.checked) primeBeep(); }} /><span>開始時提示音</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={mirrored} disabled={state !== 'off'} onChange={e => setMirrored(e.target.checked)} /><span>畫面像照鏡子</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={referenceLines} onChange={e => setReferenceLines(e.target.checked)} /><span>參考線</span></label>
+        {referenceLines && <label className="switch"><input type="checkbox" role="switch" checked={moreGuides} onChange={e => setMoreGuides(e.target.checked)} /><span>深蹲參考線 Beta（不錄進影片）</span></label>}
         {sensor === 'off' && TILT_SENSOR_LIKELY && <button className="secondary" onClick={() => void enableSensor()}>讀取手機俯角</button>}
         {sensor === 'on' && <span className="muted small">{livePitch === null ? '等待手機傾斜感測器…（筆電通常沒有）' : `鏡頭俯角 ${livePitch.toFixed(0)}°（手機感測器）`}</span>}
         {sensor === 'denied' && <span className="muted small">未取得傾斜感測器權限（iPhone 需在 https 網址按按鈕允許）。</span>}
@@ -636,9 +641,11 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           <video ref={video} playsInline muted aria-label="即時鏡頭畫面" />
           <Overlay sample={sample} width={size.width} height={size.height} side={side} muted={showReferenceLines} />
           {showReferenceLines && <BodyReferenceOverlay sample={sample} width={size.width} height={size.height} />}
+          {guideFrame && <GuideOverlay sample={sample} frame={guideFrame} width={size.width} height={size.height} mirrored={mirrored} />}
           {live && measuring && startCue > 0 && <StartCue key={startCue} />}
           {markerSample && pelvisDrawing && <PelvisOverlay sample={markerSample} points={pelvisDrawing} width={size.width} height={size.height} mirrored={mirrored} />}
         </div>
+        {guideFrame && (guideFrame.view === 'side' || guideFrame.view === 'frontal') && <GuideLegend view={guideFrame.view} live />}
         {live && referenceLines && markers.failed && <div className="actions">
           <span role="status" className="small">團隊標線載入失敗</span>
           <button type="button" className="secondary small" onClick={markers.retry}>重試標線</button>

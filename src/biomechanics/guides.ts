@@ -10,16 +10,16 @@ import { sourcePoint, type Point } from './knee';
 export const GUIDE_POLICY = {
   version: 'therapist-guides-v1',
   status: 'unverified-2d-display-only',
+  /** Side view: knee this many shank lengths in front of the hip tells which way the person faces, to catch swapped heel/toe points. */
+  facingCheckShank: 0.4,
   /** Side view: a hand counts as raised when the wrist is above the shoulder by this many shank lengths. */
   armsRaisedShank: 0.1,
   /** Frontal: the same, in hip widths. */
   armsRaisedHipWidths: 0.1,
   /** Side view: hand within this many shank lengths of the mid-foot line = "over the foot". */
   handOverFootShank: 0.2,
-  /** Side view: trunk and shank leans within this many degrees = "parallel". */
-  parallelDeg: 5,
-  /** Side view: compare trunk and shank only once the shank leans forward at least this much (squatting). */
-  minShankLeanDeg: 10,
+  /** Side view: trunk–tibia angle beyond this many degrees either way = hip or knee bias (Straub & Powers 2024). */
+  biasDeg: 10,
   /** Frontal: knee offset from the toe line shown once it reaches this many hip widths. */
   kneeOffsetHipWidths: 0.1,
   /** Frontal: knee flexion proxy at or above this = squatting (same 30° as the knee prompts, CUE_POLICY.kneeMinFlexionDeg). */
@@ -96,7 +96,7 @@ export interface SideGuides {
   toe: Point;
   /** Near wrist and how far it is in front of the mid-foot line (shank lengths, + = toward the toes); null when the arm is not raised or not visible. */
   hand: { wrist: Point; offset: number } | null;
-  /** Shank direction drawn through the hip, as long as the trunk, to compare with the trunk; null when not squatting. */
+  /** Shank direction drawn through the hip, as long as the trunk, to compare with the trunk; null when a lean is not available. */
   parallel: { from: Point; to: Point; diffDeg: number } | null;
   /** Centre of mass and where it falls along the near foot (0 = heel, 1 = MediaPipe toe point, which sits near the base of the toes); null when unavailable. */
   com: { point: Point; alongFoot: number } | null;
@@ -110,13 +110,16 @@ export function sideGuides(landmarks: readonly Landmark[], width: number, height
   const forward = Math.sign(toe.x - heel.x);
   const shank = Math.hypot(K.x - A.x, K.y - A.y), footLen = Math.abs(toe.x - heel.x);
   if (forward === 0 || !(shank > 1) || !(footLen > 1)) return null;
+  // A bent knee is in front of the hip. If heel→toe says the opposite, the model swapped the foot points: every
+  // forward/backward word would be reversed, so show nothing for this frame.
+  if (H && Math.abs(K.x - H.x) > p.facingCheckShank * shank && Math.sign(K.x - H.x) !== forward) return null;
   const midFoot = { x: (heel.x + toe.x) / 2, y: Math.max(heel.y, toe.y) };
   // Either wrist may be the clearer one in a side view; use the near one, else the far one.
   const wrist = g(n.wrist) ?? g(side === 'left' ? 16 : 15);
   const raised = !!wrist && !!S && S.y - wrist.y > p.armsRaisedShank * shank;
   const hand = raised && wrist ? { wrist, offset: (wrist.x - midFoot.x) * forward / shank } : null;
   let parallel: SideGuides['parallel'] = null;
-  if (H && S && trunkLeanDeg !== null && shankLeanDeg !== null && shankLeanDeg >= p.minShankLeanDeg) {
+  if (H && S && trunkLeanDeg !== null && shankLeanDeg !== null) {
     const len = Math.hypot(S.x - H.x, S.y - H.y), ux = (K.x - A.x) / shank, uy = (K.y - A.y) / shank;
     parallel = { from: H, to: { x: H.x + ux * len, y: H.y + uy * len }, diffDeg: trunkLeanDeg - shankLeanDeg };
   }
@@ -171,13 +174,16 @@ export function sideHandText(offset: number, p: typeof GUIDE_POLICY = GUIDE_POLI
   if (Math.abs(offset) <= p.handOverFootShank) return '手在腳的正上方';
   return offset > 0 ? '手往前掉（在腳的前方）' : '手在腳的後方';
 }
-export function parallelText(diffDeg: number, trunkLeanDeg: number | null = null, p: typeof GUIDE_POLICY = GUIDE_POLICY): string {
-  if (Math.abs(diffDeg) <= p.parallelDeg) return '上身與小腿平行';
-  // Trunk behind vertical: "straighter than the shank" would understate it.
-  if (trunkLeanDeg !== null && trunkLeanDeg < 0) return '上身往後仰（沒有跟小腿平行）';
-  // FMS deep squat criterion (overhead squat with a dowel, applied here to ordinary squats): trunk parallel to the shank
-  // OR more upright scores best; only leaning past the shank is a fault. Neutral wording, no verdict: the frame may show other faults.
-  return diffDeg > 0 ? `上身比小腿多前傾 ${Math.round(diffDeg)}°` : `上身沒有比小腿前傾（比小腿直 ${Math.round(-diffDeg)}°）`;
+/**
+ * Trunk–tibia angle (trunk lean minus shank lean) low in the squat (the caller checks depth). Described, not judged:
+ * Straub & Powers 2024 (IJSPT 19(4):490–501) read more than 10° either way as a hip- or knee-extensor bias, and within
+ * 10° as neutral. Our angle is a 2D image estimate, so the bias is an inference, not a measured load.
+ */
+export function trunkShankText(diffDeg: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string {
+  const d = Math.round(diffDeg);
+  if (d > p.biasDeg) return `上身比小腿多前傾 ${d}°：偏髖部出力`;
+  if (d < -p.biasDeg) return `小腿比上身多前傾 ${-d}°：偏膝蓋出力`;
+  return `上身和小腿差 ${Math.abs(d)}°：髖膝出力差不多`;
 }
 export function sideComText(alongFoot: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string {
   if (alongFoot < 0) return '重心在腳跟後面';
