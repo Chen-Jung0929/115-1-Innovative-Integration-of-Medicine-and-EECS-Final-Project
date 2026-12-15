@@ -1,8 +1,8 @@
 /** Engineering-only repetition detector on valid 2D knee observations. No angles are changed. */
 // Hold times sit below whole 10 Hz steps (2 samples = 100 ms, 3 = 200 ms) because real steps jitter down to ~83 ms.
 export const AUTO_SQUAT_POLICY = {
-  version: 'squat-knee-reps-v4', baselineQuantile: 0.15, minExcursionDeg: 20, topBandDeg: 8,
-  edgeTopBandDeg: 16, edgeStillDeg: 2, edgeStandMs: 150, minStandMs: 60, minPhaseMs: 300, maxPhaseMs: 10000, peakBandDeg: 1.5, mergeDipDeg: 10,
+  version: 'squat-knee-reps-v5', baselineQuantile: 0.15, minExcursionDeg: 20, topBandDeg: 8,
+  edgeTopBandDeg: 16, edgeStillDeg: 2, edgeStandMs: 150, minStandMs: 60, minPhaseMs: 300, maxPhaseMs: 10000, peakBandDeg: 1.5, minTurnDeg: 10,
 } as const;
 
 interface Observation {
@@ -10,11 +10,17 @@ interface Observation {
   trackingState?: string; trackingReasons?: readonly string[]; invalidReasons?: readonly string[];
 }
 
+/** Why one side of a counted squat is not a full standing position: 'unseen' = tracking or the
+ * clip starts/ends before the stance is visible; 'no-stand' = consecutive squats without standing up. */
+export type OpenEdge = 'unseen' | 'no-stand';
 export interface SquatEvents {
   startMs: number; bottomMs: number; endMs: number;
+  /** Present only when a side is not an observed stance. Peak flexion is still valid; ROM is not. */
+  incomplete?: { start?: OpenEdge; end?: OpenEdge };
 }
 
 /** Why a stretch of the clip did not become a counted squat. Times are source times in ms. */
+// v5 no longer produces 'short-stand', 'no-return' or 'unclear-bottom'; they stay so older exports still read.
 export type ExclusionKind = 'tracking-gap' | 'too-shallow' | 'cut-off' | 'short-stand' | 'no-return' | 'unclear-bottom' | 'phase-duration';
 export interface ExcludedSegment { startMs: number; endMs: number; kind: ExclusionKind; reason: string }
 interface Detection { repetitions: SquatEvents[]; skippedSegments: number; excluded: ExcludedSegment[]; reason?: string }
@@ -82,7 +88,6 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
   const top = base + p.topBandDeg, minimum = base + p.minExcursionDeg;
   const detected: SquatEvents[] = [];
   let skipped = 0;
-  let skippedCompound = false;
   let firstIssue: string | undefined;
   // Explain only the observed edge of the continuous run. A gap does not establish
   // why tracking stopped, or whether the person actually finished the movement.
@@ -100,17 +105,7 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
       if (points[i]!.flex <= top) { i++; continue; }
       const from = i;
       let peak = i;
-      let valley = points[i]!.flex;
-      let compound = false;
-      while (i < points.length && points[i]!.flex > top) {
-        const flex = points[i]!.flex;
-        const peakFlex = points[peak]!.flex;
-        // A second excursion without an observed return to the standing band is ambiguous.
-        if (peakFlex - valley >= p.minExcursionDeg && flex - valley >= p.minExcursionDeg) compound = true;
-        if (flex > peakFlex) { peak = i; valley = flex; }
-        else valley = Math.min(valley, flex);
-        i++;
-      }
+      while (i < points.length && points[i]!.flex > top) { if (points[i]!.flex > points[peak]!.flex) peak = i; i++; }
       const fromMs = points[Math.max(from - 1, 0)]!.t, toMs = points[Math.min(i, points.length - 1)]!.t;
       const skip = (k: ExclusionKind, reason: string) => {
         skipped++; excluded.push({ startMs:fromMs, endMs:toMs, kind:k, reason });
@@ -120,15 +115,26 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
           reason:`膝蓋只多彎約 ${Math.round(points[peak]!.flex - base)}°，未達 ${p.minExcursionDeg}°，不算一次深蹲` });
         continue;
       }
+      // Consecutive squats without standing up: split at the straightest knee between two bottoms
+      // that each rise at least minExcursionDeg above it (the same test v3 used to reject them).
+      const cuts: number[] = [];
+      for (let k = from, pk = from, vl = -1; k < i; k++) {
+        const f = points[k]!.flex;
+        if (vl < 0) { if (f > points[pk]!.flex) pk = k; else if (points[pk]!.flex - f >= p.minExcursionDeg) vl = k; }
+        else if (f < points[vl]!.flex) vl = k;
+        else if (f - points[vl]!.flex >= p.minExcursionDeg) { cuts.push(vl); pk = k; vl = -1; }
+      }
+      const argmax = (lo: number, hi: number) => { let m = lo; for (let k = lo; k < hi; k++) if (points[k]!.flex > points[m]!.flex) m = k; return m; };
+      // Stance holds are searched outward from the first and the last bottom, never across a split.
+      const firstPeak = argmax(from, cuts[0] ?? i), lastPeak = argmax(cuts[cuts.length - 1] ?? from, i);
       let start = from - 1, end = i;
-      if (compound) { skippedCompound = true; skip('no-return', '兩次下蹲之間沒有看到站直，無法分開計次'); continue; }
       // At either edge of a continuous run, a nearly still, slightly bent stance (within
       // edgeTopBandDeg of the baseline) also counts as the visible start/return: people often
       // begin a clip with soft knees. Use the hold nearest the squat. Movement slower than about
       // edgeStillDeg per edgeStandMs cannot be told apart from a stance.
       const edgeTop = base + p.edgeTopBandDeg;
       const softHold = (step: 1 | -1) => {
-        for (let j = peak + step; j >= 0 && j < points.length; j += step) {
+        for (let j = (step < 0 ? firstPeak : lastPeak) + step; j >= 0 && j < points.length; j += step) {
           let lo = Infinity, hi = -Infinity;
           for (let k = j; k >= 0 && k < points.length; k += step) {
             const { flex, t } = points[k]!;
@@ -150,48 +156,64 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
       const softEnd = end >= points.length || shortEnd ? softHold(1) : null;
       if (softStart !== null) { start = softStart; shortStart = false; }
       if (softEnd !== null) { end = softEnd; shortEnd = false; }
-      if (start < 0 || end >= points.length) {
-        firstIssue ??= start < 0 ? boundaryIssue(points[0]!.t, 'start') : boundaryIssue(points[points.length - 1]!.t, 'end');
-        skip('cut-off', start < 0 ? '下蹲開始前追蹤中斷或影片剛開始，看不到起始站姿' : '站回之前追蹤中斷或影片結束，看不到站回');
-        continue;
-      }
-      if (shortStart || shortEnd) {
-        firstIssue ??= shortStart ? boundaryIssue(points[before]!.t, 'start') : boundaryIssue(points[after]!.t, 'end');
-        skip('short-stand', `${shortStart ? '開始前' : '站回後'}站直的時間太短就中斷，無法確認是完整一次`);
+      // A side without a visible stance still gives a usable bottom (peak flexion), but not a full
+      // range of motion. Keep the squat and mark that side, unless neither side shows a stance.
+      let startKind: OpenEdge | undefined, endKind: OpenEdge | undefined;
+      if (start < 0 || shortStart) { startKind = 'unseen'; if (start < 0) start = from; }
+      if (end >= points.length || shortEnd) { endKind = 'unseen'; if (end >= points.length) end = i - 1; }
+      if (startKind && endKind) {
+        firstIssue ??= boundaryIssue(points[0]!.t, 'start');
+        skip('cut-off', '看不到下蹲前的站姿，也看不到站回，無法確認是一次深蹲');
         continue;
       }
       // A soft stance already sits above the baseline, so measure the movement from that stance.
       const softFlex = Math.max(softStart === null ? -Infinity : points[start]!.flex, softEnd === null ? -Infinity : points[end]!.flex);
-      if (points[peak]!.flex - softFlex < p.minExcursionDeg) {
-        excluded.push({ startMs:fromMs, endMs:toMs, kind:'too-shallow',
-          reason:`膝蓋比微彎的站姿只多彎約 ${Math.round(points[peak]!.flex - softFlex)}°，未達 ${p.minExcursionDeg}°，不算一次深蹲` });
-        continue;
+      const bounds = [start, ...cuts, end];
+      for (let n = 0; n + 1 < bounds.length; n++) {
+        const lo = bounds[n]!, hi = bounds[n+1]!;
+        const sKind = n === 0 ? startKind : 'no-stand', eKind = n + 2 === bounds.length ? endKind : 'no-stand';
+        const segMs = { startMs:points[lo]!.t, endMs:points[hi]!.t };
+        let top1 = lo;
+        for (let k = lo; k <= hi; k++) if (points[k]!.flex > points[top1]!.flex) top1 = k;
+        const peakFlex = points[top1]!.flex;
+        if (peakFlex < minimum || peakFlex - softFlex < p.minExcursionDeg) {
+          const ref = peakFlex < minimum ? base : softFlex;
+          excluded.push({ ...segMs, kind:'too-shallow',
+            reason:`膝蓋${ref === base ? '' : '比微彎的站姿'}只多彎約 ${Math.round(peakFlex - ref)}°，未達 ${p.minExcursionDeg}°，不算一次深蹲` });
+          continue;
+        }
+        // Where the stance is not visible, the knee must still be seen turning at the bottom.
+        if ((sKind === 'unseen' && peakFlex - points[lo]!.flex < p.minTurnDeg) ||
+            (eKind === 'unseen' && peakFlex - points[hi]!.flex < p.minTurnDeg)) {
+          firstIssue ??= sKind === 'unseen' ? boundaryIssue(points[0]!.t, 'start') : boundaryIssue(points[points.length - 1]!.t, 'end');
+          skipped++; excluded.push({ ...segMs, kind:'cut-off', reason: sKind === 'unseen'
+            ? '追蹤接上或影片開始時已經蹲在最低附近，看不到蹲底' : '蹲到最低附近時追蹤中斷或影片結束，看不到蹲底' });
+          continue;
+        }
+        // The bottom is the middle of every near-deepest sample in this squat.
+        const cut = peakFlex - p.peakBandDeg;
+        const near: number[] = [];
+        for (let k = lo; k <= hi; k++) if (points[k]!.flex >= cut) near.push(k);
+        const mid = (points[near[0]!]!.t + points[near[near.length-1]!]!.t) / 2;
+        let center = near[0]!;
+        for (const k of near) if (Math.abs(points[k]!.t - mid) < Math.abs(points[center]!.t - mid)) center = k;
+        const startMs = points[lo]!.t, bottomMs = points[center]!.t, endMs = points[hi]!.t;
+        const down = bottomMs - startMs, up = endMs - bottomMs;
+        // An unseen side has an unknown duration, so only check the sides that were observed.
+        const bad = (d: number, kind?: OpenEdge) => kind !== 'unseen' && (d < p.minPhaseMs || d > p.maxPhaseMs);
+        if (bad(down, sKind) || bad(up, eKind)) {
+          firstIssue ??= `${(bottomMs / 1000).toFixed(2)} 秒附近的下蹲或起身時間超出對齊範圍。`;
+          skipped++; excluded.push({ ...segMs, kind:'phase-duration',
+            reason:`下蹲 ${sec(down)} 秒、起身 ${sec(up)} 秒，需介於 ${p.minPhaseMs / 1000}–${p.maxPhaseMs / 1000} 秒` });
+          continue;
+        }
+        const incomplete = sKind || eKind ? { ...(sKind ? { start:sKind } : {}), ...(eKind ? { end:eKind } : {}) } : undefined;
+        detected.push({ startMs, bottomMs, endMs, ...(incomplete ? { incomplete } : {}) });
       }
-      // The bottom is the middle of every near-deepest sample. Close minima are one bottom
-      // phase unless the knee rose more than mergeDipDeg between them.
-      const cut = points[peak]!.flex - p.peakBandDeg;
-      const near: number[] = [];
-      for (let k = Math.max(from, start + 1); k < end; k++) if (points[k]!.flex >= cut) near.push(k);
-      const dip = points[peak]!.flex - Math.min(...points.slice(near[0]!, near[near.length-1]! + 1).map(v => v.flex));
-      if (dip > p.mergeDipDeg) {
-        firstIssue ??= `${(points[peak]!.t / 1000).toFixed(2)} 秒附近有多個蹲底候選，無法對齊。`;
-        skip('unclear-bottom', `兩個接近的最低點之間膝蓋回升約 ${Math.round(dip)}°，無法確認是一次還是兩次深蹲`); continue;
-      }
-      const mid = (points[near[0]!]!.t + points[near[near.length-1]!]!.t) / 2;
-      let center = near[0]!;
-      for (const k of near) if (Math.abs(points[k]!.t - mid) < Math.abs(points[center]!.t - mid)) center = k;
-      const startMs = points[start]!.t, bottomMs = points[center]!.t, endMs = points[end]!.t;
-      const down = bottomMs - startMs, up = endMs - bottomMs;
-      if ([down, up].some(d => d < p.minPhaseMs || d > p.maxPhaseMs)) {
-        firstIssue ??= `${(bottomMs / 1000).toFixed(2)} 秒附近的下蹲或起身時間超出對齊範圍。`;
-        skip('phase-duration', `下蹲 ${sec(down)} 秒、起身 ${sec(up)} 秒，需介於 ${p.minPhaseMs / 1000}–${p.maxPhaseMs / 1000} 秒`); continue;
-      }
-      detected.push({ startMs, bottomMs, endMs });
     }
   }
   excluded.sort((a, b) => a.startMs - b.startMs);
   if (detected.length) return { repetitions:detected, skippedSegments:skipped, excluded };
-  if (skippedCompound) return no('深蹲之間未確認站回，無法分開計次。', skipped, excluded);
   if (firstIssue) return no(firstIssue, skipped, excluded);
   return no('未找到完整下蹲與站回，請確認取景和側別。', 0, excluded);
 }

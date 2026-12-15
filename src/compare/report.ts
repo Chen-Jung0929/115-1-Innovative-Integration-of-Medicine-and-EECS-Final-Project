@@ -1,7 +1,7 @@
 import { flexionProxy } from '../biomechanics/knee';
 import { hipFlexionProxy, POSTURE_POLICY } from '../biomechanics/posture';
 import { PROXY_DEFINITION } from '../domain/analysis';
-import { describeExclusions, detectSquats, type ExcludedSegment } from './autoSquat';
+import { describeExclusions, detectSquats, type ExcludedSegment, type SquatEvents } from './autoSquat';
 import { AlignmentError, angleKind, alignedCoordinates, resolveAlignment, type Alignment, type Role } from './alignment';
 import { plannedCoverage } from './coverage';
 import pkg from '../../package.json';
@@ -113,7 +113,10 @@ function compareRanges(before: Selection, after: Selection, metric: Metric, buil
       romDeg: difference(right.stats.romDeg, left.stats.romDeg) } };
 }
 export interface RepetitionSummary {
-  index: number; startMs: number; bottomMs: number; endMs: number; peakFlexionDeg: number | null; romDeg: number | null;
+  index: number; startMs: number; bottomMs: number; endMs: number; peakFlexionDeg: number | null;
+  /** Null when a side of this squat is not an observed stance (see `incomplete`). */
+  romDeg: number | null;
+  incomplete?: SquatEvents['incomplete'];
 }
 export interface SetSummary {
   repetitions: RepetitionSummary[]; skippedSegments: number; medianPeakFlexionDeg: number | null; medianRomDeg: number | null;
@@ -132,6 +135,16 @@ function median(values: (number | null)[]) {
   return a.length ? a.length%2 ? a[middle]! : (a[middle-1]! + a[middle]!)/2 : null;
 }
 
+/** Shown when a selected squat has no visible stance on one side. */
+export const INCOMPLETE_NOTE = '這次深蹲看不到完整的站姿（追蹤中斷、影片頭尾或中間沒站直），只比較膝蓋最彎時；最直的角度和活動範圍不計算。';
+const incompleteNote = (before: boolean, after: boolean) =>
+  `${before && after ? '前測和後測' : before ? '前測' : '後測'}所選的這次${INCOMPLETE_NOTE.slice(2)}`;
+/** Plain summary of squats that count only for peak flexion. */
+export function incompleteText(set: Pick<SquatSet, 'before' | 'after'>): string {
+  const count = (role: 'before' | 'after') => set[role].repetitions.filter(rep => rep.incomplete).length;
+  return `前測 ${count('before')} 次、後測 ${count('after')} 次看不到完整的站姿（追蹤中斷、影片頭尾或中間沒站直），` +
+    '這幾次只比較膝蓋最彎時，活動範圍只用完整的次數計算（沒有完整的次數就不計算）。';
+}
 export function compareSquatSeries(before: Selection, after: Selection, metric: Metric, buildRevision: string = unknown) {
   const { a,b,first,second } = compatible(before,after,metric);
   if (!metric.startsWith('knee.') || a.space !== 'image-plane-2d' || a.method !== 'image-plane-geometry' ||
@@ -163,7 +176,8 @@ export function compareSquatSeries(before: Selection, after: Selection, metric: 
     const repetitions = result.repetitions.map((rep,i)=>{
       const stats = describe({...selection,interval:{startMs:rep.startMs,endMs:rep.endMs}},metric,measurement);
       return { ...rep, index:i+1, peakFlexionDeg:kind==='interior' ? stats.flexionProxy?.maxDeg ?? null : stats.stats.maxDeg,
-        romDeg:stats.stats.romDeg };
+        // Without a visible stance on both sides the range of motion is too small; peak flexion is still valid.
+        romDeg:rep.incomplete ? null : stats.stats.romDeg };
     });
     return { repetitions, skippedSegments:result.skippedSegments, excluded:result.excluded,
       medianPeakFlexionDeg:median(repetitions.map(r=>r.peakFlexionDeg)), medianRomDeg:median(repetitions.map(r=>r.romDeg)) };
@@ -179,6 +193,16 @@ export function compareSquatSeries(before: Selection, after: Selection, metric: 
     const mark = (rep: RepetitionSummary) => ({ sourceTimeMs:rep.bottomMs,confirmedBy:'algorithm' as const });
     const result = compareRanges(range(before,l),range(after,r),metric,buildRevision,{ method:'auto-squat',
       event:{ name:SQUAT_ALIGNMENT_LABEL,before:mark(l),after:mark(r) } });
+    // A squat without a visible stance on one side: keep the deepest-knee numbers, drop the ones
+    // that depend on the stance (ROM and the straightest-knee value).
+    if (l.incomplete || r.incomplete) {
+      const stance = kind === 'interior' ? 'maxDeg' : 'minDeg';
+      const clear = (record: typeof result.before, open: boolean) => open
+        ? { ...record, stats:{ ...record.stats, romDeg:null, [stance]:null } } : record;
+      result.before = clear(result.before, !!l.incomplete); result.after = clear(result.after, !!r.incomplete);
+      result.change = { ...result.change, romDeg:null, [stance === 'maxDeg' ? 'peakDeg' : 'minDeg']:null };
+      result.warnings.push(incompleteNote(!!l.incomplete, !!r.incomplete));
+    }
     return { ...result, squatSet:{ ...group,selected:{ before:beforeIndex,after:afterIndex } } };
   }
   return { ...group, sourceGaps, reportFor };

@@ -10,10 +10,13 @@ describe('squat repetitions from trusted 2D knee samples', () => {
     expect(detectSquats(series(flexion,100,1000), 'flexion',10).repetitions).toEqual([{ startMs:1400,bottomMs:1800,endMs:2300 }]);
     expect(detectSquats(series(flexion.map(v=>180-v),200,3000), 'interior',5).repetitions).toEqual([{ startMs:3800,bottomMs:4600,endMs:5600 }]);
   });
-  it('rejects standing, peaks with no preceding stance, and clips that end at depth', () => {
-    for (const input of [Array(25).fill(10), flexion.slice(6), flexion.slice(0,10)]) {
+  it('rejects standing and clips that end at depth; keeps a squat whose start is not visible as incomplete', () => {
+    for (const input of [Array(25).fill(10), flexion.slice(0,10), flexion.slice(8)]) {
       expect(detectSquats(series(input),'flexion',10).repetitions).toHaveLength(0);
     }
+    const late = detectSquats(series(flexion.slice(6)),'flexion',10).repetitions;
+    expect(late).toHaveLength(1);
+    expect(late[0]!.incomplete).toEqual({ start:'unseen' });
   });
   it('does not bridge dropout, missing source time, or an automatic tracking restart within the cycle', () => {
     const points = series(flexion);
@@ -47,18 +50,19 @@ describe('squat repetitions from trusted 2D knee samples', () => {
     }
   });
   it('distinguishes missing initial and final stance from an observed interruption', () => {
-    expect(detectSquats(series(flexion.slice(5)), 'flexion', 10).reason).toBe('未確認下蹲前的站姿。');
-    expect(detectSquats(series(flexion.slice(0, 14)), 'flexion', 10).reason).toBe('未確認起身後站穩。');
+    expect(detectSquats(series(flexion.slice(5)), 'flexion', 10).repetitions[0]!.incomplete).toEqual({ start:'unseen' });
+    expect(detectSquats(series(flexion.slice(0, 14)), 'flexion', 10).repetitions[0]!.incomplete).toEqual({ end:'unseen' });
     // Two standing samples (0.1 s at 10 Hz) are enough to see the return.
     expect(detectSquats(series(flexion.slice(0, 15)), 'flexion', 10).repetitions).toHaveLength(1);
     expect(detectSquats(series(flexion.slice(0, 16)), 'flexion', 10).repetitions).toHaveLength(1);
   });
-  it('does not count two pronounced peaks as one squat when the middle return stays outside the standing band', () => {
+  it('splits two squats without standing up between them at the straightest knee and marks that side', () => {
     const compound = [5,5,5,5,16,38,63,75,75,58,40,19,18,19,35,53,61,61,43,25,14,5,5,5,5];
     const result = detectSquats(series(compound),'flexion',10);
-    expect(result.repetitions).toHaveLength(0);
-    expect(result.skippedSegments).toBe(1);
-    expect(result.reason).toContain('未確認站回');
+    expect(result.repetitions).toHaveLength(2);
+    expect(result.skippedSegments).toBe(0);
+    expect(result.repetitions[0]).toMatchObject({ startMs:300, endMs:1100, incomplete:{ end:'no-stand' } });
+    expect(result.repetitions[1]).toMatchObject({ startMs:1100, endMs:2100, incomplete:{ start:'no-stand' } });
   });
   it('retains a valid repetition beside a cut-off one, but rejects unknown rate', () => {
     const input = series([...flexion,...flexion.slice(0,10)]);
@@ -111,20 +115,20 @@ describe('squat repetitions from trusted 2D knee samples', () => {
     expect(ok.repetitions).toHaveLength(1);
     expect(ok.repetitions[0]!.startMs).toBe(400);
     const midSquat = [40,45,60,80,90,90,80,62,42,24,12,3,1,1,1,1,1,1,1,1,1,1,1,1];
-    const bad = detectSquats(series(midSquat),'flexion',10);
-    expect(bad.repetitions).toHaveLength(0);
-    expect(bad.reason).toBe('未確認下蹲前的站姿。');
+    const late = detectSquats(series(midSquat),'flexion',10).repetitions;
+    expect(late).toHaveLength(1);
+    expect(late[0]!.incomplete).toEqual({ start:'unseen' });
   });
   it('accepts a slow rehabilitation squat of several seconds per phase', () => {
     const down = Array.from({length:70},(_,i)=>5+i), up = Array.from({length:70},(_,i)=>74-i);
     const slow = [5,5,5,5,...down,...up,5,5,5,5];
     expect(detectSquats(series(slow),'flexion',10).repetitions).toHaveLength(1);
   });
-  it('does not take a clip that starts while already going down, or ends while still rising', () => {
+  it('marks a clip that starts while already going down, or ends while still rising, as incomplete', () => {
     const descending = [10,13,16,20,30,45,62,80,90,90,80,62,42,24,12,3,1,1,1,1,1,1,1,1,1,1,1,1,1,1];
-    expect(detectSquats(series(descending),'flexion',10).repetitions).toHaveLength(0);
+    expect(detectSquats(series(descending),'flexion',10).repetitions[0]!.incomplete).toEqual({ start:'unseen' });
     const rising = [1,1,1,1,1,1,1,1,1,1,1,1,1,1,3,12,24,42,62,80,90,90,80,62,45,30,20,16,13,10];
-    expect(detectSquats(series(rising),'flexion',10).repetitions).toHaveLength(0);
+    expect(detectSquats(series(rising),'flexion',10).repetitions[0]!.incomplete).toEqual({ end:'unseen' });
   });
   it('accepts slightly bent knees held at the clip end and right after a tracking gap', () => {
     const softEnd = [1,1,1,1,1,1,1,1,1,1,1,1,1,1,3,12,24,42,62,80,90,90,80,62,42,24,15,13,12,12,12];
@@ -146,11 +150,11 @@ describe('squat repetitions from trusted 2D knee samples', () => {
       expect(result.excluded.map(e=>e.kind)).toContain('too-shallow');
     }
   });
-  it.each([15,20,25])('rejects a clip that starts or ends while moving at %i°/s', speed => {
+  it.each([15,20,25])('marks a clip that starts or ends while moving at %i°/s as incomplete', speed => {
     const down = Array.from({length:Math.floor(700/speed)+1},(_,i)=>10+i*speed/10);
     const clip = [...down,80,80,60,40,20,5,...stand,...stand];
-    expect(detectSquats(series(clip),'flexion',10).repetitions).toHaveLength(0);
-    expect(detectSquats(series(reversed(clip)),'flexion',10).repetitions).toHaveLength(0);
+    expect(detectSquats(series(clip),'flexion',10).repetitions[0]!.incomplete).toEqual({ start:'unseen' });
+    expect(detectSquats(series(reversed(clip)),'flexion',10).repetitions[0]!.incomplete).toEqual({ end:'unseen' });
   });
   it('finds the soft stance when the clip edge dips into the standing band or is unsettled', () => {
     for (const head of [[9,10,10,10,10,11,12],[18,11,11,11,11,11,11],[16,10,10,10,10,10,10]]) {
@@ -169,11 +173,27 @@ describe('squat repetitions from trusted 2D knee samples', () => {
       expect(detectSquats(at([10,10,11,20,...squat,...stand],step),'flexion',10).repetitions).toHaveLength(1);
     }
   });
-  it('does not merge two equal bottoms when the knee clearly rose between them', () => {
+  it('treats two bottoms with less than 20° between them as one squat bottom', () => {
     const two = [...stand,5,12,20,27,27,20,14,10,14,20,27,27,20,12,5,...stand];
     const result = detectSquats(series(two),'flexion',10);
-    expect(result.repetitions).toHaveLength(0);
-    expect(result.excluded.map(e=>e.kind)).toContain('unclear-bottom');
+    expect(result.repetitions).toHaveLength(1);
+    expect(result.repetitions[0]!.incomplete).toBeUndefined();
+    expect(result.excluded).toEqual([]);
+  });
+  it('keeps a middle squat of three without standing up, marked on both sides', () => {
+    const three = [5,5,5,5,16,38,63,75,75,58,40,19,18,19,35,53,61,61,43,25,18,30,50,70,70,50,30,14,5,5,5,5];
+    const reps = detectSquats(series(three),'flexion',10).repetitions;
+    expect(reps.map(r => r.incomplete)).toEqual([{ end:'no-stand' },{ start:'no-stand', end:'no-stand' },{ start:'no-stand' }]);
+  });
+  it('needs a stance on at least one side and a visible turn at the bottom', () => {
+    // Tracking shows only the middle of a squat: no stance on either side.
+    const middle = detectSquats(series([...stand,null,30,50,70,80,70,50,30,null,...stand] as number[]),'flexion',10);
+    expect(middle.repetitions).toHaveLength(0);
+    expect(middle.reason).toContain('未確認下蹲前的站姿');
+    // Starts at the bottom right after a gap: the bottom itself is not seen turning.
+    const atBottom = detectSquats(series([...stand,null,80,79,70,50,30,10,1,...stand] as number[]),'flexion',10);
+    expect(atBottom.repetitions).toHaveLength(0);
+    expect(atBottom.excluded.map(e=>e.kind)).toContain('cut-off');
   });
   it('keeps the 10 s phase limit', () => {
     const stand = Array(60).fill(5);
