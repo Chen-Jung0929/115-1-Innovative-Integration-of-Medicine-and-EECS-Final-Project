@@ -88,6 +88,7 @@ describe('frontal timeline over analysed samples', () => {
     expect(on[5]!.view).toBe('side');
     expect(on[5]!.approximate).toBe(true);
     expect(on[5]!.lateral).not.toBeNull();
+    expect(on.every(f => f.footHold === null)).toBe(true); // ADR-152: foot hold only in true side views
   });
   it('opt-in: an oblique clip closer to frontal is checked like a frontal one and marked reference-only', () => {
     const oblique = () => { const p = pose(); p[11] = v(.42, .2); p[12] = v(.58, .2); return p; };
@@ -144,6 +145,26 @@ describe('side view in the timeline', () => {
   const halfK = { valid: true as const, rawAngleDeg: 155, invalidReasons: [] as [] };
   /** Side pose with the whole near/far leg moved sideways by dx (normalized), i.e. the foot moved. */
   const moved = (dx: number, lean = 0) => sidePose(lean).map((q, i) => i >= 25 && i <= 32 ? { ...q, x: q.x + dx } : q);
+  it('ADR-152: after standing, the near foot is held for knee-past-toe and drawing; shank lean stays raw', () => {
+    // Squat frames: the near (left) foot drifts 5 px back toward the heel side; knee 110°.
+    const drift = () => sidePose().map((q, i) => [27, 29, 31].includes(i) ? { ...q, x: q.x - .05 } : q);
+    const t = frontalTimeline([0, 1, 2, 3, 4].map(i => at(i, sidePose())).concat([5, 6].map(i => at(i, drift(), { left: bentK, right: bentK }))), 100, 100);
+    expect(t[3]!.footHold).toBeNull();
+    expect(t[4]!.footHold?.side).toBe('left');
+    expect(t[6]!.footHold?.points.map(p => p.x)).toEqual([.5, .47, .56]);
+    // held toe (56), not the drifted 51; the shank that scales it stays raw (knee 50,75 → ankle 45,90)
+    expect(t[6]!.lateral!.kneeForward.value).toBeCloseTo((50 - 56) / Math.hypot(5, 15), 8);
+    expect(t[6]!.lateral!.tibiaLean.value).toBeCloseTo(Math.atan2(5, 15) * 180 / Math.PI, 8); // raw ankle (45), not the held 50 (which would give 0°)
+  });
+  it('ADR-152: the hold waits for 5 straight-knee samples of the near leg', () => {
+    const t = frontalTimeline([0, 1, 2].map(i => at(i, sidePose(), { left: bentK, right: bentK })).concat([3, 4, 5, 6, 7].map(i => at(i, sidePose()))), 100, 100);
+    expect(t.slice(0, 7).every(f => f.footHold === null)).toBe(true);
+    expect(t[7]!.footHold).not.toBeNull();
+  });
+  it('ADR-152: no foot hold when the caller turns it off (Heavy sessions)', () => {
+    const t = frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, sidePose())), 100, 100, undefined, undefined, undefined, false);
+    expect(t.every(f => f.footHold === null)).toBe(true);
+  });
   it('side baseline: no whole-video line when no single stance holds ≥ 60% of the upright samples', () => {
     // Alternating stand / squat (no live 1 s lock); the stands are split between two foot positions 0.67 shank apart.
     const t = frontalTimeline([0, 1, 2, 3, 4, 5, 6, 7].map(i => i % 2 ? at(i, moved(i < 4 ? 0 : .1)) : at(i, sidePose(), { left: bentK, right: bentK })), 100, 100);

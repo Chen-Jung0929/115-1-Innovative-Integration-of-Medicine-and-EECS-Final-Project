@@ -37,6 +37,7 @@ import { calibrationNote, liftSession, nearLegLength, poseAt, sessionFlexion } f
 import { MANUAL_PITCH_RANGE, manualPitch, pitchLabel } from '../motion/devicePitch';
 import { Skeleton3D } from '../visualization/Skeleton3D';
 import { clinicalFlexionDetail, kneeToeNote, kneeToeValue, plainReason, qcStatus, reviewTimeText, showAngle, SIGNED_FLEXION_HELP, SIGNED_KNEE_HELP, trackingNotices, UNSIGNED_FLEXION_HELP } from './plain';
+import { sampleWithFootHold } from '../motion/footHold';
 import { frontalTimeline, occludedSide, type BaselineSource, type ViewChoice } from '../motion/frontalTimeline';
 import { defaultChartMetric, flexionSource } from '../motion/primaryAngle';
 import { cardAlt, cardValue, HIP_NOTE, KNEE_NOTE, signedDeg, SOURCE_SUFFIX, ViewSourceNote } from './flexionDisplay';
@@ -273,8 +274,10 @@ export function App() {
   const lift3d = useMemo(() => session ? liftSession(session.samples, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx, session.cameraPitch?.deg) : null, [session]);
   const poses3d = lift3d?.poses ?? null;
   const pose3d = poses3d && session && sample ? (held ? poseAt(session.samples, poses3d, timeMs, held, smoothMaxGapMs(hz)) : poses3d.get(sample.sampleIndex)) : undefined;
-  const frontal = useMemo(() => session && info ? frontalTimeline(session.samples, info.width, info.height, baselineSource, obliqueRef, viewChoice) : [], [session, info, baselineSource, obliqueRef, viewChoice]);
+  const frontal = useMemo(() => session && info ? frontalTimeline(session.samples, info.width, info.height, baselineSource, obliqueRef, viewChoice, angleModelVariant(session.metadata.model) !== 'heavy') : [], [session, info, baselineSource, obliqueRef, viewChoice]);
   const frontalFrame = sample ? frontal.find(f => f.sampleIndex === sample.sampleIndex) : undefined;
+  // ADR-152: side view, held near-foot points for drawing only (numbers other than knee-past-toe use the raw sample).
+  const drawnFeet = sampleWithFootHold(drawn, frontalFrame?.footHold);
   /** ADR-113: whole-clip view decides whether the big knee/hip number is 2D (side) or the 3D skeleton (frontal/oblique). */
   // Whole clip only (never frame by frame); the manual 「檢查方式」 choice wins over the automatic view.
   const clipView = viewChoice === 'side' ? 'side' : viewChoice === 'frontal' ? 'frontal' : frontal.find(f => f.clipView)?.clipView ?? null;
@@ -298,7 +301,7 @@ export function App() {
   const sourceHeight = info?.height ?? 360;
   const showReferenceLines = frontalView && !!session && !selecting;
   const useSquatOverlay = showSquatLines && linesDrawn(frontalFrame);
-  const exerciseRows = exerciseReadings(shownExercise, sample?.landmarks, sourceWidth, sourceHeight, cameraView);
+  const exerciseRows = exerciseReadings(shownExercise, sample?.landmarks, sourceWidth, sourceHeight, cameraView, sample?.tracking.armJump);
   const showTeamMarkers = markerReview || squatChecks || activity === 'sit-to-stand';
   const markerSample = showReferenceLines && showTeamMarkers && canDrawPelvis(drawn, sourceWidth, sourceHeight) ? drawn : undefined;
   const wholeFrameMarkers = session?.run?.pipeline.id !== 'roi-crop';
@@ -468,11 +471,11 @@ export function App() {
                 setSeeking(false);
               }}
               onError={() => { if (info) { setError(`影片播放解碼失敗：${DECODE_HELP}`); setSession(null); } }} />
-            <Overlay sample={drawn} width={sourceWidth} height={sourceHeight} side={side} diagnostic={workspace?.diagnostic ?? false} muted={showReferenceLines} />
-            {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawn} frame={frontalFrame} width={sourceWidth} height={sourceHeight} shoulderLabelForward={!!pelvisDrawing?.c7} />}
-            {showReferenceLines && useSquatOverlay && moreGuides && <GuideOverlay sample={drawn} frame={frontalFrame} width={sourceWidth} height={sourceHeight} />}
+            <Overlay sample={drawnFeet} width={sourceWidth} height={sourceHeight} side={side} diagnostic={workspace?.diagnostic ?? false} muted={showReferenceLines} />
+            {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} shoulderLabelForward={!!pelvisDrawing?.c7} />}
+            {showReferenceLines && useSquatOverlay && moreGuides && <GuideOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} />}
             {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} width={sourceWidth} height={sourceHeight} />}
-            {markerSample && pelvisDrawing && <PelvisOverlay sample={markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} />}
+            {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} />}
             {workspace?.overlay}
           </div>}
         </VideoReview>

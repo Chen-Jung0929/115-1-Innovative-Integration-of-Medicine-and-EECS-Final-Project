@@ -72,3 +72,12 @@ it('skeleton drawing moves smoothly between two tracked samples, values stay fro
   expect(smoothedSample([a, lost], 50, a, 250)).toBe(a);
   expect(smoothedSample([a, b], 50, a, 100)).toBe(a);
 });
+it('does not slide an arm toward a sample where that arm jumped (ADR-151)', () => {
+  const lm = (x: number) => Array.from({ length: 33 }, () => ({ x, y: .5, visibility: 1 }));
+  const a = makeSample({ sampleIndex: 0, sourceTimeMs: 0, requestedTimeMs: 0, landmarks: lm(.2) });
+  const b0 = makeSample({ sampleIndex: 1, sourceTimeMs: 200, requestedTimeMs: 200, landmarks: lm(.4) });
+  const b = { ...b0, tracking: { ...b0.tracking, armJump: { left: true, right: false } } };
+  const s = smoothedSample([a, b], 50, a, 250)!;
+  expect(s.landmarks[13]!.x).toBe(.2); expect(s.landmarks[15]!.x).toBe(.2);
+  expect(s.landmarks[14]!.x).toBeCloseTo(.25, 6); expect(s.landmarks[0]!.x).toBeCloseTo(.25, 6);
+});
