@@ -30,8 +30,12 @@ export const CUE_POLICY = {
   // Only checks that had no threshold before; none of the values above were changed.
   /** Frontal: shin (ankle→knee) tilted inward this much from vertical → knee-inward prompt (alongside kneeToeHipWidths). */
   shinValgusDeg: 3,
-  /** Side: trunk lean may exceed the shin lean by at most this much (trunk and shin roughly parallel). */
-  trunkTibiaMarginDeg: 0,
+  /**
+   * Side: trunk lean may exceed the shin lean by at most this much (trunk and shin roughly parallel). 10° = the edge of
+   * the neutral band in Straub & Powers 2024, and the number shown on the video. It was 0° (ADR-098), inside the 4°
+   * average error against motion capture (ADR-157).
+   */
+  trunkTibiaMarginDeg: 10,
   /**
    * The trunk–shin rule is judged at the bottom of the squat (as in the source), not on the way down where the
    * trunk normally leans first: only when the hip is below the knee OR the knee flexion proxy reaches this.

@@ -75,19 +75,39 @@ describe('guide overlay', () => {
   });
   it('a remark needs 200 ms before it is shown, so one noisy sample does not flash', () => {
     const seq = [false, true, false, true, true, true].map((deep, i) => { const s = { ...sample(pose(deep)), sampleIndex: i, sourceTimeMs: i * 100 } as Sample; return { sample: s, frame: liveGuideFrame(s, 300, 400) }; });
-    const held = heldGuides(seq, 300, 400), has = (i: number) => [...held.get(i)!].some(t => t.includes('多前傾'));
+    const held = heldGuides(seq, 300, 400), has = (i: number) => [...held.get(i)!.keys!].some(t => t.includes('多前傾'));
     expect([0, 1, 2, 3, 4, 5].map(has)).toEqual([false, false, false, false, false, true]);
   });
   it('a remark that was shown is drawn until the hold lets go', () => {
     const near = pose(true); for (const i of [11, 12]) near[i] = v(0.492, 0.5); // trunk about 4° from the shank: inside every limit
-    const seq = [true, true, true, false, false, false, false].map((off, i) => { const s = { ...sample(off ? pose(true) : near), sampleIndex: i, sourceTimeMs: i * 100 } as Sample; return { sample: s, frame: liveGuideFrame(s, 300, 400) }; });
+    const seq = [true, true, true, false, false, false, false, false].map((off, i) => { const s = { ...sample(off ? pose(true) : near), sampleIndex: i, sourceTimeMs: i * 100 } as Sample; return { sample: s, frame: liveGuideFrame(s, 300, 400) }; });
     const held = heldGuides(seq, 300, 400), r = recorder();
     const drawn = seq.map(({ sample, frame }, i) => drawGuides(r.ctx, sample, frame, 300, 400, { held: held.get(i) }).words.some(w => w.text.includes('上身多前傾')));
-    expect([...held.values()].map(h => h.size > 0)).toEqual([false, false, true, true, false, false, false]);
-    expect(drawn).toEqual([false, false, true, true, false, false, false]);
+    expect([...held.values()].map(h => h.keys!.size > 0)).toEqual([false, false, true, true, true, true, false, false]);
+    expect(drawn).toEqual([false, false, true, true, true, true, false, false]);
   });
-  it('someone standing is never called off balance, whatever the foot points say', () => {
-    const p = pose(false); for (const i of [29, 30, 31, 32]) p[i] = v(p[i]!.x + 0.3, p[i]!.y);
+  it('the number is the median of the last 0.3 s, so one noisy sample does not change it', () => {
+    const noisy = pose(true); for (const i of [11, 12]) noisy[i] = v(0.7, 0.6);
+    const seq = [0, 0, 0, 0, 1, 0].map((bad, i) => { const s = { ...sample(bad ? noisy : pose(true)), sampleIndex: i, sourceTimeMs: i * 100 } as Sample; return { sample: s, frame: liveGuideFrame(s, 300, 400) }; });
+    const held = heldGuides(seq, 300, 400), r = recorder();
+    const said = seq.map(({ sample, frame }, i) => drawGuides(r.ctx, sample, frame, 300, 400, { held: held.get(i) }).words.find(w => w.text.includes('多前傾'))?.text);
+    expect(said[3]).toBeDefined(); expect(said[4]).toBe(said[3]); expect(said[5]).toBe(said[3]);
+  });
+  it('an ankle point that jumps at the bottom of the squat: no shank remark there', () => {
+    const jumped = pose(true); for (const i of [27, 28]) jumped[i] = v(0.75, 0.9);
+    const seq = [0, 0, 0, 0, 0, 1, 1, 1, 1].map((bad, i) => { const s = { ...sample(bad ? jumped : pose(false)), left: { valid: true, rawAngleDeg: bad ? 80 : 178 }, right: { valid: true, rawAngleDeg: bad ? 80 : 178 }, sampleIndex: i, sourceTimeMs: i * 100 } as unknown as Sample; return { sample: s, frame: liveGuideFrame(s, 300, 400) }; });
+    const held = heldGuides(seq, 300, 400), r = recorder();
+    expect(seq.map((_, i) => held.get(i)!.shankOk)).toEqual([true, true, true, true, true, false, false, false, false]);
+    for (const [i, { sample, frame }] of seq.entries()) expect(drawGuides(r.ctx, sample, frame, 300, 400, { held: held.get(i) }).words).toEqual([]);
+  });
+  it('someone off centre is only named while squatting (checked against force plates in squats)', () => {
+    const p: Landmark[] = Array.from({ length: 33 }, () => v(0.6, 0.3));
+    for (const [l, r, y, half] of [[7, 8, 0.15, 0.03], [11, 12, 0.3, 0.12], [13, 14, 0.42, 0.13], [15, 16, 0.5, 0.13], [23, 24, 0.55, 0.06], [25, 26, 0.7, 0.07], [27, 28, 0.88, 0.1], [29, 30, 0.9, 0.1], [31, 32, 0.93, 0.1]] as const) { const x = y > 0.6 ? 0.5 : 0.58; p[l] = v(x + half, y); p[r] = v(x - half, y); }
+    const words = (kneeDeg: number) => { const s = { ...sample(p), left: { valid: true, rawAngleDeg: kneeDeg }, right: { valid: true, rawAngleDeg: kneeDeg } } as unknown as Sample; return drawGuides(recorder().ctx, s, { view: 'frontal', lateral: null, tracked: true, approximate: false }, 300, 400).words.map(w => w.text); };
+    expect(words(120)).toContain('重心偏左腳'); expect(words(178)).not.toContain('重心偏左腳');
+  });
+  it('side view never calls anyone off balance, whatever the foot points say', () => {
+    const p = pose(true); for (const i of [29, 30, 31, 32]) p[i] = v(p[i]!.x + 0.3, p[i]!.y);
     expect(draw(p).texts.some(x => x.t.includes('重心'))).toBe(false);
   });
 });

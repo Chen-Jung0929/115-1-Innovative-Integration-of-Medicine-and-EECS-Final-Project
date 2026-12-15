@@ -1,15 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { Sample } from '../domain/analysis';
 import { flexionProxy, type Point } from '../biomechanics/knee';
 import { lowSquat } from '../motion/frontalCues';
 import { createWordHold } from '../motion/wordHold';
+import { createShankTrust } from '../motion/shankTrust';
 import { footInView } from '../biomechanics/feet';
 import { measureLateral } from '../biomechanics/lateral';
 import { referenceView } from './BodyReferenceOverlay';
 import { BODY, EST, REF, kneeWedge, overlayUnit } from './overlayStyle';
 import type { BoardEntry, Word, WordBoard } from './OverlayWords';
 import { ARM_POINTS } from '../tracking/armJump';
-import { GUIDE_POLICY, GUIDE_POLICY_LEAVING, GUIDE_POLICY_LINGER, type GuidePolicy, frontalComText, frontalGuides, frontalHandText, kneeText, trunkShankText, sideComText, sideGuides, sideHandText } from '../biomechanics/guides';
+import { GUIDE_POLICY, GUIDE_POLICY_LEAVING, GUIDE_POLICY_LINGER, type GuidePolicy, frontalComText, frontalGuides, frontalHandText, kneeText, trunkShankText, sideGuides, sideHandText } from '../biomechanics/guides';
 import type { FrontalFrame } from '../motion/frontalTimeline';
 
 /** Same four colour meanings as the check lines (overlayStyle.ts). */
@@ -26,8 +27,17 @@ export function liveGuideFrame(sample: Sample, width: number, height: number): G
   return { view, lateral: view === 'side' ? measureLateral(sample.landmarks, width, height) : null, tracked: sample.tracking.accepted, approximate: false };
 }
 
+/** What one sample alone cannot tell, from `heldGuides` (upload) or `useHeldGuides` (live). */
+export interface SteadyGuides {
+  /** Word keys (`wordKey`) that have held long enough to be shown; null = not held yet, show all. */
+  keys: ReadonlySet<string> | null;
+  /** Trunk–shank difference, median of the last 0.3 s, so the number can be read; null when there is none. */
+  diffDeg: number | null;
+  /** False while the ankle point is clearly misplaced: no shank line and no remark about it. */
+  shankOk: boolean;
+}
 export interface GuideOptions { mirrored?: boolean; /** Also name every line and mark. */ names?: boolean; /** Also name the shoulder, hip and trunk lines (live camera, where no check lines name them). */ bodyNames?: boolean;
-  /** Word keys (`wordKey`) that have held long enough to be shown; leave out to show all. */ held?: ReadonlySet<string> | undefined;
+  /** What has held over the last samples; leave out to judge this sample alone. */ held?: SteadyGuides | undefined;
   /** Only for the hold itself: judge by the leaving limits, without drawing a held remark on until the hold lets go. */ judging?: boolean }
 const NOTHING: BoardEntry = { words: [], marks: [] };
 /** The same remark whatever its number or size, so a changing value does not restart its hold. */
@@ -74,8 +84,8 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
   const at = (i: number): Point => ({ x: landmarks[i]!.x * width, y: landmarks[i]!.y * height });
   /** The remark if it is past its limit and has held; one already shown stays until the hold lets go of it, so it never flashes. */
   const steady = (say: (p: GuidePolicy) => string | null, now = true): string | null => {
-    const text = (now ? say(GUIDE_POLICY) : null) ?? (!held ? null : judging ? (now ? say(GUIDE_POLICY_LEAVING) : null) : say(GUIDE_POLICY_LINGER));
-    return text && (!held || held.has(wordKey(text))) ? text : null;
+    const text = (now ? say(GUIDE_POLICY) : null) ?? (!held?.keys ? null : judging ? (now ? say(GUIDE_POLICY_LEAVING) : null) : say(GUIDE_POLICY_LINGER));
+    return text && (!held?.keys || held.keys.has(wordKey(text))) ? text : null;
   };
   const done = (): BoardEntry => {
     ctx.restore();
@@ -100,20 +110,19 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
       say(text, '手腳對齊線', { x: wrist.x + g.forward * unit * 5, y: wrist.y }, ahead);
     }
     // Shank direction through the hip, only low in the squat (same depth rule as the trunk–shank prompt).
-    const low = lowSquat(lat, flexionProxy(lat.side === 'left' ? sample.left : sample.right));
-    const leaning = g.parallel && steady(p => trunkShankText(g.parallel!.diffDeg, p), low);
+    const shankOk = held?.shankOk ?? true, diffDeg = held?.diffDeg ?? g.parallel?.diffDeg ?? 0;
+    const low = shankOk && lowSquat(lat, flexionProxy(lat.side === 'left' ? sample.left : sample.right));
+    const leaning = g.parallel && shankOk ? steady(p => trunkShankText(diffDeg, p), low) : null;
     if (g.parallel && (low || leaning)) {
       const { from, to } = g.parallel, text = leaning;
       quiet(!text, () => line(from, to, PARALLEL, unit * 1.1, [unit * 3, unit * 1.6]));
       say(text, '小腿方向', { x: to.x + g.forward * unit * 3, y: to.y - unit * 2 }, ahead);
     }
-    // Someone standing upright is in balance, so a centre of mass off the foot there only means badly placed foot points.
-    const flexed = flexionProxy(lat.side === 'left' ? sample.left : sample.right), squatting = flexed !== null && flexed >= GUIDE_POLICY.squatKneeFlexionDeg;
+    // The position only: along the foot the estimate is too far forward to call anyone off balance (ADR-157).
     if (g.com) {
-      const { point, alongFoot, overFeet } = g.com, text = steady(p => overFeet && p !== GUIDE_POLICY_LINGER ? null : sideComText(alongFoot, p), squatting);
-      if (text) line(point, { x: point.x, y: g.midFoot.y }, COM, unit * 0.9, [unit * 1.2, unit * 1.6]);
+      const { point } = g.com;
       comMark(point); marks.push(point);
-      say(text, '重心', { x: point.x + g.forward * unit * 5, y: point.y }, ahead);
+      say(null, '重心', { x: point.x + g.forward * unit * 5, y: point.y }, ahead);
     }
     if (names && bodyNames) { const s = at(lat.side === 'left' ? 11 : 12), h = at(lat.side === 'left' ? 23 : 24); words.push({ text: '上身', at: { x: Math[g.forward > 0 ? 'min' : 'max'](s.x, h.x) - g.forward * unit * 4, y: s.y + (h.y - s.y) * 0.3 }, align: behind, level: 'name' }); }
     return done();
@@ -146,7 +155,9 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     words.push({ text, at: { x: (outDir[s] > 0 ? Math.max(k.knee.x, k.toeX) : Math.min(k.knee.x, k.toeX)) + outDir[s] * unit * 5, y: k.knee.y }, align: away(outDir[s]), level: 'note' });
   }
   if (g.com) {
-    const { point, towardLeft, floorY } = g.com, text = steady(p => frontalComText(towardLeft, p));
+    const { point, towardLeft, floorY } = g.com, flex = [flexionProxy(sample.left), flexionProxy(sample.right)].filter(f => f !== null);
+    // Checked against force plates in squats only, so someone standing is not judged.
+    const squatting = flex.length > 0 && Math.max(...flex) >= GUIDE_POLICY.squatKneeFlexionDeg, text = steady(p => frontalComText(towardLeft, p), squatting);
     if (text) line(point, { x: point.x, y: floorY }, COM, unit * 0.9, [unit * 1.2, unit * 1.6]);
     comMark(point); marks.push(point);
     say(text, '重心', { x: point.x + unit * 5, y: point.y }, 'left');
@@ -158,21 +169,36 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
 }
 
 const NO_INK = new Proxy({}, { get: () => () => undefined, set: () => true }) as CanvasRenderingContext2D;
-/** Feeds one sample to the hold: what is past its limit now, plus what is shown and not yet clearly back inside. */
-function holdStep(hold: ReturnType<typeof createWordHold>, sample: Sample, frame: GuideFrame, width: number, height: number) {
-  // A red prompt replaces the knee remark on screen; for the hold the knee is still off.
-  const bare = { ...frame, cues: [] }, keys = (held?: ReadonlySet<string>) => drawGuides(NO_INK, sample, bare, width, height, held ? { held, judging: true } : {}).words.map(w => wordKey(w.text));
-  return hold(sample.sourceTimeMs, shown => [...keys(), ...keys(shown)]);
+const DIFF_WINDOW_MS = 300;
+/** Feed samples in time order; going back in time starts over. */
+function createSteadyGuides(width: number, height: number) {
+  const hold = createWordHold(), trust = createShankTrust(width, height);
+  let recent: { timeMs: number; diff: number }[] = [];
+  return (sample: Sample, frame: GuideFrame): SteadyGuides => {
+    const now = sample.sourceTimeMs, side = frame.view === 'side' && frame.tracked && frame.lateral ? frame.lateral.side : null;
+    const flex = side && flexionProxy(sample[side]), shankOk = trust(now, sample.landmarks, side, flex);
+    recent = side ? recent.filter(r => r.timeMs < now && now - r.timeMs <= DIFF_WINDOW_MS) : [];
+    // Low in the squat only, as judged: samples from the way down would drag the median.
+    const diff = side && shankOk && lowSquat(frame.lateral!, flex) ? sideGuides(sample.landmarks, width, height, side)?.parallel?.diffDeg : undefined;
+    if (diff !== undefined) recent.push({ timeMs: now, diff });
+    const sorted = recent.map(r => r.diff).sort((a, b) => a - b), n = sorted.length;
+    const diffDeg = n ? (sorted[(n - 1) >> 1]! + sorted[n >> 1]!) / 2 : null;
+    // What is past its limit now, plus what is shown and not yet clearly back inside. A red prompt replaces the knee
+    // remark on screen; for the hold the knee is still off.
+    const bare = { ...frame, cues: [] };
+    const said = (keys: ReadonlySet<string> | null) => drawGuides(NO_INK, sample, bare, width, height, { held: { keys, diffDeg, shankOk }, judging: !!keys }).words.map(w => wordKey(w.text));
+    return { keys: hold(now, shown => [...said(null), ...said(shown)]), diffDeg, shankOk };
+  };
 }
-/** Uploaded video: the remarks to show at each sample, by sample index. */
-export function heldGuides(samples: readonly { sample: Sample; frame: GuideFrame }[], width: number, height: number): Map<number, ReadonlySet<string>> {
-  const hold = createWordHold();
-  return new Map(samples.map(({ sample, frame }) => [sample.sampleIndex, holdStep(hold, sample, frame, width, height)]));
+/** Uploaded video: what to show at each sample, by sample index. */
+export function heldGuides(samples: readonly { sample: Sample; frame: GuideFrame }[], width: number, height: number): Map<number, SteadyGuides> {
+  const step = createSteadyGuides(width, height);
+  return new Map(samples.map(({ sample, frame }) => [sample.sampleIndex, step(sample, frame)]));
 }
 /** Live camera: the same, one sample at a time. */
-export function useHeldGuides(sample: Sample | undefined, frame: GuideFrame | undefined, width: number, height: number): ReadonlySet<string> | undefined {
-  const [hold] = useState(() => createWordHold());
-  return useMemo(() => sample && frame ? holdStep(hold, sample, frame, width, height) : undefined, [hold, sample, frame, width, height]);
+export function useHeldGuides(sample: Sample | undefined, frame: GuideFrame | undefined, width: number, height: number): SteadyGuides | undefined {
+  const step = useMemo(() => createSteadyGuides(width, height), [width, height]);
+  return useMemo(() => sample && frame ? step(sample, frame) : undefined, [step, sample, frame]);
 }
 
 export function GuideOverlay({ sample, frame, width, height, board, mirrored = false, names = false, bodyNames = false, held }: { sample: Sample | undefined; frame: GuideFrame | undefined; width: number; height: number; board: WordBoard } & GuideOptions) {

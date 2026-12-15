@@ -4,7 +4,8 @@ import { sourcePoint, type Point } from './knee';
 /**
  * Extra therapist reference lines (iteration 58): the lines physiotherapists draw by eye on a squat
  * (Movement analysis handout p.2–5, p.7). All values are 2D image-plane geometry from MediaPipe points,
- * NOT clinical measurements, and have not been checked against a reference system (尚未驗證).
+ * NOT clinical measurements. Trunk–shank difference and centre of mass were compared with motion capture and force
+ * plates (ADR-157, docs/updates/force-plate-check.md); the hand and knee lines have not been checked (尚未驗證).
  * Display-only: nothing here feeds prompts, exports or thresholds.
  */
 export const GUIDE_POLICY = {
@@ -18,7 +19,7 @@ export const GUIDE_POLICY = {
   armsRaisedHipWidths: 0.1,
   /** Side view: hand within this many shank lengths of the mid-foot line = "over the foot". */
   handOverFootShank: 0.2,
-  /** Side view: trunk–tibia angle beyond this many degrees either way = hip or knee bias (Straub & Powers 2024). */
+  /** Side view: trunk–tibia angle beyond this many degrees either way is named (the ±10° neutral band of Straub & Powers 2024). */
   biasDeg: 10,
   /** Side view: a larger trunk–shank difference than this comes from badly tracked legs, not from a squat. */
   implausibleDiffDeg: 60,
@@ -30,27 +31,23 @@ export const GUIDE_POLICY = {
   squatKneeFlexionDeg: 30,
   /** Frontal: wrist within this many hip widths of its foot line = "hand over the foot". */
   handOverFootHipWidths: 0.25,
-  /** Frontal: centre of mass within this fraction of half the foot spacing = "between the feet". 0.3 called a symmetric standing person (holding dumbbells) "toward the left foot"
-   * (user report 2026-12-15): a 2D estimate is not finer than about half of half the stance. */
-  comCentredHalfStance: 0.5,
   /**
-   * Side view: MediaPipe's toe point is the base of the toes (foot_index), short of the toe tip, and a squat
-   * foreshortens the foot, so the centre of mass is called past the toes only beyond this fraction of the heel→toe-point length.
+   * Frontal, while squatting: centre of mass within this fraction of half the foot spacing = "between the feet".
+   * Force plates (ADR-157, 14 lab clips): the estimate is 0.10 off on average; at 0.3 no even squat was named and the
+   * named side was always the loaded one. Standing is not judged.
    */
-  comPastToeFoot: 1.25,
-  /** Side view: the same room behind the heel point. Without it people simply standing were called behind their heels (review 2026-12-15). */
-  comBehindHeelFoot: 0.25,
+  comCentredHalfStance: 0.3,
   /** Side view: feet this many shank lengths apart front to back = split stance, so one foot alone says nothing about hands or balance. */
   splitStanceShank: 0.4,
 } as const;
 export type GuidePolicy = { [K in keyof typeof GUIDE_POLICY]: (typeof GUIDE_POLICY)[K] extends number ? number : string };
 /** A remark already on screen stays until the value is clearly back inside, so it does not blink around the limit. */
 export const GUIDE_POLICY_LEAVING: GuidePolicy = {
-  ...GUIDE_POLICY, handOverFootShank: 0.15, biasDeg: 8, kneeOffsetHipWidths: 0.16, handOverFootHipWidths: 0.2, comCentredHalfStance: 0.42, comPastToeFoot: 1.2, comBehindHeelFoot: 0.2,
+  ...GUIDE_POLICY, handOverFootShank: 0.15, biasDeg: 8, kneeOffsetHipWidths: 0.16, handOverFootHipWidths: 0.2, comCentredHalfStance: 0.24,
 };
 /** No limits, only the direction: what a remark still says while it is held for a moment after its value went back. */
 export const GUIDE_POLICY_LINGER: GuidePolicy = {
-  ...GUIDE_POLICY, handOverFootShank: 0, biasDeg: 0, kneeOffsetHipWidths: 0, handOverFootHipWidths: 0, comCentredHalfStance: 0, comPastToeFoot: 1, comBehindHeelFoot: 0,
+  ...GUIDE_POLICY, handOverFootShank: 0, biasDeg: 0, kneeOffsetHipWidths: 0, handOverFootHipWidths: 0, comCentredHalfStance: 0,
 };
 
 /**
@@ -74,7 +71,7 @@ const mean = (ps: Point[]): Point => ({ x: ps.reduce((s, p) => s + p.x, 0) / ps.
 /**
  * Whole-body centre of mass in the image (pixels), from 12 segments. A limb segment whose points are not
  * reliable borrows the other side's segment (in a side view the far arm/leg is usually hidden); head and
- * trunk must be reliable. Returns null when that is not possible. Rough 2D estimate, not validated.
+ * trunk must be reliable. Returns null when that is not possible. Rough 2D estimate.
  */
 export function centreOfMass(landmarks: readonly Landmark[], width: number, height: number): Point | null {
   const pts = (ids: number[]): Point | null => {
@@ -115,8 +112,11 @@ export interface SideGuides {
   hand: { wrist: Point; offset: number } | null;
   /** Shank direction drawn through the hip, as long as the trunk, to compare with the trunk; null when the hip or shoulder is not available. */
   parallel: { from: Point; to: Point; diffDeg: number } | null;
-  /** Centre of mass and where it falls along the near foot (0 = heel, 1 = MediaPipe toe point, which sits near the base of the toes); null when unavailable. */
-  com: { point: Point; alongFoot: number; /** Inside the span of both feet (the other foot stands further forward or back). */ overFeet: boolean } | null;
+  /**
+   * Centre of mass and where it falls along the near foot (0 = heel, 1 = MediaPipe toe point); null when unavailable.
+   * Drawn but never judged: against force plates it lies 0.3 foot lengths too far forward on average (ADR-157).
+   */
+  com: { point: Point; alongFoot: number } | null;
   /** One foot clearly in front of the other: the hands are not judged against the near foot alone. */
   split: boolean;
 }
@@ -149,9 +149,7 @@ export function sideGuides(landmarks: readonly Landmark[], width: number, height
   const split = !!farHeel && !!farToe && Math.abs((farHeel.x + farToe.x) / 2 - midFoot.x) > p.splitStanceShank * shank;
   let com: SideGuides['com'] = null;
   if (c) {
-    // Balance is over both feet: with one foot further forward, beyond the near toes is not yet off balance.
-    const along = [heel, toe, ...(split ? [farHeel!, farToe!] : [])].map(q => (q.x - heel.x) * forward / footLen), alongFoot = (c.x - heel.x) * forward / footLen;
-    com = { point: c, alongFoot, overFeet: alongFoot >= Math.min(...along) - p.comBehindHeelFoot && alongFoot <= Math.max(...along) + p.comPastToeFoot - 1 };
+    com = { point: c, alongFoot: (c.x - heel.x) * forward / footLen };
   }
   return { forward, midFoot, heel, toe, hand, parallel, com, split };
 }
@@ -207,20 +205,16 @@ export function sideHandText(offset: number, p: GuidePolicy = GUIDE_POLICY): str
 }
 /**
  * Trunk–tibia angle (trunk lean minus shank lean) low in the squat (the caller checks depth). Described, not judged:
- * Straub & Powers 2024 (IJSPT 19(4):490–501) read more than 10° either way as a hip- or knee-extensor bias, and within
- * 10° as neutral. Our angle is a 2D image estimate, so the bias is an inference, not a measured load.
+ * Straub & Powers 2024 (IJSPT 19(4):490–501) read more than 10° as a hip- or knee-extensor bias. Against measured
+ * joint moments (ADR-157) only 38 % of the moments named that way really had a larger hip than knee moment, so the
+ * words give the angle and no longer say which muscles work harder.
  */
 export function trunkShankText(diffDeg: number, p: GuidePolicy = GUIDE_POLICY): string | null {
   const d = Math.round(diffDeg);
   if (Math.abs(d) > p.implausibleDiffDeg) return null;
-  if (d > p.biasDeg) return `上身多前傾 ${d}°：偏髖出力`;
-  if (d < -p.biasDeg) return `小腿多前傾 ${-d}°：偏膝出力`;
+  if (d > p.biasDeg) return `上身多前傾 ${d}°`;
+  if (d < -p.biasDeg) return `小腿多前傾 ${-d}°`;
   return null;
-}
-export function sideComText(alongFoot: number, p: GuidePolicy = GUIDE_POLICY): string | null {
-  if (alongFoot < -p.comBehindHeelFoot) return '重心在腳跟後面';
-  // The toe point is short of the toe tip, so only clearly beyond it counts.
-  return alongFoot > p.comPastToeFoot ? '重心超過腳尖' : null;
 }
 export function frontalComText(towardLeft: number, p: GuidePolicy = GUIDE_POLICY): string | null {
   if (Math.abs(towardLeft) <= p.comCentredHalfStance) return null;

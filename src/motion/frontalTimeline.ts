@@ -6,6 +6,7 @@ import { gateReason } from '../tracking/gate';
 import { BASELINE_POLICY, createBaselineAnchor, type BaselinePolicy, type BaselineState } from './baseline';
 import { createCueTracker, instantCues, lateralCues, mergeSideCues, type Cue } from './frontalCues';
 import { FOOT_POINTS, createFootHold, withHeldFoot, type FootHold } from './footHold';
+import { createShankTrust } from './shankTrust';
 import { LATERAL_POLICY, classifyView, measureLateral, measureSidePlumb, nearSide, sideAnchor, viewRatio, type LateralMetrics, type SidePlumb, type ViewKind } from '../biomechanics/lateral';
 
 /**
@@ -136,6 +137,7 @@ export function frontalTimeline(samples: readonly Sample[], width: number, heigh
   const anchor = createBaselineAnchor();
   const sideLock = createBaselineAnchor(SIDE_BASELINE_POLICY);
   const footHold = createFootHold(width, height);
+  const shankTrust = createShankTrust(width, height);
   const offlineSide = offlineSideCalibration(samples, width, height, choice === 'side');
   let sideLiveOnly = false;
   const clipView = wholeVideoView(samples, width, height);
@@ -223,7 +225,9 @@ export function frontalTimeline(samples: readonly Sample[], width: number, heigh
       const m = measureSidePlumb(s.landmarks, width, height, near, sideBaseline.x);
       sidePlumb = reason ? { ear: blocked(reason), shoulder: blocked(reason), hip: blocked(reason) } : m;
     } else sideLock.update({ timeMs: s.sourceTimeMs, heel: null, hipWidthPx: null });
-    const instant = !usable ? [] : view === 'frontal' ? instantCues(metrics, knee) : view === 'side' && lateral ? lateralCues(lateral, knee[lateral.side], sidePlumb) : [];
+    // ADR-157: a shank on a misplaced ankle point says nothing about trunk against shin.
+    const shankOk = shankTrust(s.sourceTimeMs, s.landmarks, usable && view === 'side' && lateral ? lateral.side : null, lateral ? knee[lateral.side] : null);
+    const instant = !usable ? [] : view === 'frontal' ? instantCues(metrics, knee) : view === 'side' && lateral ? lateralCues(lateral, knee[lateral.side], sidePlumb).filter(c => shankOk || c.id !== 'trunk-tibia') : [];
     // Side prompts are debounced separately, then merged for display, so adding the trunk lean does not restart the hold.
     const tracked = tracker.update(s.sourceTimeMs, instant);
     const cues = view === 'side' ? mergeSideCues(tracked) : tracked;

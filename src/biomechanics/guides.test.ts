@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Landmark } from '../domain/analysis';
-import { centreOfMass, frontalComText, frontalGuides, frontalHandText, kneeText, trunkShankText, sideComText, sideGuides, sideHandText } from './guides';
+import { centreOfMass, frontalComText, frontalGuides, frontalHandText, kneeText, trunkShankText, sideGuides, sideHandText } from './guides';
 
 const v = (x: number, y: number, visibility = 1): Landmark => ({ x, y, visibility });
 
@@ -41,10 +41,10 @@ describe('frontal guides', () => {
     for (const i of [0, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24]) p[i] = { ...p[i]!, x: p[i]!.x + 0.06 }; // upper body toward image right = person's left
     expect(frontalComText(frontalGuides(p, 100, 100, SQUAT)!.com!.towardLeft)).toBe('重心偏左腳');
   });
-  it('centre-of-mass words: within half of half the stance is centred', () => {
-    expect(frontalComText(0.45)).toBeNull();
-    expect(frontalComText(0.55)).toBe('重心偏左腳');
-    expect(frontalComText(-0.55)).toBe('重心偏右腳');
+  it('centre-of-mass words: within 0.3 of half the stance is centred', () => {
+    expect(frontalComText(0.28)).toBeNull();
+    expect(frontalComText(0.35)).toBe('重心偏左腳');
+    expect(frontalComText(-0.35)).toBe('重心偏右腳');
   });
   it('knee offset only while squatting; + = inward (toward the other leg)', () => {
     expect(frontalGuides(front(), 100, 100, STAND)!.knee.left).toBeNull(); // straight leg
@@ -93,8 +93,8 @@ describe('side guides', () => {
     const g = sideGuides(side(50, null), 100, 100, 'left')!.parallel!;
     expect((g.to.x - g.from.x) / (g.from.y - g.to.y)).toBeCloseTo(Math.tan(30 * Math.PI / 180), 6);
     expect(g.diffDeg).toBeCloseTo(20, 6);
-    expect(trunkShankText(g.diffDeg)).toBe('上身多前傾 20°：偏髖出力');
-    expect(trunkShankText(-36)).toBe('小腿多前傾 36°：偏膝出力');
+    expect(trunkShankText(g.diffDeg)).toBe('上身多前傾 20°');
+    expect(trunkShankText(-36)).toBe('小腿多前傾 36°');
     for (const d of [10, 3, 0, -3, -10]) expect(trunkShankText(d)).toBeNull();
   });
   it('heel and toe points swapped (foot pointing away from the bent knee): no side guides', () => {
@@ -107,19 +107,9 @@ describe('side guides', () => {
     expect(sideHandText(sideGuides(side(30, midFootX), 100, 100, 'left')!.hand!.offset)).toBeNull();
     expect(sideHandText(sideGuides(side(30, midFootX + 0.15), 100, 100, 'left')!.hand!.offset)).toBe('手往前掉');
   });
-  it('split stance (user report): the centre of mass between the feet is not "past the toes", and the hands are not judged', () => {
+  it('split stance (user report): the hands are not judged against the near foot alone', () => {
     const p = side(30, null), apart = p.map(q => ({ ...q })); apart[30] = v(0.77, 0.92); apart[32] = v(0.88, 0.92); // other foot visible, further forward
-    for (const i of [0, 7, 8, 11, 12, 13, 14]) { p[i] = { ...p[i]!, x: p[i]!.x + 0.4 }; apart[i] = { ...apart[i]!, x: apart[i]!.x + 0.4 }; }
-    const one = sideGuides(p, 100, 100, 'left')!, two = sideGuides(apart, 100, 100, 'left')!;
-    expect(one.split).toBe(false); expect(two.split).toBe(true);
-    expect(sideComText(one.com!.alongFoot)).toBe('重心超過腳尖'); expect(one.com!.overFeet).toBe(false);
-    expect(two.com!.alongFoot).toBeGreaterThan(1.25); expect(two.com!.overFeet).toBe(true);
-  });
-  it('centre of mass position along the foot in words', () => {
-    expect(sideComText(-0.3)).toBe('重心在腳跟後面');
-    expect(sideComText(-0.1)).toBeNull(); // people simply standing (review 2026-12-15)
-    for (const ok of [0.1, 0.5, 0.9, 1.1]) expect(sideComText(ok)).toBeNull(); // toe point is short of the toe tip
-    expect(sideComText(1.4)).toBe('重心超過腳尖');
-    expect(sideGuides(side(30, null), 100, 100, 'left')!.com).not.toBeNull();
+    expect(sideGuides(p, 100, 100, 'left')!.split).toBe(false); expect(sideGuides(apart, 100, 100, 'left')!.split).toBe(true);
+    expect(sideGuides(p, 100, 100, 'left')!.com).not.toBeNull();
   });
 });

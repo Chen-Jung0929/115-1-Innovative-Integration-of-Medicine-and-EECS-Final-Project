@@ -32,7 +32,7 @@
 | 膝蓋前移 | `kneeForwardShank` | 膝（關節點，不是髕骨前緣）超過腳尖鉛垂線多少，小腿長為單位 | > 0.6 | 暫定（工程預設），ADR-056 |
 | 上身前傾 | `trunkForwardDeg` | 靠鏡頭側髖→肩與畫面垂直的夾角 | > 45° | 暫定（工程預設），ADR-056 |
 | 肩膀超過腳踝線 | `sideShoulderForwardShank` | 肩在過腳踝點基準線前方多少，小腿長為單位（蹲下時） | > 0.4 | 暫定（工程預設），ADR-096 |
-| 上身與小腿平行 | `trunkTibiaMarginDeg` | 上身前傾角 − 小腿前傾角（腳踝→膝與畫面垂直的夾角），只在蹲到底時判斷 | > 0° | **暫定，文獻（SOMA 2025）**，ADR-098 |
+| 上身與小腿平行 | `trunkTibiaMarginDeg` | 上身前傾角 − 小腿前傾角（腳踝→膝與畫面垂直的夾角），只在蹲到底時判斷 | > 10° | **暫定，文獻（Straub & Powers 2024 的中性範圍）**，ADR-157；原為 0°（ADR-098） |
 | 「蹲到底」的條件 | `trunkTibiaMinKneeFlexionDeg` | 髖低於膝，或膝屈曲 proxy 達此值（下蹲途中上身本來就先前傾，不判斷） | ≥ 90° | 暫定（工程預設），ADR-098 |
 | 蹲的深度 | `hipBelowKneeShank` | 靠鏡頭側髖比膝低多少，小腿長為單位（`hip-below-knee-near-side-shank-length-v1`）；只顯示「✓ 蹲得夠深」，不是警告 | > 0 | **暫定，文獻（SOMA 2025）**，ADR-098 |
 
