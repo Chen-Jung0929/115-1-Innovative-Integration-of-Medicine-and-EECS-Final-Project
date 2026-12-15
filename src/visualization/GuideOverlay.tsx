@@ -3,6 +3,7 @@ import type { Sample } from '../domain/analysis';
 import { flexionProxy, type Point } from '../biomechanics/knee';
 import { lowSquat } from '../motion/frontalCues';
 import { createWordHold } from '../motion/wordHold';
+import { createFrontalSquat } from '../motion/frontalSquat';
 import { createShankTrust } from '../motion/shankTrust';
 import { footInView } from '../biomechanics/feet';
 import { measureLateral } from '../biomechanics/lateral';
@@ -19,7 +20,7 @@ const HAND = REF, PARALLEL = REF, COM = EST;
 const QUIET = 0.5;
 
 /** What the overlay needs from a frame: the uploaded-video FrontalFrame has it, the live camera builds it per sample. */
-export type GuideFrame = Pick<FrontalFrame, 'view' | 'lateral' | 'tracked' | 'approximate'> & Partial<Pick<FrontalFrame, 'cues'>>;
+export type GuideFrame = Pick<FrontalFrame, 'view' | 'lateral' | 'tracked' | 'approximate'> & Partial<Pick<FrontalFrame, 'cues' | 'shankOk'>>;
 
 /** Live camera: view and side metrics of the current sample alone (no whole clip to judge from). */
 export function liveGuideFrame(sample: Sample, width: number, height: number): GuideFrame {
@@ -35,6 +36,8 @@ export interface SteadyGuides {
   diffDeg: number | null;
   /** False while the ankle point is clearly misplaced: no shank line and no remark about it. */
   shankOk: boolean;
+  /** Frontal view: the hips are clearly lower than when standing. */
+  squatting: boolean;
 }
 export interface GuideOptions { mirrored?: boolean; /** Also name every line and mark. */ names?: boolean; /** Also name the shoulder, hip and trunk lines (live camera, where no check lines name them). */ bodyNames?: boolean;
   /** What has held over the last samples; leave out to judge this sample alone. */ held?: SteadyGuides | undefined;
@@ -155,9 +158,9 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     words.push({ text, at: { x: (outDir[s] > 0 ? Math.max(k.knee.x, k.toeX) : Math.min(k.knee.x, k.toeX)) + outDir[s] * unit * 5, y: k.knee.y }, align: away(outDir[s]), level: 'note' });
   }
   if (g.com) {
-    const { point, towardLeft, floorY } = g.com, flex = [flexionProxy(sample.left), flexionProxy(sample.right)].filter(f => f !== null);
+    const { point, towardLeft, floorY } = g.com;
     // Checked against force plates in squats only, so someone standing is not judged.
-    const squatting = flex.length > 0 && Math.max(...flex) >= GUIDE_POLICY.squatKneeFlexionDeg, text = steady(p => frontalComText(towardLeft, p), squatting);
+    const text = steady(p => frontalComText(towardLeft, p), held?.squatting ?? false);
     if (text) line(point, { x: point.x, y: floorY }, COM, unit * 0.9, [unit * 1.2, unit * 1.6]);
     comMark(point); marks.push(point);
     say(text, '重心', { x: point.x + unit * 5, y: point.y }, 'left');
@@ -172,11 +175,13 @@ const NO_INK = new Proxy({}, { get: () => () => undefined, set: () => true }) as
 const DIFF_WINDOW_MS = 300;
 /** Feed samples in time order; going back in time starts over. */
 function createSteadyGuides(width: number, height: number) {
-  const hold = createWordHold(), trust = createShankTrust(width, height);
+  const hold = createWordHold(), trust = createShankTrust(width, height), squat = createFrontalSquat(width, height);
   let recent: { timeMs: number; diff: number }[] = [];
   return (sample: Sample, frame: GuideFrame): SteadyGuides => {
     const now = sample.sourceTimeMs, side = frame.view === 'side' && frame.tracked && frame.lateral ? frame.lateral.side : null;
-    const flex = side && flexionProxy(sample[side]), shankOk = trust(now, sample.landmarks, side, flex);
+    const flex = side && flexionProxy(sample[side]), trusted = trust(now, sample.landmarks, side, flex);
+    // Uploads: the same answer as the prompt (the points here may be held ones, ADR-152).
+    const shankOk = frame.shankOk ?? trusted, squatting = squat(now, sample.landmarks, frame.view === 'frontal' && frame.tracked && !frame.approximate);
     recent = side ? recent.filter(r => r.timeMs < now && now - r.timeMs <= DIFF_WINDOW_MS) : [];
     // Low in the squat only, as judged: samples from the way down would drag the median.
     const diff = side && shankOk && lowSquat(frame.lateral!, flex) ? sideGuides(sample.landmarks, width, height, side)?.parallel?.diffDeg : undefined;
@@ -186,8 +191,8 @@ function createSteadyGuides(width: number, height: number) {
     // What is past its limit now, plus what is shown and not yet clearly back inside. A red prompt replaces the knee
     // remark on screen; for the hold the knee is still off.
     const bare = { ...frame, cues: [] };
-    const said = (keys: ReadonlySet<string> | null) => drawGuides(NO_INK, sample, bare, width, height, { held: { keys, diffDeg, shankOk }, judging: !!keys }).words.map(w => wordKey(w.text));
-    return { keys: hold(now, shown => [...said(null), ...said(shown)]), diffDeg, shankOk };
+    const said = (keys: ReadonlySet<string> | null) => drawGuides(NO_INK, sample, bare, width, height, { held: { keys, diffDeg, shankOk, squatting }, judging: !!keys }).words.map(w => wordKey(w.text));
+    return { keys: hold(now, shown => [...said(null), ...said(shown)]), diffDeg, shankOk, squatting };
   };
 }
 /** Uploaded video: what to show at each sample, by sample index. */
@@ -208,5 +213,5 @@ export function GuideOverlay({ sample, frame, width, height, board, mirrored = f
     board.set('guides', drawGuides(ctx, sample, frame, width, height, { mirrored, names, bodyNames, held }));
     return () => { board.delete('guides'); };
   }, [sample, frame, width, height, board, mirrored, names, bodyNames, held]);
-  return <canvas ref={ref} width={width} height={height} className="frontal-layer guide-layer" aria-label="治療師參考線：手腳對齊、上身與小腿、膝蓋內外與重心（Beta，僅供參考）" />;
+  return <canvas ref={ref} width={width} height={height} className="guide-layer" aria-label="治療師參考線：手腳對齊、上身與小腿、膝蓋內外與重心（Beta，僅供參考）" />;
 }

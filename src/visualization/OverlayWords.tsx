@@ -70,5 +70,5 @@ export function OverlayWords({ board, width, height }: { board: WordBoard; width
     }
     for (const p of placed) tagAt(ctx, p.word.text, p, unit, p.word.level === 'alert');
   });
-  return <canvas ref={ref} width={width} height={height} className="frontal-layer words-layer" aria-hidden="true" />;
+  return <canvas ref={ref} width={width} height={height} className="words-layer" aria-hidden="true" />;
 }

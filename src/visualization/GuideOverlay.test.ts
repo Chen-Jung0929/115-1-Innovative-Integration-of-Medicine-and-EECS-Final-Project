@@ -103,8 +103,8 @@ describe('guide overlay', () => {
   it('someone off centre is only named while squatting (checked against force plates in squats)', () => {
     const p: Landmark[] = Array.from({ length: 33 }, () => v(0.6, 0.3));
     for (const [l, r, y, half] of [[7, 8, 0.15, 0.03], [11, 12, 0.3, 0.12], [13, 14, 0.42, 0.13], [15, 16, 0.5, 0.13], [23, 24, 0.55, 0.06], [25, 26, 0.7, 0.07], [27, 28, 0.88, 0.1], [29, 30, 0.9, 0.1], [31, 32, 0.93, 0.1]] as const) { const x = y > 0.6 ? 0.5 : 0.58; p[l] = v(x + half, y); p[r] = v(x - half, y); }
-    const words = (kneeDeg: number) => { const s = { ...sample(p), left: { valid: true, rawAngleDeg: kneeDeg }, right: { valid: true, rawAngleDeg: kneeDeg } } as unknown as Sample; return drawGuides(recorder().ctx, s, { view: 'frontal', lateral: null, tracked: true, approximate: false }, 300, 400).words.map(w => w.text); };
-    expect(words(120)).toContain('重心偏左腳'); expect(words(178)).not.toContain('重心偏左腳');
+    const words = (squatting: boolean) => drawGuides(recorder().ctx, sample(p), { view: 'frontal', lateral: null, tracked: true, approximate: false }, 300, 400, { held: { keys: null, diffDeg: null, shankOk: true, squatting } }).words.map(w => w.text);
+    expect(words(true)).toContain('重心偏左腳'); expect(words(false)).not.toContain('重心偏左腳');
   });
   it('side view never calls anyone off balance, whatever the foot points say', () => {
     const p = pose(true); for (const i of [29, 30, 31, 32]) p[i] = v(p[i]!.x + 0.3, p[i]!.y);

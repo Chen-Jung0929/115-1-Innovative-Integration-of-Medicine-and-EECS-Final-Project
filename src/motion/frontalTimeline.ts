@@ -59,6 +59,8 @@ export interface FrontalFrame {
   sampleIndex: number;
   /** ADR-152: held near-foot positions (side view, after a standing lock) for drawing and knee-past-toe only; null = raw points. */
   footHold: FootHold | null;
+  /** ADR-157: false while the near ankle point is clearly misplaced (shankTrust.ts, raw points). */
+  shankOk: boolean;
   /** False when person tracking rejected this sample (lost/switched subject) or review rejected it. */
   tracked: boolean;
   baseline: BaselineState;
@@ -231,7 +233,7 @@ export function frontalTimeline(samples: readonly Sample[], width: number, heigh
     // Side prompts are debounced separately, then merged for display, so adding the trunk lean does not restart the hold.
     const tracked = tracker.update(s.sourceTimeMs, instant);
     const cues = view === 'side' ? mergeSideCues(tracked) : tracked;
-    return { sampleIndex: s.sampleIndex, tracked: usable, baseline, metrics, neutral: useOffline ? offline.neutral : neutral, view, lateral, cues, calibration, clipView, approximate, relocking: liveOnly && baseline.state !== 'locked', sideBaseline, sidePlumb, sideCalibration, manual, sideFootAway, footAway, footHold: hold };
+    return { sampleIndex: s.sampleIndex, tracked: usable, baseline, metrics, neutral: useOffline ? offline.neutral : neutral, view, lateral, cues, calibration, clipView, approximate, relocking: liveOnly && baseline.state !== 'locked', sideBaseline, sidePlumb, sideCalibration, manual, sideFootAway, footAway, footHold: hold, shankOk };
   });
 }
 

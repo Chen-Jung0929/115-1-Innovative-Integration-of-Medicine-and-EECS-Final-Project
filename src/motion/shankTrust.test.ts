@@ -13,7 +13,8 @@ describe('shank trust', () => {
     expect(t(500, pose([0.6, 0.73], [0.5, 0.9]), 'left', 95)).toBe(true);
     expect(t(600, pose([0.6, 0.73], [0.6, 0.9]), 'left', 95)).toBe(false); // ankle half a shank away
     expect(t(700, pose([0.54, 0.79], [0.5, 0.9]), 'left', 95)).toBe(false); // shank 58 % of standing
-    expect(t(800, pose([0.6, 0.73], [0.5, 0.9]), 'left', 95)).toBe(true);
+    // Good again for half a second before it counts, so it does not blink.
+    expect([800, 900, 1100, 1200].map(ms => t(ms, pose([0.6, 0.73], [0.5, 0.9]), 'left', 95))).toEqual([false, false, false, true]);
   });
   it('nothing to compare with yet, or another side: trusted; ankle not visible: not trusted', () => {
     expect(createShankTrust(100, 100)(0, pose([0.6, 0.73], [0.6, 0.9]), 'left', 95)).toBe(true);
