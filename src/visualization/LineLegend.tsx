@@ -23,7 +23,7 @@ export function LineLegend({ view, checks = true, guides = false, live = false, 
     if (side) items.push(['小腿方向：蹲得夠低時，和上身比較', REF, true]); else items.push(['箭頭：膝蓋往內或往外', BODY, false]);
     items.push(['十字準星：身體重心', EST, true]);
   }
-  if (pelvis) items.push([pelvis === 'side' ? 'C7、PSIS、ASIS：骨盆前後的標記點' : '兩側 ASIS：骨盆左右高低', EST, true]);
+  if (pelvis) items.push([pelvis === 'side' ? 'C7、PSIS、ASIS：團隊模型估計的標記點，看骨盆前後' : '兩側 ASIS：團隊模型估計的標記點，看骨盆左右高低', EST, true]);
   const key: [string, string][] = [['身體', BODY], ['參考線', REF], ...(guides || pelvis ? [['估計位置', EST] as [string, string]] : []), ...(checks ? [['要注意', ALERT] as [string, string]] : [])];
   return <details className="line-legend">
     <summary aria-label="標線說明"><span className="line-key">{key.map(([t, c]) => <span key={t}><i style={{ background: c }} />{t}</span>)}</span></summary>

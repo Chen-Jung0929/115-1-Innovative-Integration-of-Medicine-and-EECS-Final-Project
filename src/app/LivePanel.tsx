@@ -610,13 +610,12 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         <label className="compact">顯示側別<select value={side} onChange={e => onSide(e.target.value as Side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
       </div>
       {/* Rarely changed settings stay folded, so on a phone the camera picture is close to the top. */}
-      <details className="fold live-more"><summary>更多設定</summary><div className="setting-list">
-        <label className="setting-row switch"><span>參考線</span><input type="checkbox" role="switch" aria-label="參考線" checked={referenceLines} onChange={e => setReferenceLines(e.target.checked)} /></label>
-        {referenceLines && <label className="setting-row switch"><span>深蹲參考線 Beta<small>不會錄進影片</small></span><input type="checkbox" role="switch" aria-label="深蹲參考線 Beta" checked={moreGuides} onChange={e => setMoreGuides(e.target.checked)} /></label>}
-        {record && <label className="setting-row switch"><span>同時錄含骨架影片<small>較耗電腦效能</small></span><input type="checkbox" role="switch" aria-label="同時錄含骨架影片" checked={recordSkeleton} disabled={state !== 'off'} onChange={e => setRecordSkeleton(e.target.checked)} /></label>}
-        <label className="setting-row switch"><span>開始時提示音</span><input type="checkbox" role="switch" aria-label="開始時提示音" checked={beep} onChange={e => { setBeep(e.target.checked); if (e.target.checked) primeBeep(); }} /></label>
-        <label className="setting-row switch"><span>畫面像照鏡子</span><input type="checkbox" role="switch" aria-label="畫面像照鏡子" checked={mirrored} disabled={state !== 'off'} onChange={e => setMirrored(e.target.checked)} /></label>
-        </div><div className="live-options live-sensor">
+      <details className="fold live-more"><summary>更多設定</summary><div className="live-options">
+        {record && <label className="switch"><input type="checkbox" role="switch" checked={recordSkeleton} disabled={state !== 'off'} onChange={e => setRecordSkeleton(e.target.checked)} /><span>同時錄含骨架影片（較耗電腦效能）</span></label>}
+        <label className="switch"><input type="checkbox" role="switch" checked={beep} onChange={e => { setBeep(e.target.checked); if (e.target.checked) primeBeep(); }} /><span>開始時提示音</span></label>
+        <label className="switch"><input type="checkbox" role="switch" checked={mirrored} disabled={state !== 'off'} onChange={e => setMirrored(e.target.checked)} /><span>畫面像照鏡子</span></label>
+        <label className="switch"><input type="checkbox" role="switch" checked={referenceLines} onChange={e => setReferenceLines(e.target.checked)} /><span>參考線</span></label>
+        {referenceLines && <label className="switch"><input type="checkbox" role="switch" checked={moreGuides} onChange={e => setMoreGuides(e.target.checked)} /><span>深蹲參考線 Beta（不錄進影片）</span></label>}
         {sensor === 'off' && TILT_SENSOR_LIKELY && <button className="secondary" onClick={() => void enableSensor()}>讀取手機俯角</button>}
         {sensor === 'on' && <span className="muted small">{livePitch === null ? '等待手機傾斜感測器…（筆電通常沒有）' : `鏡頭俯角 ${livePitch.toFixed(0)}°（手機感測器）`}</span>}
         {sensor === 'denied' && <span className="muted small">未取得傾斜感測器權限（iPhone 需在 https 網址按按鈕允許）。</span>}

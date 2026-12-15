@@ -386,9 +386,9 @@ export function App() {
         <label className="compact">分析模式
           <select aria-label="分析模式" aria-describedby="analysis-mode-help" value={analysisProfile} disabled={busy}
             onChange={event => { setAnalysisProfile(event.target.value as typeof analysisProfile); if (storedSession) setStale(true); }}>
-            <option value="standard">標準</option>
-            <option value="fast">快速預覽</option>
-            <option value="heavy">研究重跑（較慢）</option>
+            <option value="standard">標準（{model ? '本機模型' : 'Full'}，每秒 {standardHz} 次）</option>
+            <option value="fast">快速（{model ? '本機模型' : 'Full'}，每秒 5 次）</option>
+            <option value="heavy">研究重跑（{model ? '本機模型' : 'Heavy'}，每秒 {standardHz} 次）</option>
           </select>
         </label>
         <p id="analysis-mode-help" className="muted small" hidden={!fastAnalysis}>快速模式可能略過短暫動作。</p>
@@ -417,19 +417,12 @@ export function App() {
       {videoResult && <VideoResultSummary result={videoResult} />}
       {!info && <p className="muted small">單人、固定鏡頭、全身入鏡。</p>}
       {workspace?.restore}
-      <details className="fold"><summary>進階設定</summary>
-        <div className="setting-list">
-          <div className="setting-row"><span>辨識模型<small>{model ? model.name : '內建模型，一般不用更換'}</small></span>
-            <span className="setting-actions">
-              {model && <button className="secondary" disabled={busy} onClick={() => { setModel(null); if(storedSession)setStale(true); }}>恢復內建</button>}
-              <label className="file-pick"><span className="file-btn">更換</span><input type="file" aria-label="本機 .task 模型" accept=".task" disabled={busy} onChange={e => { setModel(e.target.files?.[0] ?? null); e.target.value = ''; if(storedSession)setStale(true); }} /></label>
-            </span></div>
-        </div>
-        <details className="tech-info"><summary>技術資訊</summary>
-          <p>標準每秒分析 {standardHz} 次，快速預覽每秒 5 次，研究重跑每秒 {standardHz} 次。前兩者與即時鏡頭使用 <a href={LIVE_MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Full</a>，研究重跑使用 <a href={MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Heavy</a>。換成自己的 .task 檔後，影片與鏡頭都用那個檔案。辨識套件版本 {MODEL_VERSION}。</p>
-          <p>研究 JSON 會記錄模型來源、套件版本與 SHA-256。</p>
-          {storedSession && <p>上次影片分析來源：{storedSession.metadata.model.assetId}<br />SHA-256：{storedSession.metadata.model.assetSha256}</p>}
-        </details>
+      <details className="fold"><summary>辨識模型設定</summary>
+        <p>上傳影片的標準、快速模式與即時鏡頭使用 <a href={LIVE_MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Full</a>。研究重跑可選 <a href={MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Heavy</a>。選了本機 .task 時，影片與鏡頭都用這個檔案。辨識套件版本 {MODEL_VERSION}。</p>
+        <label>本機 .task 模型<input type="file" accept=".task" disabled={busy} onChange={e => { setModel(e.target.files?.[0] ?? null); e.target.value = ''; if(storedSession)setStale(true); }} /></label>
+        {model && <p>{model.name} <button className="secondary" disabled={busy} onClick={() => { setModel(null); if(storedSession)setStale(true); }}>恢復預設模型</button></p>}
+        <p>研究 JSON 會記錄實際模型來源、套件版本與 SHA-256。</p>
+        {storedSession && <p>上次影片分析來源：{storedSession.metadata.model.assetId}<br />SHA-256：{storedSession.metadata.model.assetSha256}</p>}
       </details>
     </section>
     {stale && storedSession && <aside className="banner" role="status">舊分析已過期，請重新分析。
@@ -440,14 +433,14 @@ export function App() {
         <div className="toolbar">
           {fromRecording && activitySelector}
           {info && <label className="switch"><input type="checkbox" role="switch" checked={frontalView} onChange={e=>setFrontalView(e.target.checked)} /><span>{squatChecks ? '姿勢檢查線' : '參考線'}</span></label>}
+          {info && showSquatLines && <label className="switch"><input type="checkbox" role="switch" checked={moreGuides} onChange={e=>setMoreGuides(e.target.checked)} /><span>更多參考線 Beta</span></label>}
           <label className="compact">顯示側別<select value={side} onChange={e => setSide(e.target.value as typeof side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
         </div>
       </div>
-      {showSquatLines && <details className="fold check-settings"><summary>檢查設定</summary><div className="setting-list">
-          {info && <label className="setting-row switch"><span>更多參考線 Beta<small>手腳對齊、上身和小腿、身體重心</small></span><input type="checkbox" role="switch" aria-label="更多參考線 Beta" checked={moreGuides} onChange={e=>setMoreGuides(e.target.checked)} /></label>}
-          <label className="setting-row">拍攝角度<select aria-label="檢查方式" value={viewChoice} onChange={e=>setViewChoice(e.target.value as ViewChoice)}><option value="auto">自動判斷</option><option value="frontal">正面</option><option value="side">側面</option></select></label>
-          {viewChoice==='auto' && <label className="setting-row switch"><span>斜角也檢查<small>僅供參考</small></span><input type="checkbox" role="switch" aria-label="斜角也檢查" checked={obliqueRef} onChange={e=>setObliqueRef(e.target.checked)} /></label>}
-          <label className="setting-row">正面基準線<select aria-label="基準線位置" value={baselineSource} onChange={e=>setBaselineSource(e.target.value as BaselineSource)}><option value="standing-trunk">身體中線</option><option value="heel-midpoint">兩腳跟中間</option></select></label>
+      {showSquatLines && <details className="fold check-settings"><summary>檢查設定</summary><div className="toolbar">
+          <label className="compact">基準線位置<select aria-label="基準線位置" value={baselineSource} onChange={e=>setBaselineSource(e.target.value as BaselineSource)}><option value="standing-trunk">站直時的軀幹中線（預設）</option><option value="heel-midpoint">兩腳跟中點</option></select></label>
+          <label className="compact">檢查方式<select aria-label="檢查方式" value={viewChoice} onChange={e=>setViewChoice(e.target.value as ViewChoice)}><option value="auto">自動判斷拍攝角度（預設）</option><option value="frontal">一律用正面檢查</option><option value="side">一律用側面檢查</option></select></label>
+          {viewChoice==='auto' && <label className="switch"><input type="checkbox" role="switch" checked={obliqueRef} onChange={e=>setObliqueRef(e.target.checked)} /><span>斜角也判斷（僅供參考）</span></label>}
         </div></details>}
       <div className={session ? "workspace" : "workspace preview-only"}><div className="stage-col">
         <VideoReview video={video} duration={info?.duration} time={timeMs / 1000}
