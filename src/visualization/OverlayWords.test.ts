@@ -20,7 +20,7 @@ describe('words on the video', () => {
   });
   it('avoids marks (joints, pelvis rings) when there is room beside them', () => {
     const [p] = placeWords([{ words: [word('重心', 200, 300, 'name')], marks: [{ x: 215, y: 300 }] }], t => t.length * 12, W, H, U);
-    expect(Math.abs(p!.y + p!.h / 2 - 300)).toBeGreaterThan(5);
+    expect(apart(p!, { x: 215 - U, y: 300 - U, w: U * 2, h: U * 2 })).toBe(true);
   });
   it('a crowd of names drops some, never a warning', () => {
     const out = place([...Array.from({ length: 60 }, (_, i) => word(`線${i}`, 200, 300, 'name')), word('左膝往內', 200, 300, 'alert')]);
