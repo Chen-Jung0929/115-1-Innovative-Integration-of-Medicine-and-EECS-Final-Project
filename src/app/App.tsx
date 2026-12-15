@@ -478,14 +478,14 @@ export function App() {
             {showReferenceLines && useSquatOverlay && moreGuides && <GuideOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} names={lineNames} />}
             {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} shoulderLabelForward={!!pelvisDrawing?.c7} names={lineNames} />}
             {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} width={sourceWidth} height={sourceHeight} />}
-            {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} />}
+            {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} labels={lineNames} />}
             {workspace?.overlay}
           </div>}
         </VideoReview>
         {showSquatLines && session && !selecting && !playbackStatus?.warning && <FrontalCuePanel {...cue} />}
         {showReferenceLines && useSquatOverlay
           ? <LineLegend names={lineNames} onNames={setLineNames} view={frontalFrame?.view} guides={moreGuides && (frontalFrame?.view === 'side' || !frontalFrame?.approximate)} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />
-          : pelvisDrawing && <LineLegend view={pelvisDrawing.kind} checks={false} pelvis={pelvisDrawing.kind} />}
+          : pelvisDrawing && <LineLegend names={lineNames} onNames={setLineNames} view={pelvisDrawing.kind} checks={false} pelvis={pelvisDrawing.kind} />}
         {pelvisDrawing?.source === 'enhancer' && <p className="small muted">目前使用備用的骨盆估計。</p>}
         {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">無穩定站姿，基準線採用最直立的幾格。</p>}
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>

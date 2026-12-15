@@ -107,6 +107,14 @@ describe('side guides', () => {
     expect(sideHandText(sideGuides(side(30, midFootX), 100, 100, 'left')!.hand!.offset)).toBeNull();
     expect(sideHandText(sideGuides(side(30, midFootX + 0.15), 100, 100, 'left')!.hand!.offset)).toBe('手往前掉');
   });
+  it('split stance (user report): the centre of mass between the feet is not "past the toes", and the hands are not judged', () => {
+    const p = side(30, null), apart = p.map(q => ({ ...q })); apart[30] = v(0.77, 0.92); apart[32] = v(0.88, 0.92); // other foot visible, further forward
+    for (const i of [0, 7, 8, 11, 12, 13, 14]) { p[i] = { ...p[i]!, x: p[i]!.x + 0.4 }; apart[i] = { ...apart[i]!, x: apart[i]!.x + 0.4 }; }
+    const one = sideGuides(p, 100, 100, 'left')!, two = sideGuides(apart, 100, 100, 'left')!;
+    expect(one.split).toBe(false); expect(two.split).toBe(true);
+    expect(sideComText(one.com!.alongFoot)).toBe('重心超過腳尖'); expect(one.com!.overFeet).toBe(false);
+    expect(two.com!.alongFoot).toBeGreaterThan(1.25); expect(two.com!.overFeet).toBe(true);
+  });
   it('centre of mass position along the foot in words', () => {
     expect(sideComText(-0.1)).toBe('重心在腳跟後面');
     for (const ok of [0.1, 0.5, 0.9, 1.1]) expect(sideComText(ok)).toBeNull(); // toe point is short of the toe tip

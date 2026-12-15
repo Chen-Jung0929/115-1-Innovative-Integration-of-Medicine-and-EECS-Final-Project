@@ -36,6 +36,8 @@ export const GUIDE_POLICY = {
    * foreshortens the foot, so the centre of mass is called past the toes only beyond this fraction of the heel→toe-point length.
    */
   comPastToeFoot: 1.25,
+  /** Side view: feet this many shank lengths apart front to back = split stance, so one foot alone says nothing about hands or balance. */
+  splitStanceShank: 0.4,
 } as const;
 
 /**
@@ -101,7 +103,9 @@ export interface SideGuides {
   /** Shank direction drawn through the hip, as long as the trunk, to compare with the trunk; null when the hip or shoulder is not available. */
   parallel: { from: Point; to: Point; diffDeg: number } | null;
   /** Centre of mass and where it falls along the near foot (0 = heel, 1 = MediaPipe toe point, which sits near the base of the toes); null when unavailable. */
-  com: { point: Point; alongFoot: number } | null;
+  com: { point: Point; alongFoot: number; /** Inside the span of both feet (the other foot stands further forward or back). */ overFeet: boolean } | null;
+  /** One foot clearly in front of the other: the hands are not judged against the near foot alone. */
+  split: boolean;
 }
 
 /** Side-view guide geometry for the near side; null when the near leg or foot is not reliable. */
@@ -128,8 +132,15 @@ export function sideGuides(landmarks: readonly Landmark[], width: number, height
     parallel = { from: H, to: { x: H.x + ux * len, y: H.y + uy * len }, diffDeg: lean(H, S) - lean(A, K) };
   }
   const c = centreOfMass(landmarks, width, height);
-  const com = c ? { point: c, alongFoot: (c.x - heel.x) * forward / footLen } : null;
-  return { forward, midFoot, heel, toe, hand, parallel, com };
+  const far = NEAR[side === 'left' ? 'right' : 'left'], farHeel = g(far.heel), farToe = g(far.toe);
+  const split = !!farHeel && !!farToe && Math.abs((farHeel.x + farToe.x) / 2 - midFoot.x) > p.splitStanceShank * shank;
+  let com: SideGuides['com'] = null;
+  if (c) {
+    // Balance is over both feet: with one foot further forward, beyond the near toes is not yet off balance.
+    const along = [heel, toe, ...(split ? [farHeel!, farToe!] : [])].map(q => (q.x - heel.x) * forward / footLen), alongFoot = (c.x - heel.x) * forward / footLen;
+    com = { point: c, alongFoot, overFeet: alongFoot >= Math.min(...along) && alongFoot <= Math.max(...along) + p.comPastToeFoot - 1 };
+  }
+  return { forward, midFoot, heel, toe, hand, parallel, com, split };
 }
 
 export interface FrontalGuides {

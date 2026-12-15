@@ -30,9 +30,9 @@ export function LineLegend({ view, checks = true, guides = false, live = false, 
     <summary aria-label="標線說明"><span className="line-key">{key.map(([t, c]) => <span key={t}><i style={{ background: c }} />{t}</span>)}</span></summary>
     <ul>{items.map(([t, c, dashed]) => <li key={t}><span className="swatch"><i style={{ borderTopColor: c, borderTopStyle: dashed ? 'dashed' : 'solid' }} /></span>{t}</li>)}</ul>
     {side && checks && <p>「%」是和小腿長度相比。</p>}
-    {guides && <p>線正常時不寫字，偏掉時才在那個部位旁邊寫出來。</p>}
+    {onNames && <p>平常只寫偏掉的地方。打開「顯示全部文字」會寫出每條線的名稱和數值。</p>}
   </details>
-    {onNames && <button type="button" className="secondary small" aria-pressed={names} onClick={() => onNames(!names)}>{names ? '隱藏線名' : '標出線名'}</button>}
+    {onNames && <label className="switch"><input type="checkbox" role="switch" checked={names} onChange={e => onNames(e.target.checked)} /><span>顯示全部文字</span></label>}
     {guides && <p className="small muted">Beta 參考線是畫面估計，僅供參考。{live && '光線不足或腿和背景分不開時會跳動。'}</p>}
   </div>;
 }

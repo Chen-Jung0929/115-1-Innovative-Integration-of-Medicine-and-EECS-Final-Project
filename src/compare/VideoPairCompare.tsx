@@ -83,6 +83,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   const speedRef = useRef<ReviewSpeed>(0.5);
   const [speed, setSpeed] = useState<ReviewSpeed>(0.5);
   const [showLines, setShowLines] = useState(true);
+  const [lineNames, setLineNames] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [seekError, setSeekError] = useState('');
   const [playbackError, setPlaybackError] = useState(false);
@@ -462,7 +463,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
               錄製{label[role]}
             </button>}
             {session && frame && <Overlay sample={sampleWithFootHold(frame.drawn ?? frame.sample, posture?.footHold)} width={width} height={height} side="both" muted={showLines && linesDrawn(posture)} />}
-            {session && frame && showLines && <FrontalOverlay sample={sampleWithFootHold(frame.drawn ?? frame.sample, posture?.footHold)} frame={posture} width={width} height={height}/>}
+            {session && frame && showLines && <FrontalOverlay sample={sampleWithFootHold(frame.drawn ?? frame.sample, posture?.footHold)} frame={posture} width={width} height={height} names={lineNames}/>}
           </div>
           {report && <p className="pair-frame-reading small"><span>{sideLabel[side]} 2D 內角</span>
             <output aria-label={label[role]+'目前取樣角度'} title={reviewedSample ? `來源取樣 ${(reviewedSample.sourceTimeMs / 1000).toFixed(3)} 秒` : undefined}>
@@ -533,7 +534,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       </div>}
       {report && <div className="pair-notes">
         {!playing && !shownFrames && !seekError && <p className="small">正在對照影格…</p>}
-        {showLines && views.map(view=><LineLegend key={view} view={view}/>)}
+        {showLines && views.map((view,i)=><LineLegend key={view} view={view} names={lineNames} {...(i===0?{onNames:setLineNames}:{})}/>)}
       </div>}
       </PairReviewWindow>
     </section>

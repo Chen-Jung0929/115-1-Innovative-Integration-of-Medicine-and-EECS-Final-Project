@@ -28,7 +28,7 @@ export function liveGuideFrame(sample: Sample, width: number, height: number): G
  * Extra therapist reference lines (尚未驗證, display only): hand–foot vertical lines, the shank direction
  * drawn through the hip to compare with the trunk, frontal knee in/out offset and an estimated centre of
  * mass. Drawn on its own canvas under the squat check lines; every number is 2D image geometry.
- * Words appear only beside the part that is off (`names`: also the name of every line).
+ * Words appear only beside the part that is off (`names`: also the name of every line and mark).
  * Mirrored preview: the lines are flipped here and not with CSS, so the words stay readable.
  */
 export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undefined, frame: GuideFrame | undefined, width: number, height: number, mirrored = false, textScale = 1, names = false, bodyNames = false) {
@@ -73,7 +73,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     const ahead = g.forward > 0 ? 'left' as const : 'right' as const, behind = g.forward > 0 ? 'right' as const : 'left' as const;
     // Hand–foot line: vertical through the middle of the foot, up to above the hand.
     if (g.hand) {
-      const { wrist, offset } = g.hand, text = sideHandText(offset), top = Math.max(0, Math.min(wrist.y, g.midFoot.y) - unit * 10);
+      const { wrist, offset } = g.hand, text = g.split ? null : sideHandText(offset), top = Math.max(0, Math.min(wrist.y, g.midFoot.y) - unit * 10);
       quiet(!text, () => line({ x: g.midFoot.x, y: g.midFoot.y }, { x: g.midFoot.x, y: top }, HAND, unit * 0.7, [unit * 1.2, unit * 1.6]));
       ring(wrist, HAND);
       if (text) line({ x: g.midFoot.x, y: wrist.y }, wrist, HAND, unit * 1.2);
@@ -89,7 +89,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
       say(text, '小腿方向', { x: to.x + g.forward * unit * 3, y: close ? shoulder.y - unit * 16 : to.y - unit * 2 }, ahead);
     }
     if (g.com) {
-      const { point, alongFoot } = g.com, text = sideComText(alongFoot);
+      const { point, alongFoot, overFeet } = g.com, text = overFeet ? null : sideComText(alongFoot);
       if (text) line(point, { x: point.x, y: g.midFoot.y }, COM, unit * 0.9, [unit * 1.2, unit * 1.6]);
       comMark(point);
       say(text, '重心', { x: point.x + g.forward * unit * 5, y: point.y + unit * 15 }, ahead); // below the ASIS label
@@ -129,7 +129,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     const { point, towardLeft, floorY } = g.com, text = frontalComText(towardLeft);
     if (text) line(point, { x: point.x, y: floorY }, COM, unit * 0.9, [unit * 1.2, unit * 1.6]);
     comMark(point);
-    say(text, '重心', { x: point.x + unit * 6, y: point.y }, 'left');
+    say(text, '重心', { x: point.x + unit * 4, y: point.y + unit * 8 }, 'left'); // below the line between the ASIS marks
   }
   if (names && bodyNames) for (const [a, b, name] of [[11, 12, '肩線'], [23, 24, '髖關節連線']] as const) {
     const p = at(a), q = at(b), end = p.x > q.x ? p : q; words.push({ text: name, at: { x: end.x + unit * 5, y: end.y }, align: 'left' });

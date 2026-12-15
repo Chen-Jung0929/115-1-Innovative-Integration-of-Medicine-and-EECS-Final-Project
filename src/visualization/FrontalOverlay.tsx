@@ -21,7 +21,7 @@ const OLD_LABEL = '舊基準線，等重新站直', WHOLE_VIDEO_AWAY = '腳不�
  * `shoulderLabelForward` (ADR-107): when the point model draws C7, it sits just above and behind the shoulder, where the
  * centred 「肩在線前／後」 value would go, so the value starts at the shoulder and runs toward the front instead.
  */
-export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForward = false, names = false }: { sample: Sample | undefined; frame: FrontalFrame | undefined; width: number; height: number; shoulderLabelForward?: boolean; /** Write each line's name beside it. */ names?: boolean }) {
+export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForward = false, names = false }: { sample: Sample | undefined; frame: FrontalFrame | undefined; width: number; height: number; shoulderLabelForward?: boolean; /** Also write what is fine: every line's name and value. Off: only what is past a limit, or needs the person to act. */ names?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null), textScale = useTextScale(ref);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d'); if (!ctx) return;
@@ -68,14 +68,15 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
         const bc = plumbHot ? ALERT : REF;
         // Prompted: thicker as well as red, so it does not rest on colour alone.
         line({ x: sb.x, y: 0 }, { x: sb.x, y: Math.min(height, sb.heelY + unit * 8) }, bc, plumbHot ? unit * 2 : unit * 1.1);
-        label('基準線', { x: sb.x + unit * 2, y: unit * 6 }, 'left', plumbHot);
+        if (names) label('基準線', { x: sb.x + unit * 2, y: unit * 6 });
         const ear = pt(SIDE_PLUMB_INDICES[lat.side].ear);
         if (ear) dot(ear, '#fff', unit * 1.6);
         const sh = frame.sidePlumb?.shoulder;
         if (S && sh?.valid) {
           line({ x: sb.x, y: S.y }, S, bc, unit * 0.7, [unit * 1.5, unit * 1.5]);
           const shText = `肩${sh.value >= 0 ? '在線前' : '在線後'} ${Math.round(Math.abs(sh.value) * 100)}%`;
-          if (shoulderLabelForward) {
+          if (!names && !plumbHot) { /* fine: the dashed line alone */ }
+          else if (shoulderLabelForward) {
             // Start a little in front of the shoulder (clear of the C7 circle), kept inside the frame.
             label(shText, { x: S.x + front * unit * 4, y: S.y - unit * 7 }, front > 0 ? 'left' : 'right', plumbHot);
           } else label(shText, { x: S.x, y: S.y - unit * 7 }, 'center', plumbHot);
@@ -87,7 +88,7 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
         line(H, { x: H.x, y: H.y - len }, REF, unit * 0.7, [unit * 2.5, unit * 2]);
         line(H, S, trunkHot ? ALERT : BODY, unit * 1.2);
         // Behind the trunk: in front of it the shank direction line ran into the value, so it read as that line's angle.
-        if (lat.trunkLean.valid) label(`上身前傾 ${Math.round(lat.trunkLean.value)}°`, { x: front > 0 ? Math.min(H.x, S.x) - unit * 4 : Math.max(H.x, S.x) + unit * 4, y: (H.y + S.y) / 2 }, front > 0 ? 'right' : 'left', trunkHot);
+        if (lat.trunkLean.valid && (names || trunkHot)) label(`上身前傾 ${Math.round(lat.trunkLean.value)}°`, { x: front > 0 ? Math.min(H.x, S.x) - unit * 4 : Math.max(H.x, S.x) + unit * 4, y: (H.y + S.y) / 2 }, front > 0 ? 'right' : 'left', trunkHot);
       }
       if (A && K) line(A, K, BODY, unit * 0.9);
       if (names) {
@@ -97,7 +98,7 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
         if (T) words.push({ text: '腳尖線', at: { x: T.x + front * unit * 4, y: T.y - unit * 10 }, align: ahead });
         drawWords(ctx, words, width, textScale);
       }
-      if (K && lat.kneeForward.valid && toeClear) {
+      if (K && lat.kneeForward.valid && toeClear && (names || kneeHot)) {
         const v = lat.kneeForward.value;
         label(v > 0 ? `膝超過腳尖 ${Math.round(v * 100)}%` : '膝在腳尖後方', { x: K.x + front * unit * 5, y: K.y }, front > 0 ? 'left' : 'right', kneeHot);
       }
@@ -113,7 +114,7 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
     // Vertical baseline, locked at the standing calibration.
     const b = frame.baseline;
     if (b.state === 'locked' && frame.footAway) { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, REF_OLD, unit * 1, [unit * 3, unit * 2.5]); label(OLD_LABEL, { x: b.x + unit * 2, y: unit * 6 }); }
-    else if (b.state === 'locked') { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, REF, unit * 1.2); label('基準線', { x: b.x + unit * 2, y: unit * 6 }); }
+    else if (b.state === 'locked') { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, REF, unit * 1.2); if (names) label('基準線', { x: b.x + unit * 2, y: unit * 6 }); }
 
     /** Beside its line: what is off (red) when prompted, else the line's name when asked for. */
     const words: Word[] = [];

@@ -1,3 +1,4 @@
+import { centreOfMass } from '../biomechanics/guides';
 import { useEffect, useRef } from 'react';
 import { EST, useTextScale } from './overlayStyle';
 import type { Sample } from '../domain/analysis';
@@ -186,13 +187,14 @@ function drawMarkerPair(ctx: CanvasRenderingContext2D, a: Point, b: Point, c7: P
  * and, from the point model, C7. No number is shown or derived from these points (the pelvic tilt number stays the
  * enhancer's, ADR-101).
  */
-export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points: PelvisDrawing, width: number, height: number, mirrored = false, suffix = '（估計）', textScale = 1) {
-  if (points.kind === 'frontal') { drawFrontal(ctx, sample, points, width, height, mirrored, suffix, textScale); return; }
+export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points: PelvisDrawing, width: number, height: number, mirrored = false, suffix = '（估計）', textScale = 1, labels = true) {
+  if (points.kind === 'frontal') { drawFrontal(ctx, sample, points, width, height, mirrored, suffix, textScale, labels); return; }
   const near = nearSide(sample.landmarks);
   const display = (p: Point): Point => mirrored ? { x: width - p.x, y: p.y } : p;
   const asis = display(points.asis), psis = display(points.psis), c7 = points.c7 ? display(points.c7) : null;
   const unit = Math.max(2.5, width / 170);
   const leader = drawMarkerPair(ctx, asis, psis, c7, unit);
+  if (!labels) return;
   ctx.font = `600 ${Math.round(unit * 4.2 * textScale)}px system-ui, sans-serif`; ctx.textBaseline = 'top';
   // Label placement (ADR-105): keep clear of the side-view labels FrontalOverlay draws (600 weight, 5 units, middle
   // baseline): trunk lean behind the hip–shoulder midpoint, knee-forward in front of the knee, shoulder-vs-line above the
@@ -216,6 +218,8 @@ export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points
   if (K) valueBox('膝超過腳尖 000%', K.x + front * unit * 5, K.y, front > 0 ? 'left' : 'right');
   // Same spot as FrontalOverlay: run toward the front when C7 is drawn (`shoulderLabelForward`, ADR-107).
   if (S) { if (c7) { const w = ctx.measureText('肩在線前 000%').width; valueBox('肩在線前 000%', front > 0 ? Math.min(S.x + unit * 4, width - w - unit) : Math.max(S.x - unit * 4, w + unit), S.y - unit * 7, front > 0 ? 'left' : 'right'); } else valueBox('肩在線前 000%', S.x, S.y - unit * 7, 'center'); }
+  const com = centreOfMass(sample.landmarks, width, height); // GuideOverlay's word for it
+  if (com) { const q = display(com); valueBox('重心超過腳尖', q.x + front * unit * 5, q.y + unit * 15, front > 0 ? 'left' : 'right'); }
   const earQ = sourcePoint(sample.landmarks, SIDE_PLUMB_INDICES[near].ear, width, height), ear = typeof earQ === 'string' ? null : display(earQ);
   for (const d of [S, H, K, Ank, ear]) if (d) busy.push({ x: d.x - unit * 2.5, y: d.y - unit * 2.5, w: unit * 5, h: unit * 5 }); // joint dots
   busy.push({ x: 0, y: 0, w: width, h: unit * 10 * textScale }); // 基準線（腳踝）／舊位置 texts near the top edge
@@ -269,14 +273,14 @@ export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points
   }
 }
 
-export function PelvisOverlay({ sample, points, width, height, mirrored = false }: { sample: Sample; points: PelvisDrawing; width: number; height: number; mirrored?: boolean }) {
+export function PelvisOverlay({ sample, points, width, height, mirrored = false, labels = true }: { sample: Sample; points: PelvisDrawing; width: number; height: number; mirrored?: boolean; /** Write ASIS, PSIS and C7 beside the marks. */ labels?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null), textScale = useTextScale(ref);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d'); if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
     // On screen the colour key under the video says purple = estimated; a saved recording has no key, so it keeps the words.
-    drawPelvis(ctx, sample, points, width, height, mirrored, '', textScale);
-  }, [sample, points, width, height, mirrored, textScale]);
+    drawPelvis(ctx, sample, points, width, height, mirrored, '', textScale, labels);
+  }, [sample, points, width, height, mirrored, textScale, labels]);
   return <canvas ref={ref} width={width} height={height} className="reference-layer pelvis-layer" data-model-source={points.source} aria-label={points.kind === 'frontal' ? PELVIS_LEGEND_FRONTAL : '估計的骨盆前後連線及標記點'} />;
 }
 
@@ -285,12 +289,13 @@ export function PelvisOverlay({ sample, points, width, height, mirrored = false 
  * point, on its outer side. PSIS and C7 are on the back and are not drawn from the front. The labels keep clear of the
  * joint dots, the hip-joint line and the 「基準線」 text FrontalOverlay draws.
  */
-function drawFrontal(ctx: CanvasRenderingContext2D, sample: Sample, points: Extract<PelvisDrawing, { kind: 'frontal' }>, width: number, height: number, mirrored: boolean, suffix: string, textScale: number) {
+function drawFrontal(ctx: CanvasRenderingContext2D, sample: Sample, points: Extract<PelvisDrawing, { kind: 'frontal' }>, width: number, height: number, mirrored: boolean, suffix: string, textScale: number, labels: boolean) {
   const display = (p: Point): Point => mirrored ? { x: width - p.x, y: p.y } : p;
   const at = (i: number) => { const q = sourcePoint(sample.landmarks, i, width, height); return typeof q === 'string' ? null : display(q); };
   const a = display(points.asisLeft), b = display(points.asisRight);
   const unit = Math.max(2.5, width / 170);
   const leader = drawMarkerPair(ctx, a, b, null, unit);
+  if (!labels) return;
 
   type Box = { x: number; y: number; w: number; h: number };
   const m = unit;
