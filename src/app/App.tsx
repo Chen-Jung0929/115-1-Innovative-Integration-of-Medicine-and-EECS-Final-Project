@@ -386,9 +386,9 @@ export function App() {
         <label className="compact">分析模式
           <select aria-label="分析模式" aria-describedby="analysis-mode-help" value={analysisProfile} disabled={busy}
             onChange={event => { setAnalysisProfile(event.target.value as typeof analysisProfile); if (storedSession) setStale(true); }}>
-            <option value="standard">標準（{model ? '本機模型' : 'Full'}，每秒 {standardHz} 次）</option>
-            <option value="fast">快速（{model ? '本機模型' : 'Full'}，每秒 5 次）</option>
-            <option value="heavy">研究重跑（{model ? '本機模型' : 'Heavy'}，每秒 {standardHz} 次）</option>
+            <option value="standard">標準</option>
+            <option value="fast">快速預覽</option>
+            <option value="heavy">研究重跑（較慢）</option>
           </select>
         </label>
         <p id="analysis-mode-help" className="muted small" hidden={!fastAnalysis}>快速模式可能略過短暫動作。</p>
@@ -426,7 +426,7 @@ export function App() {
             </span></div>
         </div>
         <details className="tech-info"><summary>技術資訊</summary>
-          <p>標準、快速模式與即時鏡頭使用 <a href={LIVE_MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Full</a>，研究重跑使用 <a href={MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Heavy</a>。換成自己的 .task 檔後，影片與鏡頭都用那個檔案。辨識套件版本 {MODEL_VERSION}。</p>
+          <p>標準每秒分析 {standardHz} 次，快速預覽每秒 5 次，研究重跑每秒 {standardHz} 次。前兩者與即時鏡頭使用 <a href={LIVE_MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Full</a>，研究重跑使用 <a href={MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Heavy</a>。換成自己的 .task 檔後，影片與鏡頭都用那個檔案。辨識套件版本 {MODEL_VERSION}。</p>
           <p>研究 JSON 會記錄模型來源、套件版本與 SHA-256。</p>
           {storedSession && <p>上次影片分析來源：{storedSession.metadata.model.assetId}<br />SHA-256：{storedSession.metadata.model.assetSha256}</p>}
         </details>
@@ -480,8 +480,9 @@ export function App() {
               }}
               onError={() => { if (info) { setError(`影片播放解碼失敗：${DECODE_HELP}`); setSession(null); } }} />
             <Overlay sample={drawnFeet} width={sourceWidth} height={sourceHeight} side={side} diagnostic={workspace?.diagnostic ?? false} muted={showReferenceLines} />
-            {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} shoulderLabelForward={!!pelvisDrawing?.c7} />}
+            {/* Beta guides sit under the check lines, so no guide line crosses a value on the picture. */}
             {showReferenceLines && useSquatOverlay && moreGuides && <GuideOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} />}
+            {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} shoulderLabelForward={!!pelvisDrawing?.c7} />}
             {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} width={sourceWidth} height={sourceHeight} />}
             {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} />}
             {workspace?.overlay}

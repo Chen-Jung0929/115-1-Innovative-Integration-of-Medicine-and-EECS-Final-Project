@@ -8,7 +8,7 @@ import { deepEnough, type BodyPart } from '../motion/frontalCues';
 import { OBLIQUE_MIN_SHOULDER_RATIO, type FrontalFrame } from '../motion/frontalTimeline';
 import type { TrackingNotice } from '../app/plain';
 import { OBLIQUE_TIP } from '../app/shootingTips';
-import { ALERT, BODY, REF, REF_OLD, overlayUnit, tag } from './overlayStyle';
+import { ALERT, BODY, REF, REF_OLD, overlayUnit, tag, useTextScale } from './overlayStyle';
 
 /** Locked baseline the feet have left (ADR-102): kept only as a faded old position until a new standing lock. */
 const OLD_LABEL = '舊基準線，等重新站直', WHOLE_VIDEO_AWAY = '腳不在基準線上';
@@ -22,7 +22,7 @@ const OLD_LABEL = '舊基準線，等重新站直', WHOLE_VIDEO_AWAY = '腳不�
  * centred 「肩在線前／後」 value would go, so the value starts at the shoulder and runs toward the front instead.
  */
 export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForward = false }: { sample: Sample | undefined; frame: FrontalFrame | undefined; width: number; height: number; shoulderLabelForward?: boolean }) {
-  const ref = useRef<HTMLCanvasElement>(null);
+  const ref = useRef<HTMLCanvasElement>(null), textScale = useTextScale(ref);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d'); if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
@@ -37,7 +37,7 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
       ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.setLineDash([]);
     };
     const dot = (p: Point, color: string, r = unit * 1.6) => { ctx.fillStyle = color; ctx.strokeStyle = '#101b1e'; ctx.lineWidth = unit * 0.5; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); };
-    const label = (text: string, at: Point, align: 'left' | 'right' | 'center' = 'left', alert = false) => tag(ctx, text, at, width, align, alert);
+    const label = (text: string, at: Point, align: 'left' | 'right' | 'center' = 'left', alert = false) => tag(ctx, text, at, width, align, alert, textScale);
     /** Line through `c` at `tiltDeg` (+ = person's left side lower), half-length `half`. */
     const tilted = (c: Point, tiltDeg: number, half: number, leftDir: number): [Point, Point] => {
       const r = tiltDeg * Math.PI / 180, dx = Math.cos(r) * half * leftDir, dy = Math.sin(r) * half;
@@ -138,7 +138,7 @@ export function FrontalOverlay({ sample, frame, width, height, shoulderLabelForw
     for (const i of [L.leftEar, L.rightEar, L.nose]) { const p = pt(i); if (p) dot(p, '#fff', unit * 1.1); }
     const h = headPoint(sample.landmarks, width, height);
     if (typeof h !== 'string') dot(h, hot.has('head') ? ALERT : '#fff', unit * 2.2);
-  }, [sample, frame, width, height, shoulderLabelForward]);
+  }, [sample, frame, width, height, shoulderLabelForward, textScale]);
   return <canvas ref={ref} width={width} height={height} className="frontal-layer" aria-label="姿勢檢查疊圖：點位、基準線與檢查線" />;
 }
 

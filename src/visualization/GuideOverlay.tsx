@@ -5,7 +5,7 @@ import { lowSquat } from '../motion/frontalCues';
 import { footInView } from '../biomechanics/feet';
 import { measureLateral } from '../biomechanics/lateral';
 import { referenceView } from './BodyReferenceOverlay';
-import { BODY, EST, REF, overlayUnit, pill } from './overlayStyle';
+import { BODY, EST, REF, overlayUnit, pill, useTextScale } from './overlayStyle';
 import { ARM_POINTS } from '../tracking/armJump';
 import { frontalComText, frontalGuides, frontalHandText, GUIDE_POLICY, kneeText, trunkShankText, sideComText, sideGuides, sideHandText } from '../biomechanics/guides';
 import type { FrontalFrame } from '../motion/frontalTimeline';
@@ -26,12 +26,12 @@ export function liveGuideFrame(sample: Sample, width: number, height: number): G
 /**
  * Extra therapist reference lines (尚未驗證, display only): hand–foot vertical lines, the shank direction
  * drawn through the hip to compare with the trunk, frontal knee in/out offset and an estimated centre of
- * mass. Drawn on its own canvas above the squat check lines; every number is 2D image geometry.
+ * mass. Drawn on its own canvas under the squat check lines; every number is 2D image geometry.
  * The words go in one box in the top-left corner instead of beside the body, so they never sit on the
  * check-line labels drawn by FrontalOverlay/PelvisOverlay (or under the video controls at the bottom).
  * Mirrored preview: the lines are flipped here and not with CSS, so the words stay readable.
  */
-export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undefined, frame: GuideFrame | undefined, width: number, height: number, mirrored = false) {
+export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undefined, frame: GuideFrame | undefined, width: number, height: number, mirrored = false, textScale = 1) {
   ctx.clearRect(0, 0, width, height);
   if (!sample || !frame || !frame.tracked || !sample.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return;
   const unit = overlayUnit(width);
@@ -68,7 +68,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
   const box = () => {
     ctx.restore();
     if (!lines.length) return;
-    const size = Math.round(unit * 4.8), pad = unit * 1.6, row = size * 1.35, sw = unit * 2.4;
+    const size = Math.round(unit * 4.8 * textScale), pad = unit * 1.6, row = size * 1.35, sw = unit * 2.4;
     ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
     ctx.font = `600 ${Math.round(size * 0.85)}px system-ui, sans-serif`;
     let w = ctx.measureText(BOX_TITLE).width;
@@ -145,10 +145,10 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
 }
 
 export function GuideOverlay({ sample, frame, width, height, mirrored = false }: { sample: Sample | undefined; frame: GuideFrame | undefined; width: number; height: number; mirrored?: boolean }) {
-  const ref = useRef<HTMLCanvasElement>(null);
+  const ref = useRef<HTMLCanvasElement>(null), textScale = useTextScale(ref);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d');
-    if (ctx) drawGuides(ctx, sample, frame, width, height, mirrored);
-  }, [sample, frame, width, height, mirrored]);
+    if (ctx) drawGuides(ctx, sample, frame, width, height, mirrored, textScale);
+  }, [sample, frame, width, height, mirrored, textScale]);
   return <canvas ref={ref} width={width} height={height} className="frontal-layer guide-layer" aria-label="治療師參考線：手腳對齊、上身與小腿、膝蓋內外與重心（Beta，僅供參考）" />;
 }
