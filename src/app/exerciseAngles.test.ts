@@ -19,6 +19,14 @@ describe('exercise-specific 2D readouts', () => {
     expect(value(rows, 'elbow-right')).toBe(90);
     expect(value(rows, 'arm-left')).toBe(0);
   });
+  it('a jumped elbow gives no arm reading for that side only (ADR-151)', () => {
+    const pts = pose({ 11: [.5, .2], 13: [.5, .4], 15: [.5, .6], 12: [.6, .2], 14: [.6, .4], 16: [.8, .4], 23: [.5, .6], 24: [.6, .6] });
+    const rows = exerciseReadings('shoulder-press', pts, 100, 100, 'side', { left: true, right: false });
+    expect(value(rows, 'elbow-left')).toBeNull();
+    expect(value(rows, 'arm-left')).toBeNull();
+    expect(rows.find(r => r.id === 'elbow-left')?.note).toBe('這一格手肘或手腕點突然跳開，不判斷');
+    expect(value(rows, 'elbow-right')).toBe(90);
+  });
   it('push-up body line says whether the hips sag', () => {
     const sag = exerciseReadings('push-up', pose({ 11: [.2, .5], 12: [.2, .5], 23: [.5, .58], 24: [.5, .58], 27: [.8, .5], 28: [.8, .5] }), 100, 100);
     expect(value(sag, 'body-line')).toBeGreaterThan(10);

@@ -298,7 +298,7 @@ export function App() {
   const sourceHeight = info?.height ?? 360;
   const showReferenceLines = frontalView && !!session && !selecting;
   const useSquatOverlay = showSquatLines && linesDrawn(frontalFrame);
-  const exerciseRows = exerciseReadings(shownExercise, sample?.landmarks, sourceWidth, sourceHeight, cameraView);
+  const exerciseRows = exerciseReadings(shownExercise, sample?.landmarks, sourceWidth, sourceHeight, cameraView, sample?.tracking.armJump);
   const showTeamMarkers = markerReview || squatChecks || activity === 'sit-to-stand';
   const markerSample = showReferenceLines && showTeamMarkers && canDrawPelvis(drawn, sourceWidth, sourceHeight) ? drawn : undefined;
   const wholeFrameMarkers = session?.run?.pipeline.id !== 'roi-crop';
