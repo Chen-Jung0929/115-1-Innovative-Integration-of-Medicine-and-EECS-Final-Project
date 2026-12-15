@@ -41,6 +41,11 @@ describe('frontal guides', () => {
     for (const i of [0, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24]) p[i] = { ...p[i]!, x: p[i]!.x + 0.06 }; // upper body toward image right = person's left
     expect(frontalComText(frontalGuides(p, 100, 100, SQUAT)!.com!.towardLeft)).toBe('重心偏向左腳');
   });
+  it('centre-of-mass words: within half of half the stance is centred', () => {
+    expect(frontalComText(0.45)).toBe('重心在兩腳中間');
+    expect(frontalComText(0.55)).toBe('重心偏向左腳');
+    expect(frontalComText(-0.55)).toBe('重心偏向右腳');
+  });
   it('knee offset only while squatting; + = inward (toward the other leg)', () => {
     expect(frontalGuides(front(), 100, 100, STAND)!.knee.left).toBeNull(); // straight leg
     const p = front();
@@ -94,7 +99,7 @@ describe('side guides', () => {
   });
   it('a trunk leaning back is named as such, not as "straighter than the shank"', () => {
     expect(parallelText(-38, -10)).toBe('上身往後仰（沒有跟小腿平行）');
-    expect(parallelText(-20, 10)).toBe('上身比小腿直 20°');
+    expect(parallelText(-20, 10)).toBe('上身沒有比小腿前傾（比小腿直 20°）'); // parallel or more upright is fine
   });
   it('no trunk–shank line while standing (shank upright)', () => {
     expect(sideGuides(side(0, null), 100, 100, 'left', 0, 2)!.parallel).toBeNull();

@@ -131,7 +131,7 @@ export function GuideOverlay({ sample, frame, width, height }: { sample: Sample 
 /** Colour key for the extra reference lines. */
 export function GuideLegend({ view }: { view: FrontalFrame['view'] | undefined }) {
   const items: [string, string, boolean][] = view === 'side'
-    ? [['手腳對齊線（舉手時，看手有沒有往前掉）', HAND, true], ['橘色長虛線：小腿方向（看上身是否與它平行）', PARALLEL, true], ['身體重心（估計）', COM, true]]
+    ? [['手腳對齊線（舉手時，看手有沒有往前掉）', HAND, true], ['橘色長虛線：小腿方向（看上身有沒有比它更往前倒）', PARALLEL, true], ['身體重心（估計）', COM, true]]
     : [['手腳對齊線（舉手時）', HAND, true], ['膝蓋往內／往外', KNEE, false], ['身體重心（估計）', COM, true]];
   return <ul className="frontal-legend guide-legend" aria-label="更多參考線顏色說明">
     {items.map(([t, c, dashed]) => <li key={t}><span className="swatch" style={{ borderTopColor: c, borderTopStyle: dashed ? 'dashed' : 'solid' }} />{t}</li>)}

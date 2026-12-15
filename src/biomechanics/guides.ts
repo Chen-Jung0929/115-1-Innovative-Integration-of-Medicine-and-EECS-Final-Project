@@ -26,8 +26,9 @@ export const GUIDE_POLICY = {
   squatKneeFlexionDeg: 30,
   /** Frontal: wrist within this many hip widths of its foot line = "hand over the foot". */
   handOverFootHipWidths: 0.25,
-  /** Frontal: centre of mass within this fraction of half the foot spacing = "between the feet" (a 2D estimate is not finer than that). */
-  comCentredHalfStance: 0.3,
+  /** Frontal: centre of mass within this fraction of half the foot spacing = "between the feet". 0.3 called a symmetric standing person (holding dumbbells) "toward the left foot"
+   * (user report 2026-12-15): a 2D estimate is not finer than about half of half the stance. */
+  comCentredHalfStance: 0.5,
   /**
    * Side view: MediaPipe's toe point is the base of the toes (foot_index), short of the toe tip, and a squat
    * foreshortens the foot, so the centre of mass is called past the toes only beyond this fraction of the heel→toe-point length.
@@ -174,7 +175,9 @@ export function parallelText(diffDeg: number, trunkLeanDeg: number | null = null
   if (Math.abs(diffDeg) <= p.parallelDeg) return '上身與小腿平行';
   // Trunk behind vertical: "straighter than the shank" would understate it.
   if (trunkLeanDeg !== null && trunkLeanDeg < 0) return '上身往後仰（沒有跟小腿平行）';
-  return diffDeg > 0 ? `上身比小腿多前傾 ${Math.round(diffDeg)}°` : `上身比小腿直 ${Math.round(-diffDeg)}°`;
+  // FMS deep squat criterion (overhead squat with a dowel, applied here to ordinary squats): trunk parallel to the shank
+  // OR more upright scores best; only leaning past the shank is a fault. Neutral wording, no verdict: the frame may show other faults.
+  return diffDeg > 0 ? `上身比小腿多前傾 ${Math.round(diffDeg)}°` : `上身沒有比小腿前傾（比小腿直 ${Math.round(-diffDeg)}°）`;
 }
 export function sideComText(alongFoot: number, p: typeof GUIDE_POLICY = GUIDE_POLICY): string {
   if (alongFoot < 0) return '重心在腳跟後面';
