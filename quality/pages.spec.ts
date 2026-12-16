@@ -795,7 +795,7 @@ test('@smoke pre/post squats align without manual marks and invalid clips cannot
   await expect(page.getByText('前測自動辨識：', {exact:false})).toBeVisible();
   await expect(page.getByLabel('前測起點（秒）')).toHaveCount(0);
   const result = JSON.parse(await downloadText(page, /^匯出比較 JSON$/));
-  expect(result.alignment).toMatchObject({method:'auto-squat',detector:{version:'squat-knee-reps-v3'},
+  expect(result.alignment).toMatchObject({method:'auto-squat',detector:{version:'squat-knee-reps-v5'},
     event:{before:{sourceTimeMs:1300},after:{sourceTimeMs:3800}}});
   expect(result.change.romDeg).toBe(10);
   expect(result.flexionProxyChangeDeg).toBe(10);

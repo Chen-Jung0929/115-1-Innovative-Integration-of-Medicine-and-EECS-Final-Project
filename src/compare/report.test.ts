@@ -4,7 +4,7 @@ import { humanPose } from '../test/fixtures';
 import { sampleOnGrid } from '../input/sampleGrid';
 import { applyReview } from '../validation/targetMetrics';
 import { adaptSession, importResearch, type ComparisonInput } from './session';
-import { chartPoints, compare, compareSquatSeries, comparisonCsv, extent, type Interval } from './report';
+import { chartPoints, compare, compareSquatSeries, comparisonCsv, extent, incompleteText, INCOMPLETE_NOTE, type Interval } from './report';
 
 const valid = (rawAngleDeg: number) => ({ valid: true, rawAngleDeg, invalidReasons: [] });
 const invalid = { valid: false, rawAngleDeg: null, invalidReasons: ['low-confidence'] };
@@ -181,7 +181,7 @@ describe('automatic pre/post squat report', () => {
   });
   it('automatically crops, maps both squat alignment events to 50% and preserves degree changes', () => {
     const report = run();
-    expect(report.alignment).toMatchObject({method:'auto-squat',detector:{version:'squat-knee-reps-v3'},event:{
+    expect(report.alignment).toMatchObject({method:'auto-squat',detector:{version:'squat-knee-reps-v5'},event:{
       before:{sourceTimeMs:1300,confirmedBy:'algorithm'},after:{sourceTimeMs:3800,confirmedBy:'algorithm'}}});
     expect(report.before.interval).toEqual({startMs:900,endMs:1800});
     expect(report.after.interval).toEqual({startMs:3000,endMs:4800});
@@ -192,7 +192,28 @@ describe('automatic pre/post squat report', () => {
     expect(report.flexionProxyChangeDeg).toBe(10);
     expect(report.change.romDeg).toBe(10);
     expect(run(b,a).change.romDeg).toBe(-10);
-    expect(comparisonCsv(report)).toContain('squat-knee-reps-v3');
+    expect(comparisonCsv(report)).toContain('squat-knee-reps-v5');
+  });
+  it('keeps a squat whose start is not visible for peak flexion only', () => {
+    // Before: tracking starts partway down (first 7 samples missing), so the stance is never seen.
+    const late = (() => {
+      const clip = fixture('late',0,0,100,[0,10]);
+      return choose({ ...clip.data, frames: clip.data.frames.slice(7) });
+    })();
+    const set = compareSquatSeries(late,fixture('full',0,0,100,[0,10]),'knee.left');
+    expect(set.before.repetitions.map(r => r.incomplete)).toEqual([{ start:'unseen' }, undefined]);
+    expect(set.before.repetitions[0]!.romDeg).toBeNull();
+    expect(set.before.repetitions[0]!.peakFlexionDeg).not.toBeNull();
+    // ROM median uses only the complete squat; peak flexion uses both.
+    expect(set.before.medianRomDeg).toBe(set.before.repetitions[1]!.romDeg);
+    expect(incompleteText(set)).toContain('前測 1 次、後測 0 次');
+    const report = set.reportFor(1,1);
+    expect(report.change.romDeg).toBeNull();
+    expect(report.change.peakDeg).toBeNull();
+    expect(report.change.minDeg).not.toBeNull();
+    expect(report.before.stats.romDeg).toBeNull();
+    expect(report.warnings).toContain('前測所選的這次' + INCOMPLETE_NOTE.slice(2));
+    expect(set.reportFor(2,1).warnings.some(w => w.endsWith(INCOMPLETE_NOTE.slice(2)))).toBe(false);
   });
   it('distinguishes the aligned squat plateau from the smallest individual angle in the same rep', () => {
     const frames = a.data.frames.map(f => f.sourceTimeMs === 1400

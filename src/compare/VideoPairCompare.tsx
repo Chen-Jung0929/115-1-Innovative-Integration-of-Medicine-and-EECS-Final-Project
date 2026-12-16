@@ -25,7 +25,7 @@ import { phaseClock, playbackPose, playbackRoles as roles, reviewRateFactor, typ
 import { Overlay } from '../visualization/Overlay';
 import { AlignmentError, type Role } from './alignment';
 import { describeExclusions } from './autoSquat';
-import { compareSquatSeries, extent, SQUAT_ALIGNMENT_LABEL, type Report } from './report';
+import { compareSquatSeries, extent, incompleteText, SQUAT_ALIGNMENT_LABEL, type Report } from './report';
 import { adaptSession, metricKey } from './session';
 
 const label = { before: '前測', after: '後測' };
@@ -495,7 +495,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
             <select aria-label={label[role]+'查看哪一次'} value={reps[role]} onChange={e=>{
               const index = Number(e.currentTarget.value);
               setPlaying(false);setViewed(null);setReadyPhase(null);setPhase(0);setReps(prev=>({...prev,[role]:index}));
-            }}>{set[role].repetitions.map(rep=><option key={rep.index} value={rep.index}>第 {rep.index} 次</option>)}</select>
+            }}>{set[role].repetitions.map(rep=><option key={rep.index} value={rep.index}>第 {rep.index} 次{rep.incomplete ? '（只比最彎）' : ''}</option>)}</select>
           </label>}
           {!playing && frame && !frame.sample && <p className="small">此影格沒有可對應的骨架</p>}
         </fieldset>;
@@ -543,6 +543,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         <div><dt>膝蓋活動範圍（中位數）</dt><dd>{changeText(set.medianRomChangeDeg)}</dd></div></dl>
       {set.before.repetitions.length !== set.after.repetitions.length &&
         <p className="small">前後測次數不同。整組各取中位數。</p>}
+      {roles.some(role => set[role].repetitions.some(rep => rep.incomplete)) && <p className="small">{incompleteText(set)}</p>}
       {!!(set.before.skippedSegments || set.after.skippedSegments) &&
         <p className="compare-warning">略過無法確認完整週期的片段：前測 {set.before.skippedSegments} 段、後測 {set.after.skippedSegments} 段。</p>}
       {!!(set.before.excluded.length || set.after.excluded.length) && <details className="fold excluded-list">
