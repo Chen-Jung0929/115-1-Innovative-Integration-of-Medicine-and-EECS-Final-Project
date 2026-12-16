@@ -1,8 +1,8 @@
 /**
  * Recording health for the live camera (field report 2026-12-14: a laptop webcam recording held one picture
  * for up to 1.5 s). When the page's main thread is busy, the camera preview and the browser's recorder both
- * stop receiving pictures, so long gaps between preview frame callbacks are a cheap stand-in for gaps in the
- * recorded file. The check only reports; it never changes the recording.
+ * may stop receiving pictures. Preview stalls suppress measurements and annotate the skeleton copy.
+ * They are not proof that the original video has missing frames. The raw recording stays untouched.
  */
 export const STALL_THRESHOLD_MS = 400;
 /**
@@ -13,27 +13,44 @@ export const STALL_THRESHOLD_MS = 400;
 export const STARTUP_GRACE_MS = 2000;
 
 export interface RecordingHealth {
-  /** Gaps longer than STALL_THRESHOLD_MS between two shown camera frames. */
+  /** Gaps longer than STALL_THRESHOLD_MS, including a pending one when stopped. */
   stalls: number;
   longestStallMs: number;
   /** Shown camera frames per second over the whole recording (null when too short to tell). */
   shownFps: number | null;
+  endedDuringStall?: boolean;
 }
 
-export function createStallMonitor(thresholdMs = STALL_THRESHOLD_MS, graceMs = STARTUP_GRACE_MS) {
+/** One per camera stream. Recording is optional. Never advance the watchdog on a repeated or older frame. */
+export function createStallMonitor(thresholdMs = STALL_THRESHOLD_MS, graceMs = STARTUP_GRACE_MS, openedMs?: number) {
   let first: number | null = null, last: number | null = null, frames = 0, stalls = 0, longest = 0;
+  let lastMediaMs = -Infinity, measured = false;
+  function stalledMs(nowMs: number) {
+    if (last === null || first === null) {
+      return openedMs !== undefined && nowMs - openedMs > graceMs + thresholdMs ? nowMs - openedMs : 0;
+    }
+    const elapsed = nowMs - last;
+    return elapsed > thresholdMs && (measured || last - first >= graceMs || nowMs - first > graceMs + thresholdMs) ? elapsed : 0;
+  }
   return {
-    /** Call once per shown camera frame with a wall-clock time in ms (performance.now()). */
-    frame(wallMs: number) {
-      if (last !== null) {
-        const gap = wallMs - last;
-        if (gap > thresholdMs && last - first! >= graceMs) { stalls++; longest = Math.max(longest, gap); }
-      } else first = wallMs;
+    /** Once angles exist the recorder startup grace must not mask a stall. */
+    measuring() { measured = true; },
+    stalledMs,
+    /** Returns null for stale frames, otherwise the wall-clock gap ending at this new frame (0 if continuous). */
+    frame(wallMs: number, mediaMs = wallMs): number | null {
+      if (!Number.isFinite(mediaMs) || mediaMs <= lastMediaMs) return null;
+      const gap = stalledMs(wallMs);
+      if (gap) { stalls++; longest = Math.max(longest, gap); }
+      lastMediaMs = mediaMs;
+      first ??= wallMs;
       last = wallMs; frames++;
+      return gap;
     },
-    summary(): RecordingHealth {
+    summary(stopWallMs?: number): RecordingHealth {
+      const tail = stopWallMs === undefined ? 0 : stalledMs(stopWallMs);
       const spanS = first !== null && last !== null ? (last - first) / 1000 : 0;
-      return { stalls, longestStallMs: Math.round(longest), shownFps: spanS >= 1 ? Math.round(((frames - 1) / spanS) * 10) / 10 : null };
+      return { stalls: stalls + (tail ? 1 : 0), longestStallMs: Math.round(Math.max(longest, tail)),
+        ...(tail ? { endedDuringStall: true } : {}), shownFps: spanS >= 1 ? Math.round(((frames - 1) / spanS) * 10) / 10 : null };
     },
   };
 }
@@ -42,6 +59,7 @@ export function createStallMonitor(thresholdMs = STALL_THRESHOLD_MS, graceMs = S
 export function stallAdvice(h: RecordingHealth, skeletonRecorded: boolean): string | null {
   if (!h.stalls) return null;
   const longest = (h.longestStallMs / 1000).toFixed(1);
+  if (h.endedDuringStall) return `影格中斷，停止前未接回。預覽共停頓 ${h.stalls} 次，最長 ${longest} 秒。請核對原片與最後量測，必要時重錄。`;
   return `錄影預覽有 ${h.stalls} 次停頓超過 ${STALL_THRESHOLD_MS / 1000} 秒（最長 ${longest} 秒）。請先核對原片。` +
     `若動作中斷，重錄前可關閉其他程式${skeletonRecorded ? '或關掉「同時錄含骨架影片」' : ''}。`;
 }

@@ -36,8 +36,22 @@ export interface Sample extends RoiProposal {
  * segment; 'manual' = typed in for an uploaded video.
  */
 export interface CameraPitch { deg: number; source: 'device-orientation' | 'manual'; readings?: number }
+/** An open interval between observations, never a fabricated Sample. Times are relative to this segment. */
+export interface LiveFrameGap {
+  version: 'live-frame-gap-v1';
+  thresholdMs: number;
+  afterSampleIndex: number;
+  afterSourceTimeMs: number;
+  /** First new observation, which has its own QC. Null when this segment ended without another sample. */
+  resumeSourceTimeMs: number | null;
+  /** Monotonic elapsed time without new frames, not a measured media timestamp. */
+  wallDurationMs: number;
+  valid: false;
+  invalidReason: 'camera-frame-stall';
+}
 export interface Session {
   livePerformance?: LivePerformance;
+  liveFrameGaps?: LiveFrameGap[];
   cameraPitch?: CameraPitch;
   qcReplay?:{strategy:string;originalSessionId:string;usesSavedObservations:true;detectionRun?:NonNullable<Session['run']>};
   run?: {
