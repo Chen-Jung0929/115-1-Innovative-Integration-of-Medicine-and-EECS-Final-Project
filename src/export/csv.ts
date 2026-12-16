@@ -21,6 +21,9 @@ export function serializeCsv(rows:readonly(readonly(string|number|boolean|null)[
 export function toCsv(session: Session, extras?: { pelvic: ReadonlyMap<number, PelvicPoint>; body: BodySize }): string {
   const run=session.run??session.qcReplay?.detectionRun;
   const header = ['session_id', 'source_filename', 'source_time_ms', 'requested_time_ms', 'sample_index', 'joint', 'side', 'raw_angle_deg', 'provisional_flexion_proxy_deg', 'valid', 'invalid_reason', 'angle_definition_version', 'proxy_definition_version', 'model_version', 'model_asset_sha256', 'qc_policy_version', 'schema_version', 'sampling_hz', 'selection_id', 'roi_x', 'roi_y', 'roi_width', 'roi_height', 'tracking_identity', 'tracking_reasons', 'landmark_confidence', 'anatomical_plausibility', 'temporal_continuity', 'ungated_geometric_angle_deg', 'auto_valid', 'auto_invalid_reason', 'human_label', 'human_identity_id', 'reviewer_id', 'tracking_policy_version', 'ungated_invalid_reason', 'timestamp_basis', 'decode_method', 'decode_warnings', 'roi_source', 'roi_update_reason', 'manual_keyframe_id', 'selection_revision', 'parent_session_id', 'tracking_state', 'full_frame_search_status', 'pipeline_id', 'inference_space', 'num_poses', 'source_sha256', 'comparison_id', 'selected_candidate_index', 'proposed_candidate_index', 'subject_selection_reason', 'analysis_duration_ms', 'target_reference_x', 'target_reference_y', 'target_reference_width', 'target_reference_height','subject_tracking_accepted','joint_qc_state','joint_qc_valid','joint_qc_reasons','joint_recovery_confirmations','qc_replay_strategy','metric_value','metric_unit','ungated_metric_value','clinical_flexion_deg','clinical_flexion_signed','clinical_flexion_definition_version'];
+  const gaps = session.liveFrameGaps ?? [];
+  if (gaps.length) header.push('gap_policy_version', 'gap_threshold_ms', 'gap_after_sample_index',
+    'gap_after_source_time_ms', 'gap_resume_source_time_ms', 'gap_wall_duration_ms');
   const rows: (string | number | boolean | null)[][] = [header];
   const m = session.metadata;
   const row = (s: Session['samples'][number], x: MetricRow) => [m.sessionId, session.sourceFilename, s.sourceTimeMs, s.requestedTimeMs, s.sampleIndex, x.joint, x.side, x.angle, x.proxy, x.final.valid, x.final.invalidReasons.join('|'), x.angleDefinition, x.proxyDefinition, m.model.packageVersion, m.model.assetSha256, m.qcPolicyVersion, m.schemaVersion, session.samplingHz, session.subjectSelection.id, s.roi.x, s.roi.y, s.roi.width, s.roi.height, s.tracking.identity, s.tracking.reasons.join('|'), s.tracking.landmarkConfidence, s.tracking.plausibility, s.tracking.continuity, x.rawValue, x.auto.valid, x.auto.invalidReasons.join('|'), s.review?.label ?? '', s.review?.identityId ?? '', s.review?.reviewerId ?? '', String(session.trackingPolicy.version), x.raw.invalidReasons.join('|'), s.decode.timeBasis, s.decode.method, s.decode.warnings.join('|'),s.roiSource,s.roiUpdateReason,s.manualKeyframeId,session.analysisRevision.selectionRevision,session.analysisRevision.parentSessionId,s.tracking.state,s.search?.status??'',run?.pipeline.id??'legacy-roi-crop',run?.inputSpace??'roi-crop',run?.pipeline.numPoses??1,run?.sourceSha256??'',run?.comparisonId??'',s.subjectDecision?.selectedIndex??null,s.subjectDecision?.proposedIndex??null,s.subjectDecision?.reason??'',session.run?.analysisDurationMs??null,s.targetReferenceRoi?.x??null,s.targetReferenceRoi?.y??null,s.targetReferenceRoi?.width??null,s.targetReferenceRoi?.height??null,s.tracking.accepted,x.qc?s.tracking.joints?.[x.qc].state??null:null,x.qc?s.tracking.joints?.[x.qc].valid??null:null,x.qc?s.tracking.joints?.[x.qc].reasons.join('|')??null:null,x.qc?s.tracking.joints?.[x.qc].confirmationCount??null:null,session.qcReplay?.strategy??null,x.value,x.unit,x.raw.valid?('rawAngleDeg' in x.raw?x.raw.rawAngleDeg:x.raw.value):null,x.clinical?.valueDeg??null,x.clinical?x.clinical.signed:null,x.clinical?.definition??''];
@@ -34,9 +37,24 @@ export function toCsv(session: Session, extras?: { pelvic: ReadonlyMap<number, P
     const v: ScalarValue = p && p.changeDeg !== null ? { valid: true, value: p.changeDeg, invalidReasons: [] } : { valid: false, value: null, invalidReasons: [p?.reason === 'not-side' ? 'unsupported-view' : p?.reason === 'baseline-pending' ? 'baseline-pending' : p?.reason === 'not-tracked' ? 'identity-uncertain' : 'missing-landmark'] };
     return { joint: 'pelvic_tilt_change', side: 'midline', angle: null, proxy: null, final: v, raw: v, auto: v, rawValue: null, angleDefinition: pelvicDefinition, proxyDefinition: '', qc: null, value: v.value, unit: 'deg-change-from-standing' };
   };
+  let gapIndex = 0;
   for (const s of session.samples) {
     for (const side of ['left', 'right'] as const) rows.push(row(s, { ...angleRow('knee', side, s[side], s.rawAngles[side], s.automaticAngles[side], m.angleDefinitionVersion, PROXY_DEFINITION, flexionProxy(s[side]), side), clinical: clinical(s, 'knee', side, s[side]) }));
     if (extras) rows.push(row(s, pelvicRow(s)));
+    // An interval without frames is an event, not a sample. Leave timestamps and all angles empty.
+    while (gaps[gapIndex]?.afterSampleIndex === s.sampleIndex) {
+      const g = gaps[gapIndex++]!;
+      const fields: Record<string, string | number | boolean | null> = {
+        session_id: m.sessionId, source_filename: session.sourceFilename, joint: 'camera_frame_gap', side: 'both',
+        valid: false, invalid_reason: g.invalidReason, auto_valid: false, auto_invalid_reason: g.invalidReason,
+        model_version: m.model.packageVersion, model_asset_sha256: m.model.assetSha256,
+        qc_policy_version: m.qcPolicyVersion, schema_version: m.schemaVersion, sampling_hz: session.samplingHz,
+        gap_policy_version: g.version, gap_threshold_ms: g.thresholdMs, gap_after_sample_index: g.afterSampleIndex,
+        gap_after_source_time_ms: g.afterSourceTimeMs, gap_resume_source_time_ms: g.resumeSourceTimeMs,
+        gap_wall_duration_ms: g.wallDurationMs,
+      };
+      rows.push(header.map(name => fields[name] ?? null));
+    }
     const p = s.posture;
     if (!p) continue; // Sessions before schema 10 have knee rows only.
     for (const side of ['left', 'right'] as const) rows.push(row(s, { ...angleRow('hip', side, p.final.hip[side], p.raw.hip[side], p.automatic.hip[side], POSTURE_POLICY.hipDefinition, POSTURE_POLICY.hipProxyDefinition, hipFlexionProxy(p.final.hip[side]), side), clinical: clinical(s, 'hip', side, p.final.hip[side]) }));
@@ -45,6 +63,9 @@ export function toCsv(session: Session, extras?: { pelvic: ReadonlyMap<number, P
       const r = p.final.kneeToe[side];
       rows.push(row(s, { joint: 'knee_toe_offset', side, angle: null, proxy: null, final: r, raw: p.raw.kneeToe[side], auto: p.automatic.kneeToe[side], rawValue: null, angleDefinition: POSTURE_POLICY.kneeToeDefinition, proxyDefinition: '', qc: side, value: r.value, unit: 'hip-width' }));
     }
+  }
+  if (gaps.length) {
+    for (const cells of rows) while (cells.length < header.length) cells.push(null);
   }
   return serializeCsv(rows);
 }

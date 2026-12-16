@@ -2,6 +2,31 @@ import { describe, expect, it } from 'vitest';
 import { createStallMonitor, recordingFormat, stallAdvice } from './recordingHealth';
 
 describe('live recording health', () => {
+  it('checks stalls without waiting for the next frame, even during startup once measuring', () => {
+    const m = createStallMonitor(400, 2000, 100);
+    expect(m.stalledMs(2500)).toBe(0);
+    expect(m.stalledMs(2501)).toBe(2401);
+    const fresh = createStallMonitor(400, 2000, 100);
+    fresh.frame(200, 0); fresh.measuring();
+    expect(fresh.stalledMs(600)).toBe(0);
+    expect(fresh.stalledMs(601)).toBe(401);
+    expect(fresh.summary(620)).toMatchObject({ stalls: 1, endedDuringStall: true, longestStallMs: 420 });
+    expect(fresh.summary(620).stalls).toBe(1);
+    expect(stallAdvice(fresh.summary(620), true)).toContain('停止前未接回');
+  });
+  it('requires new media time to resume and counts a later trailing gap exactly once', () => {
+    const m = createStallMonitor(400, 0);
+    expect(m.frame(100, 30000)).toBe(0);
+    expect(m.frame(590, 30000)).toBeNull();
+    expect(m.frame(640, 29999)).toBeNull();
+    expect(m.frame(650, NaN)).toBeNull();
+    expect(m.stalledMs(670)).toBe(570);
+    expect(m.frame(700, 30033)).toBe(600);
+    expect(m.stalledMs(701)).toBe(0);
+    expect(m.summary(700).endedDuringStall).toBeUndefined();
+    expect(m.summary(1600)).toMatchObject({ stalls: 2, longestStallMs: 900, endedDuringStall: true });
+    expect(createStallMonitor().frame(1620, 0)).toBe(0);
+  });
   it('counts gaps longer than the threshold between shown camera frames', () => {
     const m = createStallMonitor(400);
     let t = 0;
