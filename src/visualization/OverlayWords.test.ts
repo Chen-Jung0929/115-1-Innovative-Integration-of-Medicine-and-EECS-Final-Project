@@ -32,4 +32,10 @@ describe('words on the video', () => {
     expect(name).toBeDefined(); expect(Math.abs(name!.y + name!.h / 2 - 300)).toBeLessThan(U * 7 * 3 + U * 7);
     out.filter(p => Math.hypot(Math.max(p.x - 200, 0, 200 - p.x - p.w), Math.max(p.y - 300, 0, 300 - p.y - p.h)) > U * 4).forEach(p => expect(p.leader, p.word.text).toBe(true));
   });
+  it('a word on a slanted line slides along the line when its spot is taken (ADR-163)', () => {
+    const blocker = word('上身側傾', 200, 300, 'alert', 'center'), lean: Word = { ...word('上身前傾 49°', 200, 300, 'alert', 'center'), slope: 1 };
+    const p = place([blocker], [lean]).find(q => q.word.text === '上身前傾 49°')!;
+    const dy = p.y + p.h / 2 - 300, dx = p.x + p.w / 2 - 200;
+    expect(Math.abs(dy)).toBeGreaterThan(0); expect(dx).toBeCloseTo(dy, 0);
+  });
 });

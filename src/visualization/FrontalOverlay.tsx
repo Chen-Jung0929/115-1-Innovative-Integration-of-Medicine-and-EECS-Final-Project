@@ -36,7 +36,7 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
       ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.setLineDash([]);
     };
     const dot = (p: Point, color: string, r = unit * 1.6) => { marks.push(p); ctx.fillStyle = color; ctx.strokeStyle = '#101b1e'; ctx.lineWidth = unit * 0.5; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); };
-    const label = (text: string, at: Point, align: Word['align'] = 'left', level: Word['level'] = 'name', color: string = BODY) => { words.push({ text, at, align, level, color }); };
+    const label = (text: string, at: Point, align: Word['align'] = 'left', level: Word['level'] = 'name', color: string = BODY, slope?: number) => { words.push({ text, at, align, level, color, ...(slope === undefined ? {} : { slope }) }); };
     const past = (alert: boolean) => alert ? 'alert' as const : 'name' as const;
     /** Line through `c` at `tiltDeg` (+ = person's left side lower), half-length `half`. */
     const tilted = (c: Point, tiltDeg: number, half: number, leftDir: number): [Point, Point] => {
@@ -84,9 +84,9 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
         line(H, { x: H.x, y: H.y - len }, REF, unit * 0.7, [unit * 2.5, unit * 2]);
         line(H, S, trunkHot ? ALERT : BODY, unit * 1.2);
         // Behind the trunk: in front of it the shank direction line ran into the value, so it read as that line's angle.
-        // ADR-163: beside the middle of the trunk line (not beyond the hip), clear of the slanted line across the word's height.
-        const slope = Math.min(2, Math.abs(S.x - H.x) / Math.max(1, Math.abs(S.y - H.y))), M = { x: (H.x + S.x) / 2, y: (H.y + S.y) / 2 };
-        if (lat.trunkLean.valid && (names || trunkHot)) label(`上身前傾 ${Math.round(lat.trunkLean.value)}°`, { x: M.x - front * (unit * 2.5 + slope * unit * 3.5), y: M.y }, front > 0 ? 'right' : 'left', past(trunkHot));
+        // ADR-163: pinned on the middle of the trunk line it measures; if that spot is taken it slides along the line.
+        const M = { x: (H.x + S.x) / 2, y: (H.y + S.y) / 2 };
+        if (lat.trunkLean.valid && (names || trunkHot)) label(`上身前傾 ${Math.round(lat.trunkLean.value)}°`, M, 'center', past(trunkHot), BODY, Math.max(-2, Math.min(2, (H.x - S.x) / Math.max(1, H.y - S.y))));
       }
       if (A && K) line(A, K, BODY, unit * 0.9);
       if (names) {

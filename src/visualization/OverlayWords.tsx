@@ -15,6 +15,9 @@ export interface Word {
   level: 'alert' | 'note' | 'name';
   /** Names one small mark (ASIS, PSIS, C7): chooses before the names of lines, which can be named anywhere along them. */
   point?: boolean;
+  /** For a word about a slanted line: screen x change per pixel down along that line. Moving the word up or down slides it
+   * along the line too, so it stays beside the line instead of drifting away from it (ADR-163). */
+  slope?: number;
   /** Colour of the line or mark the word is about (white, blue, purple; ADR-163). An alert is always on red. */
   color?: string;
 }
@@ -47,10 +50,10 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
     // Beside its part first, then a little further out on the same side, then across it.
     const out = word.align === 'center' ? 0 : word.align === 'right' ? -unit : unit;
     for (const left of [here, here + out * 8, here + out * 16, across]) for (const k of [0, -1, 1, -2, 2, -3, 3]) {
-      const bx = Math.max(unit, Math.min(width - w - unit, left)), by = Math.max(unit, Math.min(bottom, y - h / 2 + k * step)), box = { x: bx, y: by, w, h };
+      const slide = k * step * (word.slope ?? 0), bx = Math.max(unit, Math.min(width - w - unit, left + slide)), by = Math.max(unit, Math.min(bottom, y - h / 2 + k * step)), box = { x: bx, y: by, w, h };
       const hit = placed.reduce((s, p) => s + shared(box, p), 0) / (w * h);
       const covered = marks.filter(m => shared(box, { x: m.x - r, y: m.y - r, w: r * 2, h: r * 2 }) > 0).length;
-      const cost = (hit > 0 ? 1000 + hit * 1000 : 0) + covered * 60 + Math.abs(by + h / 2 - y) / step * 22 + (left === across && left !== here ? 30 : Math.abs(left - here) / unit * 1.6) + Math.abs(bx - left) / unit * 2;
+      const cost = (hit > 0 ? 1000 + hit * 1000 : 0) + covered * 60 + Math.abs(by + h / 2 - y) / step * 22 + (left === across && left !== here ? 30 : Math.abs(left - here) / unit * 1.6) + Math.abs(bx - left - slide) / unit * 2;
       if (!best || cost < best.cost) best = { box, cost, hit };
     }
     if (!best || (best.hit > 0 && word.level === 'name')) continue;
