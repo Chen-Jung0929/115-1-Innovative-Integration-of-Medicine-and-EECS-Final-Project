@@ -472,8 +472,8 @@ export function App() {
             return <>
               <label className="scrub">逐格檢查<input aria-label="已分析取樣" type="range" min={0} max={last} disabled={selecting} value={index} onChange={e => jump(Number(e.target.value))} /><span className="muted">#{index} / {last}</span></label>
               {expanded && <div className="review-steps">
-                <button className="secondary" type="button" disabled={index <= 0} onClick={() => jump(index - 1)}>上一筆取樣</button>
-                <button className="secondary" type="button" disabled={index >= last} onClick={() => jump(index + 1)}>下一筆取樣</button>
+                <button className="secondary" type="button" disabled={index <= 0} onClick={() => jump(index - 1)}>上一格</button>
+                <button className="secondary" type="button" disabled={index >= last} onClick={() => jump(index + 1)}>下一格</button>
               </div>}
             </>;
           } : undefined}>
@@ -506,7 +506,7 @@ export function App() {
           ? <LineLegend names={lineNames} onNames={setLineNames} view={frontalFrame?.view} guides={moreGuides && (frontalFrame?.view === 'side' || !frontalFrame?.approximate)} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />
           : pelvisDrawing && <LineLegend names={lineNames} onNames={setLineNames} view={pelvisDrawing.kind} checks={false} pelvis={pelvisDrawing.kind} />}
         {pelvisDrawing?.source === 'enhancer' && <p className="small muted">目前使用備用的骨盆估計。</p>}
-        {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">無穩定站姿，基準線採用最直立的幾格。</p>}
+        {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">找不到站穩的畫面，基準線用最接近站直的幾格。</p>}
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>
         {session && <p className="muted small">{reviewTimeText(timeMs, sample, !!held, playbackEstimated)}</p>}
         {session && !selecting && <Skeleton3D sample={drawn} points={pose3d} note={calibrationNote(lift3d?.context)} pitchText={pitchLabel(session.cameraPitch)} uprightDeg={lift3d?.uprightDeg ?? null} supportDeg={lift3d?.supportDeg ?? null} farSide={farSide} farLegLength={farLegLength}>
@@ -514,7 +514,7 @@ export function App() {
             value={session.cameraPitch ? String(Math.round(session.cameraPitch.deg)) : ''} onChange={e => { if (!storedSession) return; const p = manualPitch(e.target.value); const { cameraPitch: _old, ...rest } = storedSession; setSession(p ? { ...rest, cameraPitch: p } : rest); }} /></label>
         </Skeleton3D>}
       </div><div className="readout" hidden={!session}>
-        <div className="group"><h3 className="group-title">膝蓋</h3>{sample && <ViewSourceNote view={clipView} model={modelForClip} />}{sample && sides.some(s => knee(s)?.valid) && flexionSource(clipView, modelForClip, null) !== 'model' && <p className="muted small">{sides.some(s => flexOf('knee', s, knee(s))?.signed) ? (squatChecks ? SIGNED_FLEXION_HELP : SIGNED_KNEE_HELP).replace('側面', clipView === 'side' ? '側面' : '畫面') : UNSIGNED_FLEXION_HELP}</p>}<div className="measurements">
+        <div className="group"><h3 className="group-title">膝蓋</h3>{sample && <ViewSourceNote view={clipView} model={modelForClip} />}{sample && sides.some(s => knee(s)?.valid) && flexionSource(clipView, modelForClip, null) !== 'model' && <p className="muted small">{sides.some(s => flexOf('knee', s, knee(s))?.signed) ? (squatChecks ? SIGNED_FLEXION_HELP : SIGNED_KNEE_HELP) : UNSIGNED_FLEXION_HELP}</p>}<div className="measurements">
         {sides.map(s => {
           const angle = knee(s);
           const f = flexOf('knee', s, angle);
@@ -547,7 +547,7 @@ export function App() {
         {frameSide && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} oblique={frameOblique} />}
         {session && <Metric name="小腿前傾（側面估計）" caution={frameOblique && !!shank?.tibiaLean.valid}
           value={shank?.tibiaLean.valid ? `${shank.tibiaLean.value.toFixed(1)}°` : 'N/A'}
-          note={shank?.tibiaLean.valid ? frameOblique ? `斜拍估計，僅供參考（${sideName(shank.side)}腳）` : `靠鏡頭側：${sideName(shank.side)}腳；0° = 小腿垂直` : !sample || shank ? '目前取樣沒有可靠的點位或足部方向' : '請從正側面或斜側面拍'}>
+          note={shank?.tibiaLean.valid ? frameOblique ? `斜拍估計，僅供參考（${sideName(shank.side)}腳）` : `靠鏡頭側：${sideName(shank.side)}腳；0° = 小腿垂直` : !sample || shank ? '這一格看不清楚腳的方向' : '請從正側面或斜側面拍'}>
           <p>取靠近鏡頭的腳，在畫面上量腳踝到膝蓋的連線與垂直線的角度。膝蓋往腳尖方向為正；相機需擺正。這是 2D 姿勢估計，不是踝關節背屈角度，也不納入前後測或匯出。</p>
           <p>斜拍時畫面上的角度不等於真正的小腿角度：和動作捕捉比對（9 人深蹲），約 40–55° 的鏡頭平均誤差約 4–5°，越接近正面誤差越大。</p>
         </Metric>}
@@ -566,7 +566,7 @@ export function App() {
     <section className="card" aria-labelledby="chart-title" hidden={!session}><div className="card-head"><h2 id="chart-title">角度曲線與匯出</h2>
       {session && <label className="compact">曲線指標<select aria-label="曲線指標" value={chartShown} onChange={e=>setChartMetric(e.target.value as ChartMetric)}>{(squatChecks ? (Object.keys(CHART_METRICS) as ChartMetric[]).filter(k => modelForClip || !MODEL_CHART_METRICS.includes(k)) : KNEE_CHART_METRICS).map(k=><option key={k} value={k}>{CHART_METRICS[k].label}</option>)}</select></label>}</div>
       {session ? <><AngleChart samples={session.samples} side={side} timeMs={timeMs} metric={chartShown} poses={poses3d} size={{ width: session.metadata.sourceWidthPx, height: session.metadata.sourceHeightPx }} pelvic={pelvic} model={modelFlexMap} caution={chartShown==='pelvicTilt'&&obliqueIndex.size>0} />{chartShown==='pelvicTilt'&&obliqueIndex.size>0&&<p className="caution-note">{OBLIQUE_NOTE}</p>}{MODEL_CHART_METRICS.includes(chartShown)&&<p className="muted small">模型估計相對站姿的變化，CSV 保留 2D 角度。</p>}{chartShown==='pelvicTilt'&&!sideIndex.size&&<p>正面拍攝的影片不顯示骨盆前傾變化。</p>}{chartShown.endsWith('3d')&&!session.samples.some(s=>s.landmarks.some(p=>p.world))&&<p>這次分析沒有 3D 骨架點，請重新分析。</p>}{chartShown!=='knee'&&chartShown!=='knee3d'&&chartShown!=='kneeModel'&&!session.samples.some(s=>s.posture)&&<p>此分析版本沒有姿勢指標，請重新分析。</p>}
-        <p className="muted small">已分析 {session.samples.length} 個取樣 · 每秒 {hz} 次目標取樣 · 缺值處斷線</p>
+        <p className="muted small">已分析 {session.samples.length} 格（每秒約 {hz} 格）· 看不清楚的地方曲線會斷開</p>
         <div className="actions">
         <button className="secondary" onClick={() => downloadFile(`knee-${session.metadata.sessionId}.csv`, toCsv(session, pelvic ? { pelvic, body, oblique: obliqueIndex } : undefined), 'text/csv;charset=utf-8')}>下載 CSV</button>
         <button className="secondary" onClick={() => downloadFile(`research-${session.metadata.sessionId}.json`, JSON.stringify(session, null, 2), 'application/json')}>下載研究 JSON</button>
@@ -577,7 +577,7 @@ export function App() {
       <PreparationHelp />
       <ShootingTips {...(squatChecks || !info ? {} : { ids: activity === 'sit-to-stand' ? ['side', 'oblique', 'clothing', 'frame'] : ['clothing', 'frame'] })} />
       <h3>分析與回放</h3>
-      <p>{fromRecording ? '即時錄影以原片重新分析。預設顯示標線與膝角，在「動作檢查」選擇動作或自動辨識即可切換讀值。' : '上傳後會自動辨識動作，認錯時可在「判斷不對？」改。'}長片可用快速模式預覽。回放不會重新分析，用「逐格檢查」核對來源時間與角度，停判區間請看「分析完成摘要」。N/A 代表該筆無有效量測。</p>
+      <p>{fromRecording ? '即時錄影以原片重新分析。預設顯示標線與膝角，在「動作檢查」選擇動作或自動辨識即可切換讀值。' : '上傳後會自動辨識動作，認錯時可在「判斷不對？」改。'}長片可用快速模式預覽。回放不會重新分析，用「逐格檢查」核對來源時間與角度，沒有角度的時間請看「分析完成摘要」。N/A 代表該筆無有效量測。</p>
       <p>左右以個案身體為準。畫面 2D 彎曲在站直時約為 0°，側面可辨認方向時，負值表示朝伸展方向。接近 0° 的偏差可能來自模型。暫定屈曲 proxy 為 180° 減 2D 內角。</p>
       {(!info || showTeamMarkers) && <p>紫色骨盆線與 C7、ASIS、PSIS 是模型估計位置，供深蹲與坐到站觀察；正面或斜前方拍時只標兩側 ASIS。骨盆前傾只看相對站姿的變化。</p>}
       {squatChecks && <>

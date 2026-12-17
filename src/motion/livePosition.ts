@@ -1,17 +1,19 @@
 import type { Landmark } from '../domain/analysis';
 import { FRAME_EDGE_POLICY, feetCutOff, headCutOff } from '../biomechanics/frontal';
-import type { ViewKind } from '../biomechanics/lateral';
+import { shoulderYawDeg, type ViewKind } from '../biomechanics/lateral';
 import { READY_POLICY, type ReadyResult } from './live';
 
 /** ADR-168, live-position-hint-v1. `minBodyHeight`: head to feet as a share of the picture height. Below the lab clips whose
  * angles were checked against motion capture. Engineering default (暫定). */
-export const POSITION_POLICY = { version: 'live-position-hint-v1', edge: 0.02, minBodyHeight: 0.3, holdMs: 400 } as const;
-export type PositionKind = 'people' | 'none' | 'back' | 'left' | 'right' | 'head' | 'feet-cut' | 'feet-hidden' | 'body' | 'closer' | 'stand' | 'turn' | 'hold';
+export const POSITION_POLICY = { version: 'live-position-hint-v1', edge: 0.02, minBodyHeight: 0.3, holdMs: 400,
+  /** Shoulders turned less than this from facing the camera: facing it is the shorter turn (暫定). */
+  frontBelowDeg: 45 } as const;
+export type PositionKind = 'people' | 'none' | 'back' | 'left' | 'right' | 'head' | 'feet-cut' | 'feet-hidden' | 'body' | 'closer' | 'stand' | 'turn' | 'turn-front' | 'hold';
 export interface PositionHint {
   kind: PositionKind;
   /** Camera picture coordinates, 0–1 (not mirrored): feet box, or where the body stands. */
   box?: { x0: number; y0: number; x1: number; y1: number };
-  /** 'turn': which way the near part of the body moves across the camera picture. +1 = to the right. */
+  /** 'turn' and 'turn-front': which way the near part of the body moves across the camera picture. +1 = to the right. */
   turn?: 1 | -1;
 }
 
@@ -26,9 +28,11 @@ const TORSO_LEGS = [11, 12, 23, 24, 25, 26, 27, 28], FEET = [27, 28, 29, 30, 31,
 
 /**
  * The one thing to fix before the app starts measuring, most basic first: one person, in the picture, distance, direction,
- * stand up (`bent`: a squat is about to be measured and a knee is bent), then stand still. 'left' and 'right' are directions in the camera picture.
+ * stand up (`bent`: a squat is about to be measured and a knee is bent), then stand still. Only a diagonal stance is asked to
+ * turn, to the nearer of side-on and facing the camera. Facing it is offered only for squats (`squat`): nothing else is read
+ * from the front. `last` is the hint on the picture: once it asks for one way to turn, it keeps asking for that one. 'left' and 'right' are directions in the camera picture.
  */
-export function positionHint(candidates: readonly Landmark[][], ready: Pick<ReadyResult, 'reason'>, view: ViewKind | null, width: number, height: number, bent = false): PositionHint {
+export function positionHint(candidates: readonly Landmark[][], ready: Pick<ReadyResult, 'reason'>, view: ViewKind | null, width: number, height: number, bent = false, squat = false, last?: PositionKind): PositionHint {
   if (candidates.length > 1) return { kind: 'people' };
   const p = candidates[0];
   if (!p) return { kind: 'none' };
@@ -50,10 +54,16 @@ export function positionHint(candidates: readonly Landmark[][], ready: Pick<Read
     // The person goes on turning the way they already face. The far half of the body moves the other way, so facing away flips it.
     const shift = [[29, 31], [30, 32]].reduce((a, [h, t]) => a + (fin(p[h!]) && fin(p[t!]) ? p[t!]!.x - p[h!]!.x : 0), 0);
     const away = fin(p[11]) && fin(p[12]) && p[11].x < p[12].x;
-    return { ...at('turn'), turn: (shift >= 0 ? 1 : -1) * (away ? -1 : 1) as 1 | -1 };
+    const toSide = (shift >= 0 ? 1 : -1) * (away ? -1 : 1) as 1 | -1, yaw = shoulderYawDeg(p);
+    const near = last === 'turn-front' || (last !== 'turn' && yaw !== null && yaw < POSITION_POLICY.frontBelowDeg);
+    if (squat && !away && near) return { ...at('turn-front'), turn: -toSide as 1 | -1 };
+    return { ...at('turn'), turn: toSide };
   }
   return at('hold');
 }
+
+/** Both turns count as one hint for the 0.4 s hold and the start timer, so a person near the middle is not kept waiting. */
+export const hintGroup = (kind: PositionKind): PositionKind => kind === 'turn-front' ? 'turn' : kind;
 
 /**
  * When measuring starts. Time counts from the moment the hint on the picture last changed, because someone turning on the

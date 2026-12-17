@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Landmark } from '../domain/analysis';
 import { humanPose } from '../test/fixtures';
-import { createStartTimer, positionHint, type PositionKind } from './livePosition';
+import { createStartTimer, hintGroup, positionHint, type PositionKind } from './livePosition';
 import { READY_POLICY } from './live';
 
 const v = (x: number, y: number, visibility = 1): Landmark => ({ x, y, visibility });
@@ -34,6 +34,17 @@ describe('live position hints (ADR-168)', () => {
     const facing = (right: boolean, away = false) => { const p = person(); for (const [h, t] of [[29, 31], [30, 32]] as const) p[t] = v(p[h]!.x + (right ? .08 : -.08), .95);
       p[11] = v(away ? .45 : .55, .3); p[12] = v(away ? .55 : .45, .3); return hint([p], 'holding', 'oblique').turn; };
     expect([facing(true), facing(false), facing(true, true)]).toEqual([1, -1, -1]);
+  });
+  it('a diagonal stance is sent to the nearer of side-on and facing the camera, and facing it only for squats', () => {
+    const at = (yaw: number, opt: { squat?: boolean; last?: PositionKind; away?: boolean } = {}) => { const p = person(), a = yaw * Math.PI / 180;
+      p[31] = v(.5, .95); p[32] = v(.68, .95); p[11] = { ...v(opt.away ? .45 : .55, .3), world: [0, 0, 0] }; p[12] = { ...v(opt.away ? .55 : .45, .3), world: [Math.cos(a), 0, Math.sin(a)] };
+      return positionHint([p], { reason: 'holding' }, 'oblique', 100, 100, false, opt.squat ?? true, opt.last); };
+    expect(at(30)).toMatchObject({ kind: 'turn-front', turn: -1 });
+    expect(at(60)).toMatchObject({ kind: 'turn', turn: 1 });
+    expect(at(30, { squat: false }).kind).toBe('turn');
+    expect(at(30, { away: true }).kind).toBe('turn');
+    expect([at(60, { last: 'turn-front' }).kind, at(30, { last: 'turn' }).kind]).toEqual(['turn-front', 'turn']);
+    expect(['turn', 'turn-front', 'head'].map(k => hintGroup(k as PositionKind))).toEqual(['turn', 'turn', 'head']);
   });
   it('asks to stand up first when a knee is still bent', () => {
     expect(positionHint([person()], { reason: 'holding' }, 'side', 100, 100, true).kind).toBe('stand');

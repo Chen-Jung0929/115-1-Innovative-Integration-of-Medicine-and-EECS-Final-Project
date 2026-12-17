@@ -56,7 +56,7 @@ export async function analyze(url: string, filename: string, model: File | null,
     const asset = options.asset ?? await modelBytes(model, signal, allowOfficialDownload, options.modelVariant,
       text => progress(0, 0, text));
     modelPreparationMs=options.asset?0:performance.now()-prepareStart;
-    progress(0, 0, '啟動姿態辨識…');
+    progress(0, 0, '啟動辨識…');
     signal.throwIfAborted();
     const roi = checkedRoi(selection.roi, decoder.videoWidth, decoder.videoHeight);
     if(selection.method!=='manual-fixed-roi')checkedKeyframes(selection.keyframes,decoder.videoWidth,decoder.videoHeight,decoder.duration*1000);

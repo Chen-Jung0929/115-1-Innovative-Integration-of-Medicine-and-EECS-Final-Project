@@ -5,7 +5,7 @@ import { downloadText, video } from './browserFixtures';
 import type { Session } from '../src/domain/analysis';
 
 // With nobody in view, the second text replaces the first after about half a second.
-const WAITING = /全身入鏡，站好不動 1\.5 秒後自動開始。|請站進畫面/;
+const WAITING = /請站進畫面/;
 const fullHash = '5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1';
 
 test('a fresh browser opens the camera with the packaged Full model while Google is blocked', async ({ page, baseURL, browserName }) => {

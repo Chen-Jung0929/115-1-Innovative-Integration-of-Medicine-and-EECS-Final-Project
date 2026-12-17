@@ -22,21 +22,21 @@ describe('single-clip review time', () => {
   const estimate = makeSample({ sampleIndex: 90, sourceTimeMs: 9000, requestedTimeMs: 9000,
     decode: { method: 'ready-frame', timeBasis: 'seek-position-estimate', sourceTimeMs: 9000, warnings: [] } });
   it('separates an estimated analysis timestamp from the playback frame', () => {
-    expect(reviewTimeText(8996, estimate, false)).toBe('來源影格時間：8.996 秒。對應取樣 #90（取樣約 9.000 秒）');
-    expect(reviewTimeText(9000, estimate, false)).toBe('來源影格時間：9.000 秒。對應取樣 #90（取樣時間為估計值）');
+    expect(reviewTimeText(8996, estimate, false)).toBe('影片時間：8.996 秒。分析格 #90（分析時間約 9.000 秒）');
+    expect(reviewTimeText(9000, estimate, false)).toBe('影片時間：9.000 秒。分析格 #90（時間為估計值）');
   });
   it('marks a position-only replay independently of the analysis timestamp', () => {
-    expect(reviewTimeText(9000, presentation, false, true)).toBe('來源影格時間：8.996 秒。對應取樣 #90（回放定位約 9.000 秒）');
-    expect(reviewTimeText(9000, estimate, false, true)).toBe('回放定位約 9.000 秒。對應取樣 #90（取樣時間為估計值）');
-    expect(reviewTimeText(9000, undefined, false, true)).toBe('回放定位約 9.000 秒。無對應取樣。');
+    expect(reviewTimeText(9000, presentation, false, true)).toBe('影片時間：8.996 秒。分析格 #90（播放到約 9.000 秒）');
+    expect(reviewTimeText(9000, estimate, false, true)).toBe('播放到約 9.000 秒。分析格 #90（時間為估計值）');
+    expect(reviewTimeText(9000, undefined, false, true)).toBe('播放到約 9.000 秒。這裡沒有分析結果。');
     expect(reviewTimeText(8997.033, presentation, true)).toContain('相差 1 毫秒');
     expect(reviewTimeText(8996.25, presentation, true)).toContain('相差 不到 1 毫秒');
   });
   it('keeps the existing distinction between matched, nearby and missing samples', () => {
-    expect(reviewTimeText(8996, presentation, false)).toBe('來源影格時間：8.996 秒。對應取樣 #90');
-    expect(reviewTimeText(9030, presentation, true)).toContain('取樣 #90，相差 0.03 秒');
-    expect(reviewTimeText(9030, estimate, true)).toContain('取樣 #90 約在 9.000 秒，相差 0.03 秒');
-    expect(reviewTimeText(9100, undefined, false)).toBe('來源影格時間：9.100 秒。無對應取樣。');
+    expect(reviewTimeText(8996, presentation, false)).toBe('影片時間：8.996 秒。分析格 #90');
+    expect(reviewTimeText(9030, presentation, true)).toContain('（#90，相差 0.03 秒');
+    expect(reviewTimeText(9030, estimate, true)).toContain('（#90 約在 9.000 秒，相差 0.03 秒');
+    expect(reviewTimeText(9100, undefined, false)).toBe('影片時間：9.100 秒。這裡沒有分析結果。');
   });
 });
 import type { Landmark } from '../domain/analysis';
@@ -69,11 +69,11 @@ describe('why the person was not tracked (tracking-notice-v1)', () => {
     expect(noticeText('head-cut', false, 'video')).toBe('頭沒有完整入鏡：手機往後移，讓頭入鏡');
     expect(noticeText('head-cut', false, 'live')).toBe('頭沒有完整入鏡：請往後退，讓頭入鏡');
     expect(noticeText('feet-cut', false, 'video')).toBe('腳沒有完整入鏡：手機往後移，讓腳跟入鏡');
-    expect(noticeText('others', false, 'live')).toBe('畫面有其他人：只留個案一人入鏡');
+    expect(noticeText('others', false, 'live')).toBe('畫面有其他人：畫面裡請只留一個人');
     expect(noticeText('head-cut', true, 'video')).toBe('頭沒有完整入鏡，暫停判斷');
-    expect(noticeText('confirming', false, 'video')).toBe('無法確認是同一人：這一格暫不判斷');
-    expect(lockedBannerText('head-cut', 'video', 2200)).toContain('從 2.200 秒起暫停人物判斷。頭沒有完整入鏡。');
-    expect(lockedBannerText('head-cut', 'video', 2200, ['restart-pending-still-standing'])).toContain('正在確認新追蹤段，這筆仍暫停判斷。');
+    expect(noticeText('confirming', false, 'video')).toBe('不確定是否同一人：這一格暫不判斷');
+    expect(lockedBannerText('head-cut', 'video', 2200)).toContain('從 2.200 秒起暫停判斷。頭沒有完整入鏡。');
+    expect(lockedBannerText('head-cut', 'video', 2200, ['restart-pending-still-standing'])).toContain('正在重新確認是不是同一個人，這一格先不判斷。');
   });
   it('never blames other people or blocking unless that is what happened, and shows no codes', () => {
     for (const c of Object.keys(TRACKING_TEXT) as TrackingCause[]) {

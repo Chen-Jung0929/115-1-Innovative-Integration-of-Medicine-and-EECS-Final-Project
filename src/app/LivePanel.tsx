@@ -27,7 +27,7 @@ import { PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOver
 import { CueCircles } from '../visualization/CueCircles';
 import { angleModelVariant } from './studentAsset';
 import { createCueShow, createLiveChecks } from '../motion/liveChecks';
-import { POSITION_POLICY, createStartTimer, positionHint, type PositionHint, type PositionKind } from '../motion/livePosition';
+import { POSITION_POLICY, createStartTimer, hintGroup, positionHint, type PositionHint, type PositionKind } from '../motion/livePosition';
 import type { Cue } from '../motion/frontalCues';
 import { PositionGuide, StartCue, positionText } from './PositionGuide';
 import { createLiveOverlayFrames, createRecordingLayer, type LiveOverlayFrame, type RecordingStyle } from '../visualization/recordingLayer';
@@ -63,30 +63,26 @@ export function perfText(p: LivePerformance): string {
 
 /** What the person should do while the app waits to start a segment by itself. */
 export function waitStatus(ready: Ready | null): string {
-  const hold = (READY_POLICY.holdMs / 1000).toFixed(1);
-  if (!ready || ready.reason === 'no-person') return `全身入鏡，站好不動 ${hold} 秒後自動開始。`;
-  if (ready.reason === 'multiple-people') return '畫面中不只一人，請只留下受測者，才會開始量測。';
+  if (!ready || ready.reason === 'no-person') return '請站進畫面，頭到腳都要入鏡。站好就會自動開始。';
+  if (ready.reason === 'multiple-people') return '畫面裡請只留一個人。';
   if (ready.reason === 'not-full-body') return '還沒拍到全身，請讓頭和腳都入鏡。';
   if (ready.reason === 'feet-not-visible') {
-    const which = ready.missingFeet?.length ? `看不清楚：${ready.missingFeet.map(f => f === 'left' ? '左腳' : '右腳').join('、')}。` : '';
-    const left = Math.max(0, (READY_POLICY.feetFallbackMs - ready.heldMs) / 1000);
-    return ready.heldMs > 0
-      ? `${FEET_HINT}。${which}繼續站好，${left.toFixed(1)} 秒後會先開始量膝蓋。`
-      : `${FEET_HINT}。${which}站好不動幾秒也會開始量膝蓋。`;
+    const which = ready.missingFeet?.length ? `（${ready.missingFeet.map(f => f === 'left' ? '左腳' : '右腳').join('、')}看不清楚）` : '';
+    return `${FEET_HINT}${which}。`;
   }
-  return `站好了，請保持不動… ${(ready.heldMs / 1000).toFixed(1)} / ${hold} 秒`;
+  return '請站好不動。';
 }
 
 /** Plain-language status for the person in front of the camera; detailed reasons stay in the export. */
 export function liveStatus(sample: Sample | undefined, notice?: TrackingNotice | null): string {
-  if (!sample) return '等待畫面中的人…';
+  if (!sample) return '請站進畫面';
   const t = sample.tracking;
   const cause = notice?.cause ?? (t.accepted ? null : trackingCause(sample));
   if (t.state === 'MANUAL_REVIEW_REQUIRED') return `這一段已結束：${TRACKING_TEXT[cause === 'confirming' || !cause ? 'lost-track' : cause].problem}。`;
   // Reasons come from src/app/plain.ts and are held ≥ 0.5 s there, so the line does not flicker.
   if (notice) return notice.text;
   if (cause) return noticeText(cause, false, 'live');
-  if (!sample.left.valid && !sample.right.valid) return '看不清膝蓋，請側身並避免遮住雙腿。';
+  if (!sample.left.valid && !sample.right.valid) return '看不清楚膝蓋，請不要擋住腿。';
   return '量測中';
 }
 
@@ -193,6 +189,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const shownView = useRef<ViewKind | null>(null);
   // ADR-168: what to fix before measuring, and the squat prompts while measuring.
   const hintHold = useRef(createViewHold<PositionKind>(POSITION_POLICY.holdMs));
+  const shownHint = useRef<PositionKind | null>(null);
   const startTimer = useRef(createStartTimer());
   const [hint, setHint] = useState<PositionHint | null>(null);
   const [cues, setCues] = useState<Cue[]>([]);
@@ -375,7 +372,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     if (!ctx) return;
     if (v && v.readyState >= 2) ctx.drawImage(v, 0, 0, c.width, c.height);
     else { ctx.fillStyle = '#18212b'; ctx.fillRect(0, 0, c.width, c.height); }
-    if (stalled) { drawCaption(ctx, '影格中斷 · 暫停量測'); return; }
+    if (stalled) { drawCaption(ctx, '畫面卡住了 · 暫停量測'); return; }
     const current = latest.current;
     if (!current) return;
     const s = current.sample;
@@ -466,29 +463,31 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     if (!current) {
       const r = gate.current?.observe(candidates, t) ?? null;
       // ADR-168: one hint at a time; it must last 0.4 s before it replaces the one on the picture.
-      const next = r && positionHint(candidates, r, shownView.current, c.width, c.height, squatRef.current && !!bent);
+      const next = r && positionHint(candidates, r, shownView.current, c.width, c.height, squatRef.current && !!bent, squatRef.current, shownHint.current ?? undefined);
       // No 'stand still' until the angle is known, or it would flip to 'turn' half a second later.
-      const kind = hintHold.current.update(t, !next || (next.kind === 'hold' && !shownView.current) ? null : next.kind);
-      setHint(old => kind && old?.kind === kind && kind !== next?.kind ? old : next && kind === next.kind ? next : null);
-      const timer = r && next && startTimer.current.update(t, kind, next.kind, r, shownView.current);
+      const kind = hintHold.current.update(t, !next || (next.kind === 'hold' && !shownView.current) ? null : hintGroup(next.kind));
+      const same = next && kind === hintGroup(next.kind);
+      if (same) shownHint.current = next.kind; else if (!kind) shownHint.current = null;
+      setHint(old => same ? next : kind && old && hintGroup(old.kind) === kind ? old : null);
+      const timer = r && next && startTimer.current.update(t, kind, hintGroup(next.kind), r, shownView.current);
       setReady(r && timer ? { ...r, heldMs: timer.heldMs } : r);
       if (!r || !timer?.start) return;
       setHint(null); hintHold.current.reset(); startTimer.current.reset(); setStartGood(timer.good);
       beginSegment(c.width, c.height, t);
-      setNotice(r.feetClear === false ? '腳看不太清楚，已先開始量膝蓋。膝蓋和腳尖的對照要雙腳完整入鏡才準。' : '');
+      setNotice(r.feetClear === false ? '已開始，但腳看不清楚。兩隻腳都入鏡，才看得出膝蓋和腳尖有沒有對齊。' : '');
       setStartCue(n => n + 1); if (beepRef.current) playStartBeep();
       perf.current?.frame(t, meta.presentedFrames);
       current = analyzer.current!;
     }
     const next = current.step(candidates, t - clockOffset.current);
-    if (!next) { if (current.full) { endSegment(); enterWaiting(); setNotice('已達單段 10 分鐘上限，這一段已保存。站好不動就會自動開始新的一段。'); } return; }
+    if (!next) { if (current.full) { endSegment(); enterWaiting(); setNotice('已經量了 10 分鐘，先保存這一段。站好就會再開始下一段。'); } return; }
     lastSampleMs.current = t;
     const held = noticeHold.current.update(next);
     if (next.tracking.state === 'MANUAL_REVIEW_REQUIRED') {
       // The locked segment is never unlocked; it is saved as-is and the next one starts only after a fresh ready check.
       endSegment(); enterWaiting();
       const why = held && held.cause !== 'confirming' ? TRACKING_TEXT[held.cause].problem : TRACKING_TEXT['lost-track'].problem;
-      setNotice(`${why}，這一段已結束並保存在下方。站回畫面中不動，會自動開始新的一段。`);
+      setNotice(`${why}，這一段先停在這裡，已保存在下方。請站回畫面，站好就會再開始下一段。`);
       return;
     }
     // End-to-end latency: camera capture (or, if unavailable, frame presentation) to angle ready. Not inference time.
@@ -524,7 +523,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     const controller = new AbortController(); opening.current = controller;
     setState('starting');
     if (beepRef.current) primeBeep(); // Browsers allow sound only after a click; this click counts.
-    setPreparing(model ? '讀取本機模型…' : '準備 Full 模型…');
+    setPreparing(model ? '讀取本機模型…' : '準備辨識功能…');
     try {
       const prepareStart = performance.now();
       // ADR-100: the live camera uses Pose Landmarker Full (= LIVE_MODEL_VARIANT; written as a literal so the e2e
@@ -537,10 +536,10 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       setPreparing('準備辨識程式…');
       const files = await runtime;
       controller.signal.throwIfAborted();
-      setPreparing('啟動姿態辨識…');
+      setPreparing('啟動辨識…');
       // Bound initialisation separately from the model and WASM downloads.
       const prepared = await waitForStartup(createSinglePoseEngine(asset.bytes, undefined, files),
-        controller.signal, 30_000, new Error('姿態辨識啟動逾時，請重新開啟鏡頭。'), late => late.close());
+        controller.signal, 30_000, new Error('啟動太久沒有回應，請重新開啟鏡頭。'), late => late.close());
       if (controller.signal.aborted) { prepared.close(); return false; }
       engine.current = prepared;
       setState('requesting');
@@ -592,7 +591,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
             v.cancelVideoFrameCallback(frameId.current);
             scheduleFrame();
           } else if (starting && stalledMs >= 5_000) {
-            stop('開鏡後沒有收到連續影格，已停止鏡頭。請重新開啟。');
+            stop('鏡頭沒有畫面，已停止。請重新開啟鏡頭。');
             return;
           }
           if (!paused || latest.current) clearStaleFrame();
@@ -642,7 +641,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   function restart() {
     if (!canvas.current) return;
     endSegment(); enterWaiting();
-    setNotice('前一段已保存在下方。站好不動就會自動開始新的一段。');
+    setNotice('前一段已保存在下方。站好就會再開始下一段。');
   }
 
   // Phone tilt sensor (ADR-080): readings during a measured segment; its median becomes the segment's camera pitch.
@@ -660,7 +659,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   async function enableSensor() { const r = await requestOrientationPermission(); setSensor(r === 'granted' ? 'on' : r); }
 
   const live = state === 'live';
-  const pill = livePill(cameraView, cues, liveNotice);
+  const pill = livePill(cameraView, cues, liveNotice, squatCues);
   // The picture sits below the settings card (a full screen down on a phone): bring it up once the camera is on.
   useEffect(() => {
     if (live) document.getElementById('live-view-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -760,7 +759,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {sensor === 'unsupported' && <span className="muted small">這個瀏覽器沒有傾斜感測器。</span>}
       </div></details>
       {state === 'off' && !error && !notice && <p className="muted small">
-        一人全身入鏡，腳尖清楚。站穩 {(READY_POLICY.holdMs / 1000).toFixed(1)} 秒後起測。前後測請拍同一側面。
+        一個人入鏡，頭到腳都要看得到。站好幾秒就會自動開始。前測和後測請從同一個方向拍。
       </p>}
       {record && !canRecord() && <p role="status" className="notice">瀏覽器不支援錄影，僅能保存量測。</p>}
       {!record && <p role="status" className="notice">本次只量測，沒有原片可供比較。</p>}
@@ -771,8 +770,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     </section>
     <section className="card" aria-labelledby="live-view-title" hidden={!live && state !== 'requesting'}><h2 id="live-view-title">即時畫面與角度</h2>
       {live && <p role="status" className={measuring && sample?.tracking.accepted && (sample.left.valid || sample.right.valid) && !liveNotice ? 'live-status' : 'live-status wait'}>
-        <span>{frameStalled ? '影格中斷，暫停量測' : measuring ? liveStatus(sample, liveNotice) : hint && hint.kind !== 'hold' ? positionText(hint, mirrored).filter(Boolean).join('，') : waitStatus(ready)}</span>
-        {reconnected && !frameStalled && <span className="small">影格已接回</span>}
+        <span>{frameStalled ? '畫面卡住了，先暫停量測' : measuring ? liveStatus(sample, liveNotice) : hint && hint.kind !== 'hold' ? positionText(hint, mirrored).filter(Boolean).join('，') : waitStatus(ready)}</span>
+        {reconnected && !frameStalled && <span className="small">畫面恢復了</span>}
         <span className="live-status-end">{rec.current && <span className="recording-indicator">錄影中</span>}
           {/* The page scrolls to the picture when measuring starts; keep a way to stop right here. */}
           <button type="button" className="secondary live-stop" aria-label="停止鏡頭（畫面旁）" onClick={() => stop()}>停止</button></span>
@@ -802,16 +801,16 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {live && measuring && livePerf && <PerformanceDetails perf={livePerf} />}
       </div><div className="readout" data-sample-index={sample?.sampleIndex} data-source-time-ms={sample?.sourceTimeMs}>
         <div className="group"><h3 className="group-title">
-        2D 膝彎曲 · 站直約 0°
+        膝蓋彎曲角度 · 站直約 0°
       </h3><div className="measurements">
         {(['left', 'right'] as const).filter(s => side === 'both' || side === s).map(s => {
           const angle = sample?.[s];
           const f = sample ? clinicalFlexion(sample.landmarks, size.width, size.height, 'knee', s, angle) : null;
-          return <Metric key={s} name={`${s === 'left' ? '左' : '右'}膝彎曲`} value={showClinicalFlexion(f)} note={angle?.valid ? (f?.signed ? '' : '此視角不分正負') : sample ? plainReason(angle, true, liveNotice) : frameStalled ? '影格中斷' : '尚未量到'}>
+          return <Metric key={s} name={`${s === 'left' ? '左' : '右'}膝彎曲`} value={showClinicalFlexion(f)} note={angle?.valid ? (cameraView && cameraView !== 'side' ? '從側面才量得準' : '') : sample ? plainReason(angle, true, liveNotice) : frameStalled ? '畫面卡住了' : '尚未量到'}>
             <p>膝彎曲（臨床習慣：站直 0°、彎曲為正、過伸為負）：側面拍攝時依個案面向分正負，其他拍攝角度不分正負（= 180° − 膝角）。數值：{clinicalFlexionDetail(f)}。膝角 = 髖–膝–踝在膝蓋的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定屈曲 proxy：{angle?.valid ? `${flexionProxy(angle)!.toFixed(1)}°` : 'N/A'}</p><p>本段有效比例：{pct(s)}</p></Metric>;
         })}
       </div>{live && livePelvic?.side && <div className="measurements"><PelvicMetric point={livePelvic.point} state={pelvicWeights === 'error' ? 'error' : 'ready'} body={body} onBody={onBody} oblique={obliqueView.current} /></div>}</div></div></div>
-      {live && recent.length > 1 && <><p className="muted small">最近 15 秒 · 2D 膝彎曲</p><AngleChart samples={recent} side={side} timeMs={recent.at(-1)!.sourceTimeMs} size={size} /></>}
+      {live && recent.length > 1 && <><p className="muted small">最近 15 秒的膝蓋彎曲角度</p><AngleChart samples={recent} side={side} timeMs={recent.at(-1)!.sourceTimeMs} size={size} /></>}
     </section>
     {recordings.length > 0 && <section className="card recordings" aria-labelledby="recordings-title">
       <div className="card-head">
@@ -823,9 +822,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         clips={clips} captureRole={captureRole} onCompare={onCompare} onFullAnalysis={onFullAnalysis} />)}
     </section>}
     {result && <section className="card" aria-labelledby="live-saved-title"><div className="card-head"><h2 id="live-saved-title">已保存的量測段與匯出</h2>
-      {results.length > 1 && <label className="compact">選擇量測段<select value={shown} onChange={e => setShown(Number(e.target.value))}>{results.map((r, i) => <option key={r.metadata.sessionId} value={i}>{i === 0 ? '最新一段' : `前 ${i} 段`} · {(r.durationMs / 1000).toFixed(1)} 秒 · {r.samples.length} 個取樣</option>)}</select></label>}</div>
+      {results.length > 1 && <label className="compact">選擇量測段<select value={shown} onChange={e => setShown(Number(e.target.value))}>{results.map((r, i) => <option key={r.metadata.sessionId} value={i}>{i === 0 ? '最新一段' : `前 ${i} 段`} · {(r.durationMs / 1000).toFixed(1)} 秒 · {r.samples.length} 格</option>)}</select></label>}</div>
       <div className="segment-summary">
-        <p>這一段共 {result.samples.length} 個取樣、{(result.durationMs / 1000).toFixed(1)} 秒。</p>
+        <p>這一段共 {result.samples.length} 格、{(result.durationMs / 1000).toFixed(1)} 秒。</p>
         <div className="actions">
           <button className="secondary" onClick={() => downloadFile(`knee-live-${result.metadata.sessionId}.csv`, toCsv(result, resultPelvic ? { pelvic: resultPelvic, body } : undefined), 'text/csv;charset=utf-8')}>下載 CSV</button>
           <button className="secondary" onClick={() => downloadFile(`research-live-${result.metadata.sessionId}.json`, JSON.stringify(result, null, 2), 'application/json')}>下載研究 JSON</button>
@@ -833,15 +832,15 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       </div>
       {!!gaps?.length && <>
         <p role="status" className="compare-warning live-gap-summary">
-          影格中斷 {gaps.length} 次，{endedInGap ? '停止前未接回' : '已接回'}。停判期間無量測。
+          畫面卡住 {gaps.length} 次，{endedInGap ? '停止前還沒恢復' : '後來都恢復了'}。卡住時沒有量測。
         </p>
-        <details className="live-perf live-gap-times"><summary>查看停判時間</summary>
+        <details className="live-perf live-gap-times"><summary>查看卡住的時間</summary>
           <ol>{gaps.map((gap, i) => {
             const next = result.samples[gap.afterSampleIndex + 1];
-            return <li key={i}>本段第 {(gap.afterSourceTimeMs / 1000).toFixed(3)} 秒取樣後，中斷 {(gap.wallDurationMs / 1000).toFixed(2)} 秒。
+            return <li key={i}>本段第 {(gap.afterSourceTimeMs / 1000).toFixed(3)} 秒起卡住 {(gap.wallDurationMs / 1000).toFixed(2)} 秒。
               {next && gap.resumeSourceTimeMs !== null
-                ? `第 ${(gap.resumeSourceTimeMs / 1000).toFixed(3)} 秒接回，首筆左膝${next.left.valid ? '有效' : '停判'}、右膝${next.right.valid ? '有效' : '停判'}。`
-                : '停止前未接回。'}
+                ? `第 ${(gap.resumeSourceTimeMs / 1000).toFixed(3)} 秒恢復，左膝${next.left.valid ? '有' : '沒有'}角度、右膝${next.right.valid ? '有' : '沒有'}角度。`
+                : '停止前還沒恢復。'}
             </li>;
           })}</ol>
         </details>
@@ -854,7 +853,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           <video ref={player} key={playUrl} src={playUrl} controls playsInline muted aria-label="這一段的錄影"
             onLoadedMetadata={e => seekRecording(e.currentTarget, offsetS)}
             onSeeking={e => onPlayTime(e.currentTarget)} onTimeUpdate={e => onPlayTime(e.currentTarget)} onSeeked={e => onPlayTime(e.currentTarget)} />
-          {playMs !== null && playGap && <p className="muted small playback-gap">影格中斷，此處無量測。</p>}
+          {playMs !== null && playGap && <p className="muted small playback-gap">這時畫面卡住了，沒有量測。</p>}
           {outside && <p className="muted small">目前在量測段外。</p>}
           <p className="muted small">已跳到這一段開始的位置（第 {offsetS.toFixed(1)} 秒）。</p>
         </div>}
@@ -869,11 +868,11 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     <details className="fold usage-guide"><summary>使用說明</summary>
       <PreparationHelp />
       <ShootingTips ids={LIVE_TIP_IDS} />
-      <p>全身入鏡，站穩 {(READY_POLICY.holdMs / 1000).toFixed(1)} 秒後自動量測。追蹤中斷時留意畫面提示。若一段已結束，重新站穩後會開始新的一段。</p>
+      <p>全身入鏡，站穩 {(READY_POLICY.holdMs / 1000).toFixed(1)} 秒後自動量測。找不到人時，請看畫面上的提示。一段結束後，重新站好就會開始下一段。</p>
       <p>錄影從開啟到關閉鏡頭。按「停止」後，在原片旁按「設為前測」或「設為後測」。同一分頁也可直接選「本頁錄影」。比較限 {MAX_DURATION_SECONDS / 60} 分鐘、500 MB 以內的原片。</p>
       <p>影像只在本機處理，不會上傳。分頁暫存最近 {MAX_KEPT_SEGMENTS} 段量測與 {MAX_RECORDINGS} 次錄影。每次最多錄 {MAX_RECORDING_MS / 60000} 分鐘，超過約 {RECORDING_BUDGET_BYTES / 1024 / 1024} MB 會先釋放舊錄影。請在關閉或重整前下載。</p>
       <p>即時顯示 2D 膝彎曲，目標每秒 {LIVE_SAMPLING_HZ} 次。側面可辨別方向時，過伸顯示負值。左右依個案身體，鏡像只改變畫面。N/A 代表無有效量測，曲線斷開。</p>
-      <p>量測時超過 {STALL_THRESHOLD_MS / 1000} 秒沒有新影格，暫停顯示角度和標線。影格接回後，各膝分別判定。停止後可展開「查看停判時間」核對接回的首筆取樣。</p>
+      <p>量測時超過 {STALL_THRESHOLD_MS / 1000} 秒沒有新影格，暫停顯示角度和標線。影格接回後，各膝分別判定。停止後可展開「查看卡住的時間」核對接回的首筆取樣。</p>
       <p>開啟「參考線」後，量測時會以紫色標出團隊模型估計的 C7、ASIS、PSIS 和骨盆線；正面或斜前方拍時看不到背後，只標兩側 ASIS。追蹤中斷時暫停顯示。骨盆前傾變化只在側面估計。</p>
       <p>開鏡前勾選「錄下整段影片」，在「更多設定」開啟「參考線」和「同時錄含骨架影片」。停止後按「看含骨架」或「下載含骨架」。錄影保留鏡頭原方向，前後測使用無標線的原片。</p>
       <p>沒錄到標線時，按「單片分析」重新分析原片。預設只看標線與膝角，在「動作檢查」選深蹲或坐到站即可切換讀值。</p>
@@ -886,7 +885,7 @@ const clock = (ms: number) => new Date(ms).toLocaleTimeString('zh-TW', { hour12:
 
 function PerformanceDetails({ perf }: { perf: LivePerformance }) {
   return <details className="live-perf">
-    <summary>每秒處理 {perf.processedFps?.toFixed(1) ?? 'N/A'} 次 · 延遲中位數 {perf.latencyMs.p50?.toFixed(0) ?? 'N/A'} ms{perf.latencyMs.basis === 'presentation-callback' && '（估計）'}</summary>
+    <summary>執行速度</summary>
     <p>{perfText(perf)}</p>
   </details>;
 }
@@ -904,7 +903,7 @@ function RecordingRow({ r, latest, live, measured, clips, captureRole, onCompare
     {r.format && <span className="muted small">{r.format}{r.skeletonWanted === false ? ' · 只錄原始畫面' : ''}</span>}
     {advice && <p role="status" className="compare-warning recording-health">{advice}</p>}
     {ready && !live && !measured && onFullAnalysis &&
-      <p role="status" className="small recording-health">未起測，這段沒有標線。按「單片分析」檢查原片。</p>}
+      <p role="status" className="small recording-health">這次沒有開始量測，所以沒有標線。按「單片分析」檢查原片。</p>}
     {r.raw && !ready && r.status === 'done' && r.raw.size > 0 &&
       <span className="muted small">超出比較上限，請先裁至 {MAX_DURATION_SECONDS / 60} 分鐘、500 MB 內。</span>}
     {ready && onCompare && <div className="recording-assign">

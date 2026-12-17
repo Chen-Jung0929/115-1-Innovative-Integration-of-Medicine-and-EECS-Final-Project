@@ -70,18 +70,18 @@ function currentCause(sample: Sample, width: number, height: number): TrackingCa
 
 export function videoTrackingMessage(sample: Sample, width: number, height: number, sinceMs?: number, restartMs?: number) {
   if (sample.review && sample.review.label !== 'correct-target') {
-    return { warning: true, text: '人工覆核未通過，這筆取樣的膝角無效。' };
+    return { warning: true, text: '人工覆核未通過，這一格不顯示膝蓋角度。' };
   }
   if (sample.tracking.state === 'MANUAL_REVIEW_REQUIRED') {
     return { warning: true, text: lockedBannerText(currentCause(sample, width, height), 'video', sinceMs, sample.tracking.reasons) };
   }
   if (!sample.tracking.accepted) {
     const cause = TRACKING_TEXT[currentCause(sample, width, height)];
-    return { warning: true, text: `${cause.problem}。這筆取樣暫不判斷。${cause.video}。` };
+    return { warning: true, text: `${cause.problem}。這一格暫不判斷。${cause.video}。` };
   }
   if (restartMs !== undefined) {
-    const kneeStatus = sample.left.valid || sample.right.valid ? '' : '這筆取樣仍無有效膝角。';
-    return { warning: false, text: `已從 ${(restartMs / 1000).toFixed(3)} 秒開始新追蹤段。中斷前後的身分仍待核對。${kneeStatus}` };
+    const kneeStatus = sample.left.valid || sample.right.valid ? '' : '這一格還沒有膝蓋角度。';
+    return { warning: false, text: `從 ${(restartMs / 1000).toFixed(3)} 秒起重新開始判斷。請確認前後是同一個人。${kneeStatus}` };
   }
   return null;
 }

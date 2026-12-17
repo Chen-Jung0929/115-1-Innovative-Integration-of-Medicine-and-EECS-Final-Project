@@ -533,12 +533,12 @@ for (const profile of [
       await verifyLayers();
       expect(await dialog.evaluate(node => node.scrollWidth)).toBe(profile.viewport.width);
 
-      const next = dialog.getByRole('button', { name: '下一筆取樣' });
+      const next = dialog.getByRole('button', { name: '下一格' });
       await activate(next);
       await expect(scrub).toHaveValue('5');
       await expect.poll(currentTime).toBeCloseTo(0.5, 2);
       await verifyLayers();
-      await activate(dialog.getByRole('button', { name: '上一筆取樣' }));
+      await activate(dialog.getByRole('button', { name: '上一格' }));
       await expect.poll(currentTime).toBeCloseTo(0.4, 2);
       await scrub.fill('6');
       await expect.poll(currentTime).toBeCloseTo(0.6, 2);
@@ -743,7 +743,7 @@ test('@official real Google Heavy download and MediaPipe inference on synthetic 
   expect(session.metadata.model.assetSha256).toBe('64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b');
   expect(session.samples).toHaveLength(10);
   expect(session.samples.every(sample => !sample.left.valid && !sample.right.valid)).toBe(true);
-  await expect(page.getByRole('complementary', { name: '分析完成摘要' })).toContainText('沒有可用膝角（0／10 筆）');
+  await expect(page.getByRole('complementary', { name: '分析完成摘要' })).toContainText('沒有量到膝蓋角度（0／10 格）');
   const knees = csvRows(await downloadText(page, /^下載 CSV$/)).filter(row => row.joint === 'knee');
   expect(knees).toHaveLength(20);
   expect(knees.every(row => row.valid === 'false' && row.raw_angle_deg === '')).toBe(true);

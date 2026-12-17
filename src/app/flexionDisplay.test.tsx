@@ -11,6 +11,6 @@ describe('ViewSourceNote (ADR-113/114/115)', () => {
   });
   it('frontal says model or 3D depending on model values', () => {
     expect(renderToStaticMarkup(<ViewSourceNote view="frontal" model />)).toContain('模型估計');
-    expect(renderToStaticMarkup(<ViewSourceNote view="frontal" model={false} />)).toContain('3D 骨架估計');
+    expect(renderToStaticMarkup(<ViewSourceNote view="frontal" model={false} />)).toContain('估計值，僅供參考');
   });
 });

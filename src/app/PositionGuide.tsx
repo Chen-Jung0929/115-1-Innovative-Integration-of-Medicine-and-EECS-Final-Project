@@ -1,13 +1,14 @@
 import { useEffect, useRef, type CSSProperties } from 'react';
 import type { PositionHint, PositionKind } from '../motion/livePosition';
 
-const WAIT = '站好不動也會開始';
+/** One short thing to do, then why. Nothing about how the app works. */
 /** `left` / `right` here are directions on the screen, so the words always match the arrows, mirrored or not. */
 const TEXT: Record<PositionKind, readonly [string, string?]> = {
   people: ['畫面裡只留一個人'], none: ['請站進畫面', '頭到腳都要入鏡'], back: ['往後退一步', '頭到腳都要入鏡'],
   left: ['往畫面左邊站一點'], right: ['往畫面右邊站一點'], head: ['往後退一點', '頭要入鏡'], 'feet-cut': ['往後退一點', '腳要入鏡'],
-  'feet-hidden': ['兩腳要看得清楚', '移開擋住腳的東西'], body: ['看不清楚全身', '頭到腳都要入鏡'],
-  closer: ['往前靠近一點', WAIT], stand: ['先站直', WAIT], turn: ['身體轉向側面', WAIT], hold: ['站好不動'],
+  'feet-hidden': ['兩腳要看得清楚', '腳不要被擋住，光線要夠亮'], body: ['看不清楚全身', '頭到腳都要入鏡'],
+  closer: ['往前靠近一點', '太遠會看不清楚'], stand: ['請先站直', '先不要蹲'],
+  turn: ['請轉成側身', '側面才看得準彎曲角度'], 'turn-front': ['請轉成正對鏡頭', '正面才看得到膝蓋往內'], hold: ['站好不動'],
 };
 /** Camera picture → screen: a mirrored picture swaps left and right. */
 const onScreen = (hint: PositionHint, mirrored: boolean): PositionKind =>
@@ -28,7 +29,7 @@ export function PositionGuide({ hint, held, width, height, mirrored }: { hint: P
       {/* Like arrows painted on a road: they travel away (small, high) or towards the camera (large, low), or sideways. CSS moves them. */}
       {(depth || sideways) && <g style={{ '--u': `${u}px` } as CSSProperties}>{[0, 1, 2].map(i => { const w = depth ? 24 * u : 12 * u, h = w * .5 * (away ? -1 : 1), x = depth ? cx : width / 2;
         return <Arrow key={i} className={`pg-move pg-${away ? 'back' : kind} pg-step${i}`} d={depth ? `M${x - w} ${cy - h / 2}L${x} ${cy + h / 2}L${x + w} ${cy - h / 2}` : `M${x - dir * w / 2} ${cy - w}L${x + dir * w / 2} ${cy}L${x - dir * w / 2} ${cy + w}`} w={6.5 * u} />; })}</g>}
-      {kind === 'turn' && b && (() => { const rx = Math.max((x1 - x0) * .75, 16 * u), ry = rx * .28, y = (b.y0 + (b.y1 - b.y0) * .55) * height, s = 5.5 * u;
+      {(kind === 'turn' || kind === 'turn-front') && b && (() => { const rx = Math.max((x1 - x0) * .75, 16 * u), ry = rx * .28, y = (b.y0 + (b.y1 - b.y0) * .55) * height, s = 5.5 * u;
         // The half of a ring in front of the person, flowing the way to turn and ending in an arrow head.
         const at = (deg: number) => { const a = deg * Math.PI / 180; return { x: cx + turn * rx * Math.cos(a), y: y + ry * Math.sin(a) }; };
         const from = at(172), to = at(28), tip = at(2), a = Math.atan2(tip.y - to.y, tip.x - to.x), p = (f: number, side: number) => `${to.x + Math.cos(a) * f * s - Math.sin(a) * side * s} ${to.y + Math.sin(a) * f * s + Math.cos(a) * side * s}`;

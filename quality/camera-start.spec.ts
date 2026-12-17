@@ -102,8 +102,8 @@ test('@smoke a playing preview needs advancing frames, and a lost first recordin
   await state.evaluate(log => { log.blocked = true; });
   await button('開啟鏡頭').click();
   await expect(page.locator('.recording-indicator')).toBeVisible();
-  await expect(page.locator('.live-status')).toContainText('影格中斷');
-  await expect(page.getByText(/開鏡後沒有收到連續影格/)).toBeVisible({ timeout:8000 });
+  await expect(page.locator('.live-status')).toContainText('畫面卡住了');
+  await expect(page.getByText(/鏡頭沒有畫面/)).toBeVisible({ timeout:8000 });
   await expect(button('開啟鏡頭')).toBeEnabled();
   await expect(camera).toHaveJSProperty('srcObject', null);
   expect(await state.evaluate(log => log.tracks.map(t => t.readyState))).toEqual(['ended', 'ended', 'ended']);

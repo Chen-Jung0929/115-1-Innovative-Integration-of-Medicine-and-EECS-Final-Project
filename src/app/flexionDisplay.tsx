@@ -45,6 +45,6 @@ export function ViewSourceNote({ view, model }: { view: ViewKind | null; model: 
   const where = view === 'frontal' ? '正面' : '斜角';
   const text = model
     ? `${where}拍攝 · 模型估計，站姿為 0°`
-    : `${where}拍攝 · 可用時顯示 3D 骨架估計`;
+    : `${where}拍攝 · 角度是估計值，僅供參考`;
   return <p className="muted small">{text}</p>;
 }

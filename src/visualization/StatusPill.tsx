@@ -12,25 +12,26 @@ const PLAIN_CUE: Record<string, string> = { pelvis: '兩邊髖部不一樣高', 
 const rest = ({ id, text }: Pick<Cue, 'id' | 'text'>) => {
   const inside = text.match(/（(.*)）$/)?.[1];
   if (id === 'pelvis') return text.match(/往([左右])傾/)?.[1]?.concat('邊比較低');
-  return id === 'trunk' || id === 'head' || inside?.startsWith('肩膀也') ? inside : undefined;
+  if (id === 'head') return inside?.concat('偏');
+  return id === 'trunk' || inside?.startsWith('肩膀也') ? inside : undefined;
 };
 export interface Pill { tone: 'ok' | 'warn' | 'bad' | 'wait'; text: string; detail?: string }
 
 /** Where the big knee and hip numbers of an oblique or unclear clip come from. In the lab, from cameras placed at ±45°, the angle model is about as good as from the side (ADR-114, 115); the 3D fallback is not. */
-const SOURCE: Record<FlexionSource, string> = { model: '膝、髖角度由模型估計', '3d': '膝、髖是 3D 估計，僅供參考', '2d': '膝、髖是畫面 2D，斜拍會不準' };
+const SOURCE: Record<FlexionSource, string> = { model: '膝、髖角度是估計值', '3d': '膝、髖角度誤差較大，僅供參考', '2d': '膝、髖角度會不準，請改拍側面' };
 
 /**
  * Live camera: only some checks run there (ADR-168), so red names what they found, and green only says that the camera
  * angle is fine. Never green while the person is not found or is cut off: standing back into the picture comes before turning.
  */
-export function livePill(view: ViewKind | null, cues: readonly Pick<Cue, 'id' | 'text'>[] = [], notice?: Pick<TrackingNotice, 'cause' | 'blocking'> | null): Pill | null {
+export function livePill(view: ViewKind | null, cues: readonly Pick<Cue, 'id' | 'text'>[] = [], notice?: Pick<TrackingNotice, 'cause' | 'blocking'> | null, squat = true): Pill | null {
   const why = notice && TRACKING_TEXT[notice.cause];
   if (why && notice.blocking) return { tone: 'wait', text: why.problem, detail: why.live };
   if (why && (view === 'oblique' || !cues.length)) return { tone: 'warn', text: `⚠ ${why.problem}`, detail: why.live };
   if (!view) return null;
   // The live numbers are 2D only, and those are far off from an oblique angle (ADR-113).
-  if (view === 'oblique') return { tone: 'warn', text: '⚠ 斜角拍攝・即時角度會不準', detail: '要看即時數字請轉成正側面' };
-  return (cues.length ? badPill(NAMES[view], cues, why?.problem) : { tone: 'ok', text: '✓ 角度可以', detail: NAMES[view] });
+  if (view === 'oblique') return { tone: 'warn', text: '⚠ 斜著站，角度會不準', detail: squat ? '看彎曲角度請側身，看膝蓋往內請正對鏡頭' : '請轉成側身' };
+  return (cues.length ? badPill(NAMES[view], cues, why?.problem) : { tone: 'ok', text: '✓ 站的方向可以', detail: NAMES[view] });
 }
 
 const plainCue = ({ id, text }: Pick<Cue, 'id' | 'text'>) => PLAIN_CUE[id] ?? text.replace(/（.*）$/, '');
