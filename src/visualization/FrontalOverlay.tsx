@@ -83,10 +83,9 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
         const len = Math.hypot(S.x - H.x, S.y - H.y);
         line(H, { x: H.x, y: H.y - len }, REF, unit * 0.7, [unit * 2.5, unit * 2]);
         line(H, S, trunkHot ? ALERT : BODY, unit * 1.2);
-        // Behind the trunk: in front of it the shank direction line ran into the value, so it read as that line's angle.
         // ADR-163: pinned on the middle of the trunk line it measures; if that spot is taken it slides along the line.
         const M = { x: (H.x + S.x) / 2, y: (H.y + S.y) / 2 };
-        if (lat.trunkLean.valid && (names || trunkHot)) label(`上身前傾 ${Math.round(lat.trunkLean.value)}°`, M, 'center', past(trunkHot), BODY, Math.max(-2, Math.min(2, (H.x - S.x) / Math.max(1, H.y - S.y))));
+        if (lat.trunkLean.valid && (names || trunkHot)) label(`上身前傾 ${Math.round(lat.trunkLean.value)}°`, M, 'center', past(trunkHot), BODY, Math.max(-2, Math.min(2, Math.abs(H.y - S.y) < 1 ? 2 * Math.sign(H.x - S.x) : (H.x - S.x) / (H.y - S.y))));
       }
       if (A && K) line(A, K, BODY, unit * 0.9);
       if (names) {
