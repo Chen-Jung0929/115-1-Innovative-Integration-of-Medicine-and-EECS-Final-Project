@@ -17,8 +17,9 @@ export function modelDownloadProgress(name: string, show: ModelProgress) {
 /** A slow, advancing download is usable. Abort only a stalled request or a cancelled operation. */
 export async function downloadModel(
   url: string, signal: AbortSignal, idleMs: number, onBytes?: (received: number) => void,
+  maxBytes = MAX_MODEL_BYTES,
 ): Promise<ArrayBuffer | null> {
-  const body = await readAsset(url, signal, idleMs, onBytes);
+  const body = await readAsset(url, signal, idleMs, onBytes, undefined, Math.min(maxBytes, MAX_MODEL_BYTES));
   if (!body) return null;
   const bytes = new Uint8Array(body.received);
   let offset = 0;
@@ -38,6 +39,7 @@ export async function downloadWasm(url: string, signal: AbortSignal): Promise<Bl
 /** The SDK and its weights can both take longer than a minute on a slow connection. */
 async function readAsset(
   url: string, signal: AbortSignal, idleMs: number, onBytes?: (received: number) => void, expectedType?: string,
+  maxBytes = MAX_MODEL_BYTES,
 ) {
   signal.throwIfAborted();
   const idle = new AbortController();
@@ -74,7 +76,7 @@ async function readAsset(
         if (done) break;
         if (!value.byteLength) continue;
         received += value.byteLength;
-        if (received > MAX_MODEL_BYTES) {
+        if (received > maxBytes) {
           cancel();
           throw new Error('model-too-large');
         }

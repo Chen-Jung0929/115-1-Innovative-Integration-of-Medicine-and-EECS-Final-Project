@@ -2,12 +2,12 @@ import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Session } from '../src/domain/analysis';
-import { csvRows, downloadText, mockInference, openFold, projectFull } from './browserFixtures';
+import { csvRows, downloadText, mockInference, openFold, mockUnstagedFull } from './browserFixtures';
 
 test('@smoke slow Full download shows progress, cancels without camera access and retries cleanly', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'Uses the Chromium fake camera');
   await page.setViewportSize({ width: 320, height: 700 });
-  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-retry' }));
+  await mockUnstagedFull(page);
   await page.goto('./');
   await mockInference(page);
   const counts = await page.evaluateHandle(() => {
@@ -53,7 +53,7 @@ test('@smoke camera hands off two original recordings, with no duplicate or auto
   const camera = page.getByLabel('即時鏡頭畫面', { exact: true });
   const downloads: string[] = [];
   page.on('download', d => downloads.push(d.suggestedFilename()));
-  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-model' }));
+  await mockUnstagedFull(page);
   await page.goto('./');
   await mockInference(page);
   await expect(page.getByText(/進階（研究用）|研究診斷與人工檢查|實驗性功能（ROI/)).toHaveCount(0);
@@ -138,7 +138,7 @@ test('@smoke camera hands off two original recordings, with no duplicate or auto
 
 test('@smoke @reopen-clock a reopened camera can measure before the previous stream clock catches up', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'Uses Chromium’s virtual camera');
-  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-model' }));
+  await mockUnstagedFull(page);
   await page.goto('./');
   await mockInference(page);
   const button = (name: string) => page.getByRole('button', { name, exact: true });
@@ -170,7 +170,7 @@ test('@smoke @reopen-clock a reopened camera can measure before the previous str
 
 test('@smoke @frame-gaps clears stale angles, resumes from a new frame and exports an unresolved stop', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'Uses the Chromium fake camera');
-  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-model' }));
+  await mockUnstagedFull(page);
   await page.goto('./');
   await mockInference(page);
   const button = (name: string) => page.getByRole('button', { name, exact: true });

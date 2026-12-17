@@ -81,6 +81,10 @@ label.switch input:checked::after { transform: translateX(18px); }
 /* Upload */
 .setup-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .setup-row .actions { margin: 0; }
+.full-preload { display: inline-flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; min-width: 0; font-variant-numeric: tabular-nums; }
+.full-preload [role=status]:empty { display: none; }
+.full-ready { color: var(--text); font-weight: 500; }
+.full-ready::before { content: '✓'; color: var(--ok); margin-right: 6px; font-weight: 700; }
 .file-pick { display: flex; align-items: center; gap: 12px; margin: 0; cursor: pointer; flex-wrap: wrap; position: relative; }
 .file-pick input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .file-btn { display: inline-flex; align-items: center; min-height: 40px; padding: 9px 20px; border-radius: 980px; border: 1px solid var(--accent); color: var(--accent); font-weight: 500; }
