@@ -2,6 +2,7 @@ import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
 import type { Landmark } from '../domain/analysis';
 import { downloadModel, MAX_MODEL_BYTES, modelDownloadProgress, type ModelProgress } from './modelDownload';
 import { HEAVY_PAGE_URL, HEAVY_URL, HEAVY_SHA256, HEAVY_SIZE, modelHash, readHeavyCache, storeHeavyCache } from './heavyCache';
+import { FULL_ASSETS, FULL_FALLBACK, fullUrl, loadFullAsset } from './fullAssets';
 import pkg from '../../package.json';
 /**
  * Google Pose Landmarker variants (float16, version 1). Single-video and live default to Full.
@@ -11,12 +12,15 @@ import pkg from '../../package.json';
  */
 export type ModelVariant = 'lite' | 'full' | 'heavy';
 const officialUrl = (v: ModelVariant) => `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_${v}/float16/1/pose_landmarker_${v}.task`;
-export const MODEL_URLS: Readonly<Record<ModelVariant, string>> = { lite: officialUrl('lite'), full: officialUrl('full'), heavy: HEAVY_URL };
+export const MODEL_URLS: Readonly<Record<ModelVariant, string>> = { lite: officialUrl('lite'), full: FULL_FALLBACK, heavy: HEAVY_URL };
+// The Pages workflow stages both pinned binaries. Other hosts may supply
+// different project models and must keep their original source precedence.
+const packagedModels = import.meta.env.PROD && import.meta.env.VITE_PAGES_HEAVY === '1';
 export const PROJECT_MODEL_URLS: Readonly<Record<ModelVariant, string>> = {
   lite: `${import.meta.env.BASE_URL}models/pose_landmarker_lite.task`,
   // The pinned variant uses a new cache key when the Pages release starts serving this asset.
-  full: `${import.meta.env.BASE_URL}models/pose_landmarker_full.task?v=5134a3aa`,
-  heavy: import.meta.env.PROD && import.meta.env.VITE_PAGES_HEAVY === '1'
+  full: fullUrl('full'),
+  heavy: packagedModels
     ? HEAVY_PAGE_URL : `${import.meta.env.BASE_URL}models/pose_landmarker_heavy.task`,
 };
 /** Uploaded video (analyze.ts, compare.ts). */
@@ -93,6 +97,9 @@ async function readModel(file: File | null, signal: AbortSignal, allowOfficialDo
   if (file) {
     if (!file.size || file.size > MAX_MODEL_BYTES) throw new Error('模型檔須介於 1 byte 與 50 MB。');
     buffer = await file.arrayBuffer();
+  } else if (variant === 'full' && packagedModels) {
+    const full = await loadFullAsset('full', signal, onBytes, allowOfficialDownload);
+    return { bytes:new Uint8Array(full.buffer), hash:FULL_ASSETS.full.sha, id:full.id };
   } else {
     id = PROJECT_MODEL_URLS[variant];
     const packaged = id === HEAVY_PAGE_URL;

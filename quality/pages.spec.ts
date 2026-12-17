@@ -2,7 +2,7 @@ import { test, expect, type Locator } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { expectAlignedPicture, syntheticPose } from '../e2e/fixtures';
-import { chooseActivity, csvRows, downloadText, mockInference, openFold, projectFull, video } from './browserFixtures';
+import { chooseActivity, csvRows, downloadText, mockInference, openFold, mockUnstagedFull, projectFull, video } from './browserFixtures';
 import { verifyVideoStatus } from './videoStatus';
 import { verifySite } from './site';
 import { classifyView } from '../src/biomechanics/lateral';
@@ -67,7 +67,7 @@ test('@smoke synthetic video retries download, renders and exports (mock inferen
 
 test('@smoke shank lean uses reliable side-view landmarks only', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-model' }));
+  await mockUnstagedFull(page);
   const side = syntheticPose();
   side[12] = { ...side[12]!, x: .43 };
   side[29] = { ...side[29]!, x: .37, y: .93 };
@@ -94,7 +94,7 @@ for (const scenario of ['no-person', 'half-out-and-return', 'two-person'] as con
 }
 
 test('@smoke fast video analysis uses Full and saves its 5 Hz rate', async ({ page, browserName }) => {
-  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
+  await mockUnstagedFull(page);
   await page.route(officialLive, route => route.abort());
   await page.route(official, route => route.abort());
   await page.goto('./');
@@ -134,7 +134,7 @@ async function expectPainted(canvas: Locator) {
 }
 
 test('@smoke review without a majority view chooses the pelvis drawing per frame in both sizes', async ({ page }) => {
-  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
+  await mockUnstagedFull(page);
   await page.goto('./');
   // Only change synthetic depth. Keep image-plane landmarks fixed so tracking and the
   // standing posture are identical while each half has a different view (ADR-140).
@@ -172,8 +172,8 @@ test('@smoke review without a majority view chooses the pelvis drawing per frame
 
 test('@smoke desktop video uses Full and draws team markers independently of pelvic angle weights', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
-  await page.route('**/enhancer/weights.bin', route => route.abort());
+  await mockUnstagedFull(page);
+  await page.route('**/enhancer/weights.bin*', route => route.abort());
   await page.goto('./');
   await mockInference(page, await modelMarkerPose());
   await page.getByLabel('影片檔：').setInputFiles(resolve('quality/fixtures/compare-portrait-red.mp4'));
@@ -212,8 +212,8 @@ test('@smoke desktop video uses Full and draws team markers independently of pel
 
 test('@smoke desktop oblique sit-to-stand draws team markers in both review sizes', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
-  await page.route('**/enhancer/weights.bin', route => route.abort());
+  await mockUnstagedFull(page);
+  await page.route('**/enhancer/weights.bin*', route => route.abort());
   await page.goto('./');
   await mockInference(page, await modelMarkerPose('Cam1'));
   await page.getByLabel('影片檔：').setInputFiles(resolve('quality/fixtures/compare-portrait-red.mp4'));
@@ -230,8 +230,8 @@ test('@smoke desktop oblique sit-to-stand draws team markers in both review size
 test('@smoke desktop live Full draws team markers with a mirrorable reference overlay', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'Uses Chromium’s virtual camera');
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
-  await page.route('**/enhancer/weights.bin', route => route.abort());
+  await mockUnstagedFull(page);
+  await page.route('**/enhancer/weights.bin*', route => route.abort());
   await page.goto('./');
   await mockInference(page, await cameraMarkerPose('Cam0'));
   await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
@@ -252,9 +252,9 @@ test('@smoke desktop live Full draws team markers with a mirrorable reference ov
 test('@smoke oblique Full camera retries team markers and keeps them in the annotated recording only', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'Uses Chromium’s virtual camera and video encoder');
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
+  await mockUnstagedFull(page);
   const models: string[] = [];
-  await page.route('**/student/pelvis-student-*.json', route => {
+  await page.route('**/student/pelvis-student-*.json*', route => {
     models.push(new URL(route.request().url()).pathname.split('/').pop()!);
     return models.length === 1 ? route.fulfill({ status: 503 }) : route.continue();
   });
@@ -326,7 +326,7 @@ test('@smoke a camera recording keeps team markers on review until an exercise i
   const cues = page.getByRole('heading', { name: /深蹲姿勢/ });
   let heavy = 0;
   await page.route(projectHeavy, route => { heavy++; return route.abort(); });
-  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
+  await mockUnstagedFull(page);
   await page.goto('./');
   await mockInference(page, await cameraMarkerPose('Cam1'));
   await button('即時鏡頭').click();
@@ -396,7 +396,7 @@ for (const { activity, label, pose } of [
   { activity: 'push-up', label: '伏地挺身', pose: pronePose },
 ]) {
   test(`@smoke video activity scope: ${activity}`, async ({ page }) => {
-    await page.route(projectFull, route => route.fulfill({ body: 'synthetic-model' }));
+    await mockUnstagedFull(page);
     await page.goto('./');
     await mockInference(page, pose);
     const input = page.getByLabel('影片檔：');
@@ -486,7 +486,7 @@ for (const profile of [
         // Cover desktop keyboard activation in WebKit and mouse activation in Chromium.
         return browserName === 'webkit' ? control.press('Enter') : control.click();
       };
-      await page.route(projectFull, route => route.fulfill({ body: 'synthetic-model' }));
+      await mockUnstagedFull(page);
       await page.goto('./');
       await mockInference(page);
       const open = page.getByRole('button', { name: '放大檢查（含疊圖）' });
@@ -579,7 +579,7 @@ for (const profile of [
 
 test('@smoke fake Chromium camera starts and releases its track (mock inference)', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'This test uses the Chromium fake camera');
-  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-model' }));
+  await mockUnstagedFull(page);
   await page.goto('./');
   await mockInference(page);
   await page.getByRole('button', { name: '即時鏡頭', exact: true }).click();
@@ -593,8 +593,10 @@ test('@smoke fake Chromium camera starts and releases its track (mock inference)
 });
 
 test('@smoke real SDK loads local WASM and rejects invalid model bytes', async ({ page, baseURL }) => {
-  await page.route(projectFull, route => route.fulfill({ body: 'invalid model' }));
   await page.goto('./');
+  // A corrupt public model is now rejected before entering the SDK. Exercise the SDK itself with a local file.
+  await openFold(page, '辨識模型設定');
+  await page.getByLabel('本機 .task 模型').setInputFiles({ name:'invalid.task', mimeType:'application/octet-stream', buffer:Buffer.from('invalid model') });
   await page.getByLabel('影片檔：').setInputFiles(video);
   const wasm = page.waitForResponse(r =>
     r.url().startsWith(new URL('mediapipe/wasm/', baseURL).href) && r.url().endsWith('.wasm') && r.ok());

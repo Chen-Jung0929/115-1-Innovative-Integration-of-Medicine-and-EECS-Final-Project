@@ -33,6 +33,7 @@ import { Skeleton3D } from '../visualization/Skeleton3D';
 import { occludedSide, wholeVideoView } from '../motion/frontalTimeline';
 import { defaultChartMetric } from '../motion/primaryAngle';
 import { LIVE_TIP_IDS, ShootingTips } from './shootingTips';
+import { FullPreload, PreparationHelp } from './FullPreload';
 import { classifyView } from '../biomechanics/lateral';
 import { clampBody, createLiveBaseline, createPelvicTracker, nearKneeFlexion, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
@@ -665,6 +666,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         即時鏡頭{captureRole && (captureRole === 'before' ? ' · 錄製前測' : ' · 錄製後測')}
       </h2>
         <div className="actions">
+          {state === 'off' && !model && <FullPreload />}
           {state === 'off' && <button className="primary" disabled={disabled} onClick={() => void start()}>{error === MODEL_LOAD_ERROR ? '重試開啟鏡頭' : '開啟鏡頭'}</button>}
           {(state === 'starting' || state === 'requesting') && <>
             <span className="small" role="status">{state === 'requesting' ? '等待鏡頭授權與畫面…' : preparing}</span>
@@ -795,6 +797,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       <p className="small muted">影片和人體資料請妥善保管。</p>
     </section>}
     <details className="fold usage-guide"><summary>使用說明</summary>
+      <PreparationHelp />
       <ShootingTips ids={LIVE_TIP_IDS} />
       <p>全身入鏡，站穩 {(READY_POLICY.holdMs / 1000).toFixed(1)} 秒後自動量測。追蹤中斷時留意畫面提示。若一段已結束，重新站穩後會開始新的一段。</p>
       <p>錄影從開啟到關閉鏡頭。按「停止」後，在原片旁按「設為前測」或「設為後測」。同一分頁也可直接選「本頁錄影」。比較限 {MAX_DURATION_SECONDS / 60} 分鐘、500 MB 以內的原片。</p>
