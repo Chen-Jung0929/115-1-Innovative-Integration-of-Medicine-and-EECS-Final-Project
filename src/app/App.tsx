@@ -36,9 +36,10 @@ import { sessionModelFlexion } from '../motion/modelAngles';
 import { calibrationNote, liftSession, nearLegLength, poseAt, sessionFlexion } from '../motion/world3d';
 import { MANUAL_PITCH_RANGE, manualPitch, pitchLabel } from '../motion/devicePitch';
 import { Skeleton3D } from '../visualization/Skeleton3D';
+import { StatusPill, uploadPill } from '../visualization/StatusPill';
 import { clinicalFlexionDetail, kneeToeNote, kneeToeValue, plainReason, qcStatus, reviewTimeText, showAngle, SIGNED_FLEXION_HELP, SIGNED_KNEE_HELP, trackingNotices, UNSIGNED_FLEXION_HELP } from './plain';
 import { sampleWithFootHold } from '../motion/footHold';
-import { frontalTimeline, occludedSide, type BaselineSource, type ViewChoice } from '../motion/frontalTimeline';
+import { frontalTimeline, kneeToeView, occludedSide, wholeVideoView, type BaselineSource, type ViewChoice } from '../motion/frontalTimeline';
 import { defaultChartMetric, flexionSource } from '../motion/primaryAngle';
 import { cardAlt, cardValue, HIP_NOTE, KNEE_NOTE, signedDeg, SOURCE_SUFFIX, ViewSourceNote } from './flexionDisplay';
 import { flexion3D } from '../biomechanics/lift3d';
@@ -317,7 +318,7 @@ export function App() {
   const wholeFrameMarkers = session?.run?.pipeline.id !== 'roi-crop';
   const pelvisStudent = usePelvisStudent(!!markerSample && wholeFrameMarkers, pelvisModelVariant(session?.metadata.model));
   // ADR-140: where the camera stands for the whole clip (auto view, not the manual check choice) decides the pelvis drawing.
-  const pelvisView = useMemo(() => session ? pelvisViewForClip(session.samples, frontal.find(f => f.clipView)?.clipView) : null, [session, frontal]);
+  const pelvisView = useMemo(() => session ? pelvisViewForClip(session.samples, wholeVideoView(session.samples, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx)) : null, [session]);
   const pelvisDrawing = markerSample && session ? pelvisPointsForFrame(markerSample,
     pelvic ? pelvisAtTime(session.samples, pelvic, timeMs, markerSample, smoothMaxGapMs(hz)) : undefined,
     wholeFrameMarkers ? pelvisStudent : undefined, sourceWidth, sourceHeight, pelvisView) : null;
@@ -491,6 +492,7 @@ export function App() {
             {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} width={sourceWidth} height={sourceHeight} />}
             {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
             {showReferenceLines && <OverlayWords board={wordBoard} width={sourceWidth} height={sourceHeight} />}
+            {session && !selecting && <StatusPill pill={uploadPill({ view: frontal.find(f => f.clipView)?.clipView ?? null, frame: cue.frame, notice: cue.notice, checks: showSquatLines })} />}
             {workspace?.overlay}
           </div>}
         </VideoReview>
@@ -507,7 +509,7 @@ export function App() {
             value={session.cameraPitch ? String(Math.round(session.cameraPitch.deg)) : ''} onChange={e => { if (!storedSession) return; const p = manualPitch(e.target.value); const { cameraPitch: _old, ...rest } = storedSession; setSession(p ? { ...rest, cameraPitch: p } : rest); }} /></label>
         </Skeleton3D>}
       </div><div className="readout" hidden={!session}>
-        <div className="group"><h3 className="group-title">膝蓋</h3>{sample && <ViewSourceNote view={clipView} model={modelForClip} />}{sample && sides.some(s => knee(s)?.valid) && flexionSource(clipView, modelForClip, null) !== 'model' && <p className="muted small">{sides.some(s => flexOf('knee', s, knee(s))?.signed) ? (squatChecks ? SIGNED_FLEXION_HELP : SIGNED_KNEE_HELP) : UNSIGNED_FLEXION_HELP}</p>}<div className="measurements">
+        <div className="group"><h3 className="group-title">膝蓋</h3>{sample && <ViewSourceNote view={clipView} model={modelForClip} />}{sample && sides.some(s => knee(s)?.valid) && flexionSource(clipView, modelForClip, null) !== 'model' && <p className="muted small">{sides.some(s => flexOf('knee', s, knee(s))?.signed) ? (squatChecks ? SIGNED_FLEXION_HELP : SIGNED_KNEE_HELP).replace('側面', clipView === 'side' ? '側面' : '畫面') : UNSIGNED_FLEXION_HELP}</p>}<div className="measurements">
         {sides.map(s => {
           const angle = knee(s);
           const f = flexOf('knee', s, angle);
@@ -546,8 +548,9 @@ export function App() {
         <Metric name="上身（軀幹）前傾" value={showAngle(sample?.posture?.final.trunkLean)} note={sample?.posture?.final.trunkLean.valid ? '0° = 上身直立' : plainReason(sample?.posture?.final.trunkLean, !!sample, trackNotice)}>
           <p>兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。</p><p>{qcStatus(sample?.posture?.final.trunkLean, !!sample)}</p></Metric>
         {sides.map(s => {
-          const v = sample?.posture?.final.kneeToe[s];
-          return <Metric key={`toe-${s}`} name={`${sideName(s)}膝對腳尖線`} value={kneeToeValue(v)} warn={!!frontalFrame?.cues.some(c => c.id === `knee-${s}`)} note={v?.valid && v.value > CUE_POLICY.kneeToeHipWidths && !(((k => k ? flexionProxy(k) : null)(knee(s)) ?? 0) >= CUE_POLICY.kneeMinFlexionDeg) ? '站直時不判斷，蹲下才檢查' : kneeToeNote(v, frontalFrame?.view, !!sample, trackNotice)}>
+          const view = kneeToeView(frontalFrame);
+          const saved = sample?.posture?.final.kneeToe[s], v: typeof saved = saved?.valid && (view === 'side' || view === 'oblique') ? { valid: false, value: null, invalidReasons: ['unsupported-view'] } : saved;
+          return <Metric key={`toe-${s}`} name={`${sideName(s)}膝對腳尖線`} value={kneeToeValue(v)} warn={!!frontalFrame?.cues.some(c => c.id === `knee-${s}`)} note={v?.valid && v.value > CUE_POLICY.kneeToeHipWidths && !(((k => k ? flexionProxy(k) : null)(knee(s)) ?? 0) >= CUE_POLICY.kneeMinFlexionDeg) ? '站直時不判斷，蹲下才檢查' : kneeToeNote(v, view, !!sample, trackNotice)}>
             <p>膝蓋離「過腳尖的鉛垂線」多遠，以髖寬（兩個髖關節點的距離）為單位；+ = 膝在內側（膝蓋內夾）。標準是在線上或微外側，且左右對稱；只適用正面拍攝。</p><p>{qcStatus(v, !!sample)}</p></Metric>;
         })}
         </div></div>}

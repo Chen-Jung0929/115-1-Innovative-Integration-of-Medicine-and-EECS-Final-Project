@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyView, measureLateral, measureSidePlumb, nearSide, sideAnchor, LATERAL_INDICES, type SidePlumb } from './lateral';
+import { classifyCheckView, classifyView, measureLateral, measureSidePlumb, nearSide, sideAnchor, LATERAL_INDICES, type SidePlumb } from './lateral';
 import type { ScalarValue } from '../domain/measurement';
 import { humanPose } from '../test/fixtures';
 import { CUE_POLICY, deepEnough, lateralCues, lowSquat, mergeSideCues } from '../motion/frontalCues';
@@ -40,6 +40,22 @@ describe('view detection', () => {
     // Non-finite world points fall back to the 2D ratio rule.
     const bad = withYaw(45); bad[12] = { ...bad[12]!, world: [Number.NaN, 0, 0] };
     expect(classifyView(bad, 100, 100)).toBe('frontal');
+  });
+  it('ADR-166: for the squat checks, near the side limit the world shoulder turn must also be close to side-on', () => {
+    const near = (halfWidth: number, deg: number | null) => {
+      const p = humanPose(); p[11] = v(.5 - halfWidth, .2); p[12] = v(.5 + halfWidth, .2); // torso length .3
+      if (deg === null) return p;
+      const r = deg * Math.PI / 180;
+      p[11] = { ...p[11]!, world: [-Math.cos(r), 0, -Math.sin(r)] }; p[12] = { ...p[12]!, world: [Math.cos(r), 0, Math.sin(r)] };
+      return p;
+    };
+    expect(classifyCheckView(near(.0435, 61), 100, 100)).toBe('oblique'); // ratio .29, the 45° phone clip
+    expect(classifyCheckView(near(.0435, 66), 100, 100)).toBe('side');
+    expect(classifyCheckView(near(.0435, 10), 100, 100)).toBe('oblique'); // never frontal at this width
+    expect(classifyCheckView(near(.0285, 61), 100, 100)).toBe('side'); // ratio .19
+    expect(classifyCheckView(near(.0435, null), 100, 100)).toBe('side'); // no world points: ratio rule as before
+    expect(classifyCheckView(near(.0465, 80), 100, 100)).toBe('oblique'); // ratio .31
+    expect(classifyView(near(.0435, 61), 100, 100)).toBe('side'); // the other users of the view are unchanged
   });
   it('near side = higher visibility', () => {
     expect(nearSide(side())).toBe('left');

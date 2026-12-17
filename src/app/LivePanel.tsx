@@ -15,7 +15,7 @@ import { coverage, nearestSample } from '../motion/series';
 import { createLiveGapLog, inLiveGap } from '../motion/liveGaps';
 import { createPerformanceRecorder } from '../motion/livePerformance';
 import type { LivePerformance } from '../domain/performance';
-import { flexionProxy } from '../biomechanics/knee';
+import { flexionProxy, kneeAngle } from '../biomechanics/knee';
 import { clinicalFlexion } from '../biomechanics/clinicalFlexion';
 import { downloadFile, toCsv } from '../export/csv';
 import { Overlay } from '../visualization/Overlay';
@@ -33,11 +33,12 @@ import { clinicalFlexionDetail, plainReason, createNoticeHold, noticeText, showA
 import { createPitchRecorder, pitchFromOrientation, pitchLabel, requestOrientationPermission } from '../motion/devicePitch';
 import { calibrationNote, liftSession, nearLegLength } from '../motion/world3d';
 import { Skeleton3D } from '../visualization/Skeleton3D';
-import { occludedSide, wholeVideoView } from '../motion/frontalTimeline';
+import { OFFLINE_CALIBRATION, occludedSide, wholeVideoView } from '../motion/frontalTimeline';
 import { defaultChartMetric } from '../motion/primaryAngle';
 import { LIVE_TIP_IDS, ShootingTips } from './shootingTips';
 import { FullPreload, PreparationHelp } from './FullPreload';
-import { classifyView } from '../biomechanics/lateral';
+import { classifyCheckView, classifyView, type ViewKind } from '../biomechanics/lateral';
+import { createViewHold, livePill, StatusPill } from '../visualization/StatusPill';
 import { clampBody, createLiveBaseline, createPelvicTracker, nearKneeFlexion, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
 import { pelvisModelVariant, usePelvisStudentStatus } from './studentAsset';
@@ -180,6 +181,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const watchdog = useRef<ReturnType<typeof setInterval> | null>(null);
   const gapLog = useRef(createLiveGapLog(STALL_THRESHOLD_MS));
   const [frameStalled, setFrameStalled] = useState(false);
+  // ADR-167: camera angle shown on the picture, also before measuring starts.
+  const viewHold = useRef(createViewHold());
+  const [cameraView, setCameraView] = useState<ViewKind | null>(null);
   const [reconnected, setReconnected] = useState(false);
   const opening = useRef<AbortController | null>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
@@ -397,7 +401,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   function clearStaleFrame() {
     latest.current = undefined;
     if (!analyzer.current) gate.current?.reset();
-    setFrameStalled(true); setFrame(undefined); setReady(null); setStartCue(0);
+    setFrameStalled(true); setFrame(undefined); setReady(null); setStartCue(0); viewHold.current.reset(); setCameraView(null);
     setLivePelvic(null); setLivePerf(null); setRecent([]); setReconnected(false);
   }
 
@@ -433,6 +437,10 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     const candidates = e.detect(c, t); // The model keeps the raw monotonic camera clock across segments.
     const inferenceMs = performance.now() - inferenceStart;
     setFrameStalled(false);
+    const person = candidates.length === 1 ? candidates[0]! : null;
+    // Judged while upright, like an uploaded clip: a deep squat changes the proportions.
+    const bent = person && (['left', 'right'] as const).some(s => (flexionProxy(kneeAngle(person, s, c.width, c.height)) ?? 0) > OFFLINE_CALIBRATION.relaxedMaxKneeFlexionDeg);
+    if (!bent) setCameraView(viewHold.current.update(t, person && classifyCheckView(person, c.width, c.height)));
     lastSampleMs.current = t;
     let current = a;
     if (!current) {
@@ -479,7 +487,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
 
   /** Opens the camera; facing/mirror can be passed directly when switching, before React state updates land. */
   async function start(useFacing: Facing = facing, useMirrored: boolean = mirrored): Promise<boolean> {
-    setError(''); setNotice('');
+    setError(''); setNotice(''); viewHold.current.reset(); setCameraView(null);
     const v = video.current;
     if (!v) return false;
     const reason = cameraUnavailableReason({ isSecureContext: window.isSecureContext, hasMediaDevices: !!navigator.mediaDevices?.getUserMedia, hasFrameCallback: 'requestVideoFrameCallback' in HTMLVideoElement.prototype });
@@ -746,6 +754,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           {!frameStalled && <Overlay sample={sample} width={size.width} height={size.height} side={side} muted={showReferenceLines} />}
           {showReferenceLines && <BodyReferenceOverlay sample={sample} width={size.width} height={size.height} />}
           {guideFrame && <GuideOverlay sample={sample} frame={guideFrame} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} bodyNames held={guideHeld} />}
+          {live && !frameStalled && cameraView && <StatusPill pill={livePill(cameraView)} />}
           {live && measuring && startCue > 0 && <StartCue key={startCue} />}
           {markerSample && pelvisDrawing && <PelvisOverlay sample={markerSample} points={pelvisDrawing} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} />}
           {showReferenceLines && <OverlayWords board={wordBoard} width={size.width} height={size.height} />}

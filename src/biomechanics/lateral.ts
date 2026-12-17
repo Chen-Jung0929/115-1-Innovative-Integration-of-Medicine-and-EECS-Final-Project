@@ -73,6 +73,20 @@ export function classifyView(landmarks: readonly Landmark[], width: number, heig
   return ratio >= LATERAL_POLICY.frontalMinRatio ? 'frontal' : 'oblique';
 }
 
+/**
+ * View for the squat checks (ADR-166, squat-check-view-v1): `classifyView`, but a side view near the ratio limit must also
+ * have its shoulders turned close to side-on in the world points, else it is oblique. A diagonal clip at ratio 0.29 / turn
+ * 61° used to pass as a side view with a green tick. Without world points (older sessions) the ratio alone decides.
+ * The pelvis markers and the signed 2D angles keep `classifyView`: they were evaluated on clips in this band.
+ */
+export const CHECK_VIEW_POLICY = { version: 'squat-check-view-v1', sideSureRatio: 0.2, sideMinYawDeg: 65 } as const;
+export function classifyCheckView(landmarks: readonly Landmark[], width: number, height: number): ViewKind | null {
+  const view = classifyView(landmarks, width, height);
+  if (view !== 'side' || viewRatio(landmarks, width, height)! <= CHECK_VIEW_POLICY.sideSureRatio) return view;
+  const yaw = shoulderYawDeg(landmarks);
+  return yaw === null || yaw >= CHECK_VIEW_POLICY.sideMinYawDeg ? 'side' : 'oblique';
+}
+
 /** The side nearer the camera: higher mean visibility over shoulder/hip/knee/ankle/heel/toe. */
 export function nearSide(landmarks: readonly Landmark[]): 'left' | 'right' {
   const mean = (idx: readonly number[]) => idx.reduce((s, i) => s + (Number.isFinite(landmarks[i]?.visibility) ? landmarks[i]!.visibility : 0), 0) / idx.length;

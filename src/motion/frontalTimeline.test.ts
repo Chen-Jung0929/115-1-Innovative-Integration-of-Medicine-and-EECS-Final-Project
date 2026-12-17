@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { frontalTimeline, occludedSide } from './frontalTimeline';
+import { frontalImpossible, frontalTimeline, kneeToeView, occludedSide } from './frontalTimeline';
 import { humanPose, makeSample } from '../test/fixtures';
 import type { Landmark } from '../domain/analysis';
 const v = (x: number, y: number): Landmark => ({ x, y, visibility: 1 });
@@ -89,6 +89,26 @@ describe('frontal timeline over analysed samples', () => {
     expect(on[5]!.approximate).toBe(true);
     expect(on[5]!.lateral).not.toBeNull();
     expect(on.every(f => f.footHold === null)).toBe(true); // ADR-152: foot hold only in true side views
+  });
+  it('ADR-166: a clip just inside the side ratio but not turned side-on is checked as oblique, without a knee-inward prompt', () => {
+    const turned = (half: number, deg: number) => {
+      const r = deg * Math.PI / 180, p = pose(); p[25] = v(.5, .7); // left knee far inside its toe
+      p[11] = { ...v(.5 - half, .2), world: [-Math.cos(r), 0, -Math.sin(r)] }; p[12] = { ...v(.5 + half, .2), world: [Math.cos(r), 0, Math.sin(r)] };
+      return p;
+    };
+    const bent = { valid: true as const, rawAngleDeg: 110, invalidReasons: [] as [] };
+    const run = (p: Landmark[], choice: 'auto' | 'frontal' = 'auto') => frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, p)).concat([6, 7, 8].map(i => at(i, p, { left: bent, right: bent }))), 100, 100, 'standing-trunk', true, choice)[8]!;
+    expect(run(turned(.0435, 61))).toMatchObject({ view: 'side', clipView: 'oblique', approximate: true });
+    expect(run(turned(.0435, 80))).toMatchObject({ view: 'side', clipView: 'side', approximate: false });
+    const half = frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, turned(.0435, i % 2 ? 61 : 80))), 100, 100, 'standing-trunk', true);
+    expect(half.every(f => f.clipView === 'oblique' && f.approximate)).toBe(true); // side by ratio, but the turn agrees on only half
+    expect(run(turned(.08, 45))).toMatchObject({ view: 'frontal', approximate: true });
+    expect(run(turned(.08, 45)).cues.map(c => c.id)).not.toContain('knee-left');
+    expect(run(turned(.08, 45), 'frontal').cues.map(c => c.id)).toContain('knee-left'); // chosen by hand: still checked
+    const impossible = run(turned(.0435, 61), 'frontal'); // chosen by hand, but too side-on for the frontal lines
+    expect(frontalImpossible(impossible)).toBe(true);
+    expect(impossible.cues.map(c => c.id)).not.toContain('knee-left');
+    expect([run(turned(.08, 45)), run(turned(.0435, 61)), impossible, run(turned(.08, 45), 'frontal'), run(turned(.0435, 80))].map(kneeToeView)).toEqual(['oblique', 'oblique', 'oblique', 'frontal', 'side']);
   });
   it('opt-in: an oblique clip closer to frontal is checked like a frontal one and marked reference-only', () => {
     const oblique = () => { const p = pose(); p[11] = v(.42, .2); p[12] = v(.58, .2); return p; };

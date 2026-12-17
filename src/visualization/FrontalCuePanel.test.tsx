@@ -42,6 +42,24 @@ describe('cue panel: manual check type and depth (ADR-098)', () => {
     const t = frontalTimeline([0, 1, 2].map(i => at(i, side())), 100, 100);
     expect(html(t[2])).not.toContain('手動指定');
   });
+  it('ADR-166: an oblique clip says reference only and never gets a green tick', () => {
+    for (const half of [.05, .08]) { // checked as side, then as frontal
+      const p = frontal(); p[11] = v(.5 - half, .2); p[12] = v(.5 + half, .2);
+      const f = frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, p)), 100, 100, 'standing-trunk', true)[5]!;
+      expect(f.approximate).toBe(true);
+      for (const out of [html({ ...f, cues: [] }), html({ ...f, cues: [], lateral: f.lateral && { ...f.lateral, hipDepth: ok(.2) } })]) {
+        expect(out).toContain('斜角拍攝，僅供參考');
+        expect(out).not.toContain('✓');
+      }
+    }
+  });
+  it('ADR-167: no tick when a check could not be measured or the camera angle is unknown', () => {
+    const f = { ...frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, frontal())), 100, 100)[5]!, cues: [] };
+    const gap = { valid: false as const, value: null, invalidReasons: ['missing-landmark'] as ['missing-landmark'] };
+    expect(html(f)).toContain('✓ 姿勢在基準線附近');
+    expect(html({ ...f, metrics: { ...f.metrics, kneeToe: { left: gap, right: ok(0) } } })).not.toContain('✓');
+    expect(html({ ...f, clipView: null })).not.toContain('✓');
+  });
   it('side view at full depth shows the information line, never as a warning', () => {
     const base = frontalTimeline([0, 1, 2].map(i => at(i, side())), 100, 100)[2]!;
     const lateral: LateralMetrics = { ...base.lateral!, hipDepth: ok(.2) };
