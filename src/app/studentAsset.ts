@@ -1,17 +1,27 @@
 import { useEffect, useState } from 'react';
 import { parsePelvisStudent, type PelvisStudentModel } from '../biomechanics/pelvisStudent';
 import { parseAngleStudent, type AngleStudentModel } from '../biomechanics/angleStudent';
+import { FULL_ASSETS, loadFullAsset } from '../pose/fullAssets';
 
 /**
  * Same-origin pelvis/C7 point models (≈160 kB each, public/student), loaded once per page on first use (ADR-107, ADR-120).
  * v5: the v4 recipe trained on all 9 LabValidation people, one file per MediaPipe variant like the angle model (ADR-115),
  * because the Heavy-trained point model read Full landmarks worse (pelvis angle off by more; see ADR-120).
  */
-const PELVIS_FILES = { heavy: 'pelvis-student-v5-heavy.json', full: 'pelvis-student-v5-full.json' } as const;
+async function studentWeights(variant: AngleModelVariant, kind: 'pelvis' | 'angles'): Promise<unknown> {
+  if (variant === 'full') {
+    const { buffer } = await loadFullAsset(kind);
+    return JSON.parse(new TextDecoder().decode(buffer));
+  }
+  const name = kind === 'pelvis' ? 'pelvis-student-v5-heavy.json' : 'angles-student-v1.json';
+  const response = await fetch(`${import.meta.env.BASE_URL}student/${name}`);
+  if (!response.ok) throw new Error(`${kind} student ${response.status}`);
+  return response.json();
+}
+
 const cachedPelvis: Partial<Record<AngleModelVariant, Promise<PelvisStudentModel>>> = {};
 export function loadPelvisStudent(variant: AngleModelVariant): Promise<PelvisStudentModel> {
-  cachedPelvis[variant] ??= fetch(`${import.meta.env.BASE_URL}student/${PELVIS_FILES[variant]}`)
-    .then(r => { if (!r.ok) throw new Error(`pelvis student ${r.status}`); return r.json() as Promise<unknown>; })
+  cachedPelvis[variant] ??= studentWeights(variant, 'pelvis')
     .then(parsePelvisStudent)
     .catch(e => { delete cachedPelvis[variant]; throw e; });
   return cachedPelvis[variant]!;
@@ -22,12 +32,10 @@ export function loadPelvisStudent(variant: AngleModelVariant): Promise<PelvisStu
  * One per MediaPipe variant: each was trained on the landmarks of that variant, and a Heavy-trained model read Full
  * landmarks up to ~21° wrong (side view), so the session's own variant picks the file.
  */
-const ANGLE_FILES = { heavy: 'angles-student-v1.json', full: 'angles-student-v2-full.json' } as const;
-export type AngleModelVariant = keyof typeof ANGLE_FILES;
+export type AngleModelVariant = 'heavy' | 'full';
 const cachedAngles: Partial<Record<AngleModelVariant, Promise<AngleStudentModel>>> = {};
 export function loadAngleStudent(variant: AngleModelVariant): Promise<AngleStudentModel> {
-  cachedAngles[variant] ??= fetch(`${import.meta.env.BASE_URL}student/${ANGLE_FILES[variant]}`)
-    .then(r => { if (!r.ok) throw new Error(`angle model ${r.status}`); return r.json() as Promise<unknown>; })
+  cachedAngles[variant] ??= studentWeights(variant, 'angles')
     .then(parseAngleStudent)
     .catch(e => { delete cachedAngles[variant]; throw e; });
   return cachedAngles[variant]!;
@@ -35,7 +43,7 @@ export function loadAngleStudent(variant: AngleModelVariant): Promise<AngleStude
 
 /** Official Google float16 v1 bundles (same SHA-256 as public/models/NOTICE-Full.md and the Heavy file used for training). */
 const POSE_SHA256: Record<string, AngleModelVariant> = {
-  '5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1': 'full',
+  [FULL_ASSETS.full.sha]: 'full',
   '64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b': 'heavy',
 };
 /** Which angle model fits a session's pose model; null (no model numbers) for Lite or an unknown local .task file. */

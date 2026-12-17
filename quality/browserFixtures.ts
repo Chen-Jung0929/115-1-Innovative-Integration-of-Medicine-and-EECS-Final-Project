@@ -1,10 +1,18 @@
 import type { Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { syntheticPose } from '../e2e/fixtures';
 import type { Landmark } from '../src/domain/analysis';
 
 export const projectFull = /\/models\/pose_landmarker_full\.task\?v=5134a3aa$/;
+// Pages checks use the real, SHA-verified Full file staged by CI, even when
+// inference is synthetic. Keep plain, self-hosted smoke builds network-free.
+export async function mockUnstagedFull(page: Page) {
+  if (!existsSync(resolve('dist/models/pose_landmarker_full.task'))) {
+    await page.route(projectFull, route => route.fulfill({ body: 'synthetic-full-model' }));
+  }
+}
 // Generated with makeSyntheticVideo in e2e/fixtures.ts. Contains only two colour bars.
 export const video = resolve('quality/fixtures/color-bars.mp4');
 

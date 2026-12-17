@@ -4,13 +4,14 @@ import { availableForComparison, type VideoSources } from '../compare/useVideoSo
 import { MAX_DURATION_SECONDS, type Sample, type Session } from '../domain/analysis';
 import { canRecord, downloadBlob, pickRecorderMime, recordingFile, recordingFilename, startRecorder, type SegmentRecorder } from '../input/recorder';
 import { FEET_HINT } from '../biomechanics/feet';
-import { createStallMonitor, recordingFormat, stallAdvice, type RecordingHealth } from '../input/recordingHealth';
+import { createStallMonitor, recordingFormat, stallAdvice, STALL_THRESHOLD_MS, type RecordingHealth } from '../input/recordingHealth';
 import { cameraErrorMessage, cameraUnavailableReason, listCameras, openCamera, stopCamera, streamDeviceId, type Facing } from '../input/camera';
 import { fullFrameSelection } from '../input/singleSubject';
 import { modelBytes, MODEL_LOAD_ERROR, MODEL_VERSION, type PoseEngine } from '../pose/mediapipe';
 import { createSinglePoseEngine, preparePoseRuntime } from '../pose/workerRuntime';
 import { createLiveAnalyzer, createReadyGate, dueForSample, liveSession, LIVE_SAMPLING_HZ, READY_POLICY, type LiveRunInfo } from '../motion/live';
 import { coverage, nearestSample } from '../motion/series';
+import { createLiveGapLog, inLiveGap } from '../motion/liveGaps';
 import { createPerformanceRecorder } from '../motion/livePerformance';
 import type { LivePerformance } from '../domain/performance';
 import { flexionProxy } from '../biomechanics/knee';
@@ -34,6 +35,7 @@ import { Skeleton3D } from '../visualization/Skeleton3D';
 import { occludedSide, wholeVideoView } from '../motion/frontalTimeline';
 import { defaultChartMetric } from '../motion/primaryAngle';
 import { LIVE_TIP_IDS, ShootingTips } from './shootingTips';
+import { FullPreload, PreparationHelp } from './FullPreload';
 import { classifyView } from '../biomechanics/lateral';
 import { clampBody, createLiveBaseline, createPelvicTracker, nearKneeFlexion, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
@@ -173,6 +175,11 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const segmentStart = useRef(0);
   const frameId = useRef(0);
   const lastSampleMs = useRef<number | null>(null);
+  const frameClock = useRef<ReturnType<typeof createStallMonitor> | null>(null);
+  const watchdog = useRef<ReturnType<typeof setInterval> | null>(null);
+  const gapLog = useRef(createLiveGapLog(STALL_THRESHOLD_MS));
+  const [frameStalled, setFrameStalled] = useState(false);
+  const [reconnected, setReconnected] = useState(false);
   const opening = useRef<AbortController | null>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const gate = useRef<ReturnType<typeof createReadyGate> | null>(null);
@@ -245,7 +252,15 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const [notice, setNotice] = useState('');
 
   // Leaving the camera page mid-segment saves that segment into the parent's keep instead of dropping it.
-  useEffect(() => () => { opening.current?.abort(); endSegment(true); halt(); }, []);
+  useEffect(() => () => {
+    const now = performance.now();
+    opening.current?.abort(); endSegment(true, now); halt(now);
+  }, []);
+  useEffect(() => {
+    if (!reconnected) return;
+    const timer = setTimeout(() => setReconnected(false), 1800);
+    return () => clearTimeout(timer);
+  }, [reconnected]);
   useEffect(() => {
     const hidden = () => {
       if (document.visibilityState !== 'hidden') return;
@@ -256,8 +271,12 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     return () => document.removeEventListener('visibilitychange', hidden);
   });
 
-  function halt() {
-    stopRecording();
+  function halt(now = performance.now()) {
+    if (watchdog.current !== null) clearInterval(watchdog.current);
+    watchdog.current = null;
+    stopRecording(now);
+    frameClock.current = null;
+    setFrameStalled(false); setReconnected(false);
     const v = video.current;
     if (v && frameId.current) v.cancelVideoFrameCallback(frameId.current);
     frameId.current = 0;
@@ -266,14 +285,17 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   }
 
   /** Ends the current live segment and keeps it for review / export. Never edits earlier samples. */
-  function endSegment(unmounting = false): void {
+  function endSegment(unmounting = false, now = performance.now()): void {
     const a = analyzer.current, info = runInfo.current;
     analyzer.current = null;
     setMeasuring(false);
     latest.current = undefined;
     const link = pendingLink.current; pendingLink.current = null;
     if (a && info && a.samples.length) {
-      const session = liveSession(a.samples, { ...info, startedAt: segmentStart.current }, performance.now(), perf.current?.summary(), pitchRec.current.summary());
+      gapLog.current.record(a.samples.at(-1), frameClock.current?.stalledMs(now) ?? 0);
+      const session = liveSession(a.samples, { ...info, startedAt: segmentStart.current }, now, perf.current?.summary(), pitchRec.current.summary());
+      const gaps = gapLog.current.finish(a.samples);
+      if (gaps.length) session.liveFrameGaps = gaps;
       onSaveSession?.(session);
       if (link) store.links = { ...store.links, [session.metadata.sessionId]: link };
       if (unmounting) store.results = [session, ...store.results].slice(0, MAX_KEPT_SEGMENTS); // State setters do nothing after unmount.
@@ -286,7 +308,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   }
 
   /** Only the optional annotated copy includes the skeleton, reference lines and knee angles. */
-  function startRecording(width: number, height: number) {
+  function startRecording(width: number, height: number, stalls: ReturnType<typeof createStallMonitor>) {
     if (!record || !stream.current || !canRecord()) return;
     const raw = startRecorder(stream.current);
     let skel: SegmentRecorder | null = null;
@@ -303,7 +325,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     if (!raw && !skel) return;
     const id = crypto.randomUUID();
     const timer = setTimeout(() => { stopRecording(); setNotice(`整段錄影已達 ${MAX_RECORDING_MS / 60000} 分鐘上限，之後不再錄影（量測照常進行）。`); }, MAX_RECORDING_MS);
-    rec.current = { id, raw, skel, mediaStartMs: null, timer, stalls: createStallMonitor() };
+    rec.current = { id, raw, skel, mediaStartMs: null, timer, stalls };
     const cameraFps = stream.current.getVideoTracks()[0]?.getSettings().frameRate ?? null;
     const format = recordingFormat(pickRecorderMime(t => MediaRecorder.isTypeSupported(t)), width, height, cameraFps);
     const recording: CameraRecording = { id, startedAt: Date.now(), endedAt: null, status: 'recording', raw: null, skeleton: null, format, skeletonWanted: recordSkeleton };
@@ -311,29 +333,37 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   }
 
   /** Stops the camera recording; the videos become downloadable when the browser finishes writing them. */
-  function stopRecording() {
+  function stopRecording(now = performance.now()) {
     const r = rec.current;
     if (!r) return;
+    const health = r.stalls.summary(now);
+    if (health.endedDuringStall) drawComposite(true);
     rec.current = null; clearTimeout(r.timer); composite.current = null;
-    updateRecording(r.id, { status: 'processing', endedAt: Date.now(), health: r.stalls.summary() });
+    updateRecording(r.id, { status: 'processing', endedAt: Date.now(), health });
     void Promise.all([r.raw ? r.raw.stop() : null, r.skel ? r.skel.stop() : null])
       .then(([raw, skeleton]) => updateRecording(r.id, { status: 'done', raw: raw ?? null, skeleton: skeleton ?? null }));
   }
 
-  function drawComposite() {
+  function drawComposite(stalled = false) {
     const target = composite.current, v = video.current;
-    if (!target || !v) return;
+    if (!target) return;
     const c = target.canvas;
     const ctx = c.getContext('2d');
     if (!ctx) return;
-    ctx.drawImage(v, 0, 0, c.width, c.height);
+    if (v && v.readyState >= 2) ctx.drawImage(v, 0, 0, c.width, c.height);
+    else { ctx.fillStyle = '#18212b'; ctx.fillRect(0, 0, c.width, c.height); }
+    if (stalled) { drawCaption(ctx, '影格中斷 · 暫停量測'); return; }
     const current = latest.current;
     if (!current) return;
     const s = current.sample;
     target.annotate(ctx, current, recordingStyle.current);
     const w = runInfo.current?.width ?? c.width, h = runInfo.current?.height ?? c.height;
     const text = `左膝彎曲 ${showClinicalFlexion(clinicalFlexion(s.landmarks, w, h, 'knee', 'left', s.left))}　右膝彎曲 ${showClinicalFlexion(clinicalFlexion(s.landmarks, w, h, 'knee', 'right', s.right))}　${(s.sourceTimeMs / 1000).toFixed(1)} 秒`;
-    const size = Math.max(14, Math.round(c.width / 40));
+    drawCaption(ctx, text);
+  }
+
+  function drawCaption(ctx: CanvasRenderingContext2D, text: string) {
+    const size = Math.max(14, Math.round(ctx.canvas.width / 40));
     ctx.font = `600 ${size}px system-ui, sans-serif`;
     ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, ctx.measureText(text).width + size, size * 1.8);
     ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(text, size / 2, size * 0.9);
@@ -342,6 +372,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   /** Wait hands-free for one still, full-body person before the next segment starts. */
   function enterWaiting() {
     gate.current?.reset(); setReady(null); setFrame(undefined); setRecent([]);
+    setLivePelvic(null); setReconnected(false);
   }
 
   /** Starts a new segment whose source time 0 is the camera media time of this frame (docs/ARCHITECTURE.md). */
@@ -351,6 +382,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     perf.current = createPerformanceRecorder({ userAgent: navigator.userAgent, delegate: 'CPU', width, height, warmUpMs: warmUpMs.current, sourceClockOffsetMs: mediaTimeMs });
     if (runInfo.current) runInfo.current = { ...runInfo.current, selection, width, height };
     analyzer.current = createLiveAnalyzer(width, height, selection);
+    frameClock.current?.measuring();
+    gapLog.current = createLiveGapLog(STALL_THRESHOLD_MS);
     pelvicTracker.current = null; pelvicBase.current.reset(); setLivePelvic(null); pelvicView.current = { stable: false, cand: false, since: 0 };
     overlayFrames.current = createLiveOverlayFrames(width, height);
     segmentStart.current = performance.now(); lastSampleMs.current = null; pitchRec.current.reset();
@@ -360,20 +393,34 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     pendingLink.current = r && r.mediaStartMs !== null ? { recordingId: r.id, offsetMs: Math.max(0, mediaTimeMs - r.mediaStartMs) } : null;
   }
 
-  function onFrame(_now: number, meta: VideoFrameCallbackMetadata) {
+  function clearStaleFrame() {
+    latest.current = undefined;
+    if (!analyzer.current) gate.current?.reset();
+    setFrameStalled(true); setFrame(undefined); setReady(null); setStartCue(0);
+    setLivePelvic(null); setLivePerf(null); setRecent([]); setReconnected(false);
+  }
+
+  function onFrame(meta: VideoFrameCallbackMetadata, monitor: ReturnType<typeof createStallMonitor>) {
     const v = video.current, a = analyzer.current, e = engine.current, c = canvas.current;
     if (!v || !e || !c) return;
-    frameId.current = v.requestVideoFrameCallback(onFrame);
     if (v.videoWidth !== c.width || v.videoHeight !== c.height) {
       stop('鏡頭畫面尺寸改變（可能是手機轉向），已結束這一段。請固定手機方向後重新開啟鏡頭。'); return;
     }
     const t = meta.mediaTime * 1000;
+    const now = performance.now();
+    const gap = monitor.frame(now, t);
+    if (gap === null) return;
+    if (gap > 0) {
+      // The main thread may have been busy even when the watchdog could not run.
+      gapLog.current.record(a?.samples.at(-1), gap);
+      clearStaleFrame();
+      if (a) setReconnected(true);
+    }
     if (a) perf.current?.frame(t, meta.presentedFrames);
     if (rec.current && rec.current.mediaStartMs === null) rec.current.mediaStartMs = t; // Recording time 0 ≈ this frame.
-    rec.current?.stalls.frame(performance.now());
     // Commit a new measurement (or clear a lost one) before painting this frame.
     if (dueForSample(lastSampleMs.current, t)) measureFrame(v, c, e, a, t, meta);
-    drawComposite();
+    drawComposite(!!a && !latest.current && analyzer.current === a);
   }
 
   function measureFrame(v: HTMLVideoElement, c: HTMLCanvasElement, e: PoseEngine, a: Analyzer | null,
@@ -384,6 +431,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     const inferenceStart = performance.now();
     const candidates = e.detect(c, t); // The model keeps the raw monotonic camera clock across segments.
     const inferenceMs = performance.now() - inferenceStart;
+    setFrameStalled(false);
     lastSampleMs.current = t;
     let current = a;
     if (!current) {
@@ -472,8 +520,28 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       setSize({ width, height });
       runInfo.current = { width, height, selection: fullFrameSelection(width, height), displayMirrored: useMirrored, appVersion: pkg.version, modelPreparationMs,
         model: { packageVersion: MODEL_VERSION, assetId: asset.id, assetSha256: asset.hash, delegate: 'CPU' } };
-      gate.current = createReadyGate(width, height); enterWaiting(); startRecording(width, height);
-      frameId.current = v.requestVideoFrameCallback(onFrame);
+      // A new MediaStream starts its own media clock. Within one stream keep timestamps monotonic.
+      lastSampleMs.current = null;
+      const monitor = createStallMonitor(STALL_THRESHOLD_MS, undefined, performance.now());
+      frameClock.current = monitor;
+      gate.current = createReadyGate(width, height); enterWaiting(); startRecording(width, height, monitor);
+      const deliver: VideoFrameRequestCallback = (_, meta) => {
+        if (frameClock.current !== monitor || stream.current !== opened) return;
+        frameId.current = v.requestVideoFrameCallback(deliver);
+        onFrame(meta, monitor);
+      };
+      frameId.current = v.requestVideoFrameCallback(deliver);
+      // No next callback is guaranteed. Clear the screen independently of sampling and recording.
+      let paused = false;
+      watchdog.current = setInterval(() => {
+        if (frameClock.current !== monitor) return;
+        const stale = monitor.stalledMs(performance.now()) > 0;
+        if (stale) {
+          if (!paused || latest.current) clearStaleFrame();
+          drawComposite(true);
+        }
+        paused = stale;
+      }, 80);
       setState('live');
       return true;
     } catch (e) {
@@ -509,7 +577,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
 
   function stop(message = '已停止鏡頭。') {
     opening.current?.abort();
-    endSegment(); halt(); setState('off'); setFrame(undefined); setReady(null); setNotice(message);
+    const now = performance.now();
+    endSegment(false, now); halt(now); setState('off'); setFrame(undefined); setReady(null); setNotice(message);
   }
 
   function restart() {
@@ -537,7 +606,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   useEffect(() => {
     if (live) document.getElementById('live-view-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [live]);
-  const showReferenceLines = live && measuring && referenceLines;
+  const showReferenceLines = live && measuring && !frameStalled && referenceLines;
   const guideFrame = useMemo(() => showReferenceLines && moreGuides && sample ? liveGuideFrame(sample, size.width, size.height) : undefined, [showReferenceLines, moreGuides, sample, size.width, size.height]);
   const guideHeld = useHeldGuides(sample, guideFrame, size.width, size.height);
   const markerSample = showReferenceLines && frame?.pelvisView ? frame.sample : undefined;
@@ -576,7 +645,10 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const player = useRef<HTMLVideoElement>(null);
   // Ignores the far-ahead jump of seekRecording, which is only there to make the browser compute the duration.
   const onPlayTime = (v: HTMLVideoElement) => { if (Number.isFinite(v.duration) && v.currentTime <= v.duration) setPlayMs((v.currentTime - offsetS) * 1000); };
-  const outside = playMs !== null && !!result && (playMs < -250 || playMs > (result.samples.at(-1)?.sourceTimeMs ?? 0) + 250);
+  const gaps = result?.liveFrameGaps;
+  const endedInGap = gaps?.at(-1)?.resumeSourceTimeMs === null;
+  const playGap = playMs === null ? endedInGap : inLiveGap(gaps, playMs);
+  const outside = !playGap && playMs !== null && !!result && (playMs < -150 || playMs > (result.samples.at(-1)?.sourceTimeMs ?? 0) + 150);
   const [playUrl, setPlayUrl] = useState<string | null>(null);
   useEffect(() => {
     if (!playBlob) { setPlayUrl(null); return; }
@@ -588,9 +660,10 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   useEffect(() => { setPlayMs(null); }, [shown, results, playKind]);
   // Mirror saved results into the parent's keep so they come back when the camera page reopens.
   useEffect(() => { store.results = results; }, [store, results]);
-  const resultLast = result && resultLift ? (playMs === null
-    ? [...result.samples].reverse().find(s => resultLift.poses.has(s.sampleIndex))
-    : nearestSample(result.samples.filter(s => resultLift.poses.has(s.sampleIndex)), playMs, Infinity)) : undefined;
+  // Never search past a gap or an invalid observation for an older pose.
+  const cursorMs = playGap || outside || (playBlob && playMs === null) ? null : playMs ?? result?.samples.at(-1)?.sourceTimeMs ?? null;
+  const pointed = result && cursorMs !== null ? nearestSample(result.samples, cursorMs, 150) : undefined;
+  const resultLast = pointed?.tracking.accepted && (pointed.left.valid || pointed.right.valid) && resultLift?.poses.has(pointed.sampleIndex) ? pointed : undefined;
 
   return <>
     <section className="card camera-setup" aria-labelledby="live-title">
@@ -598,6 +671,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         即時鏡頭{captureRole && (captureRole === 'before' ? ' · 錄製前測' : ' · 錄製後測')}
       </h2>
         <div className="actions">
+          {state === 'off' && !model && <FullPreload />}
           {state === 'off' && <button className="primary" disabled={disabled} onClick={() => void start()}>{error === MODEL_LOAD_ERROR ? '重試開啟鏡頭' : '開啟鏡頭'}</button>}
           {(state === 'starting' || state === 'requesting') && <>
             <span className="small" role="status">{state === 'requesting' ? '等待鏡頭授權與畫面…' : preparing}</span>
@@ -635,7 +709,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     </section>
     <section className="card" aria-labelledby="live-view-title" hidden={!live && state !== 'requesting'}><h2 id="live-view-title">即時畫面與角度</h2>
       {live && <p role="status" className={measuring && sample?.tracking.accepted && (sample.left.valid || sample.right.valid) && !liveNotice ? 'live-status' : 'live-status wait'}>
-        <span>{measuring ? liveStatus(sample, liveNotice) : waitStatus(ready)}</span>
+        <span>{frameStalled ? '影格中斷，暫停量測' : measuring ? liveStatus(sample, liveNotice) : waitStatus(ready)}</span>
+        {reconnected && !frameStalled && <span className="small">影格已接回</span>}
         <span className="live-status-end">{rec.current && <span className="recording-indicator">錄影中</span>}
           {/* The page scrolls to the picture when measuring starts; keep a way to stop right here. */}
           <button type="button" className="secondary live-stop" aria-label="停止鏡頭（畫面旁）" onClick={() => stop()}>停止</button></span>
@@ -644,7 +719,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         <div className={mirrored ? 'video-stage mirrored' : 'video-stage'}
           style={{ '--source-ratio': size.width / size.height } as CSSProperties} hidden={state === 'off'}>
           <video ref={video} playsInline muted aria-label="即時鏡頭畫面" />
-          <Overlay sample={sample} width={size.width} height={size.height} side={side} muted={showReferenceLines} />
+          {!frameStalled && <Overlay sample={sample} width={size.width} height={size.height} side={side} muted={showReferenceLines} />}
           {showReferenceLines && <BodyReferenceOverlay sample={sample} width={size.width} height={size.height} />}
           {guideFrame && <GuideOverlay sample={sample} frame={guideFrame} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} bodyNames held={guideHeld} />}
           {live && measuring && startCue > 0 && <StartCue key={startCue} />}
@@ -660,13 +735,14 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           <p className="small muted">這一格無法估計骨盆標線</p>}
         {(guideFrame || pelvisDrawing) && <LineLegend view={guideFrame?.view ?? pelvisDrawing?.kind} checks={false} guides={!!guideFrame && guideFrame.view !== 'oblique'} live pelvis={pelvisDrawing?.kind} names={lineNames} onNames={setLineNames} />}
         {live && measuring && livePerf && <PerformanceDetails perf={livePerf} />}
-      </div><div className="readout"><div className="group"><h3 className="group-title">
+      </div><div className="readout" data-sample-index={sample?.sampleIndex} data-source-time-ms={sample?.sourceTimeMs}>
+        <div className="group"><h3 className="group-title">
         2D 膝彎曲 · 站直約 0°
       </h3><div className="measurements">
         {(['left', 'right'] as const).filter(s => side === 'both' || side === s).map(s => {
           const angle = sample?.[s];
           const f = sample ? clinicalFlexion(sample.landmarks, size.width, size.height, 'knee', s, angle) : null;
-          return <Metric key={s} name={`${s === 'left' ? '左' : '右'}膝彎曲`} value={showClinicalFlexion(f)} note={angle?.valid ? (f?.signed ? '' : '此視角不分正負') : sample ? plainReason(angle, true, liveNotice) : '尚未量到'}>
+          return <Metric key={s} name={`${s === 'left' ? '左' : '右'}膝彎曲`} value={showClinicalFlexion(f)} note={angle?.valid ? (f?.signed ? '' : '此視角不分正負') : sample ? plainReason(angle, true, liveNotice) : frameStalled ? '影格中斷' : '尚未量到'}>
             <p>膝彎曲（臨床習慣：站直 0°、彎曲為正、過伸為負）：側面拍攝時依個案面向分正負，其他拍攝角度不分正負（= 180° − 膝角）。數值：{clinicalFlexionDetail(f)}。膝角 = 髖–膝–踝在膝蓋的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定屈曲 proxy：{angle?.valid ? `${flexionProxy(angle)!.toFixed(1)}°` : 'N/A'}</p><p>本段有效比例：{pct(s)}</p></Metric>;
         })}
       </div>{live && livePelvic?.side && <div className="measurements"><PelvicMetric point={livePelvic.point} state={pelvicWeights === 'error' ? 'error' : 'ready'} body={body} onBody={onBody} /></div>}</div></div></div>
@@ -690,6 +766,21 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           <button className="secondary" onClick={() => downloadFile(`research-live-${result.metadata.sessionId}.json`, JSON.stringify(result, null, 2), 'application/json')}>下載研究 JSON</button>
         {live && <p className="muted small">停止鏡頭後才會計算骨盆前傾變化。</p>}</div>
       </div>
+      {!!gaps?.length && <>
+        <p role="status" className="compare-warning live-gap-summary">
+          影格中斷 {gaps.length} 次，{endedInGap ? '停止前未接回' : '已接回'}。停判期間無量測。
+        </p>
+        <details className="live-perf live-gap-times"><summary>查看停判時間</summary>
+          <ol>{gaps.map((gap, i) => {
+            const next = result.samples[gap.afterSampleIndex + 1];
+            return <li key={i}>本段第 {(gap.afterSourceTimeMs / 1000).toFixed(3)} 秒取樣後，中斷 {(gap.wallDurationMs / 1000).toFixed(2)} 秒。
+              {next && gap.resumeSourceTimeMs !== null
+                ? `第 ${(gap.resumeSourceTimeMs / 1000).toFixed(3)} 秒接回，首筆左膝${next.left.valid ? '有效' : '停判'}、右膝${next.right.valid ? '有效' : '停判'}。`
+                : '停止前未接回。'}
+            </li>;
+          })}</ol>
+        </details>
+      </>}
       {result.livePerformance && <PerformanceDetails perf={result.livePerformance} />}
         {playUrl && <div className="segment-playback">
           {resultRec?.raw && resultRec.skeleton && <div className="actions" role="group" aria-label="播放哪一支影片">
@@ -697,12 +788,13 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
             <button className={playKind === 'raw' ? 'primary' : 'secondary'} aria-pressed={playKind === 'raw'} onClick={() => setPlayKind('raw')}>看原始畫面</button></div>}
           <video ref={player} key={playUrl} src={playUrl} controls playsInline muted aria-label="這一段的錄影"
             onLoadedMetadata={e => seekRecording(e.currentTarget, offsetS)}
-            onTimeUpdate={e => onPlayTime(e.currentTarget)} onSeeked={e => onPlayTime(e.currentTarget)} />
-          {outside && <p className="muted small">目前在量測段外，曲線與骨架停在最近取樣。</p>}
+            onSeeking={e => onPlayTime(e.currentTarget)} onTimeUpdate={e => onPlayTime(e.currentTarget)} onSeeked={e => onPlayTime(e.currentTarget)} />
+          {playMs !== null && playGap && <p className="muted small playback-gap">影格中斷，此處無量測。</p>}
+          {outside && <p className="muted small">目前在量測段外。</p>}
           <p className="muted small">已跳到這一段開始的位置（第 {offsetS.toFixed(1)} 秒）。</p>
         </div>}
         {resultMetric === 'knee3d' && <p className="muted small">{resultView === 'frontal' ? '正面' : '斜角'}錄影 · 曲線顯示 3D 估計膝彎曲</p>}
-        <AngleChart samples={result.samples} side={side} metric={resultMetric} poses={resultLift?.poses ?? null} size={{ width: result.metadata.sourceWidthPx, height: result.metadata.sourceHeightPx }} timeMs={playMs === null ? (result.samples.at(-1)?.sourceTimeMs ?? 0) : Math.min(Math.max(playMs, 0), result.samples.at(-1)?.sourceTimeMs ?? 0)} />
+        <AngleChart samples={result.samples} side={side} metric={resultMetric} poses={resultLift?.poses ?? null} size={{ width: result.metadata.sourceWidthPx, height: result.metadata.sourceHeightPx }} timeMs={cursorMs} gaps={gaps} />
         {resultLift && resultLast && <Skeleton3D sample={resultLast} points={resultLift.poses.get(resultLast.sampleIndex)} note={calibrationNote(resultLift.context)} pitchText={pitchLabel(result.cameraPitch)} uprightDeg={resultLift.uprightDeg} supportDeg={resultLift.supportDeg ?? null} farSide={resultFar} farLegLength={resultFarLen} />}
         {resultLink && !resultRec && <p className="muted small">原片已釋放，角度仍可下載。</p>}
         {resultRec?.status === 'recording' && <p className="muted small">鏡頭還在錄影，按「停止」關閉鏡頭後就能播放這一段。</p>}
@@ -710,11 +802,13 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       <p className="small muted">影片和人體資料請妥善保管。</p>
     </section>}
     <details className="fold usage-guide"><summary>使用說明</summary>
+      <PreparationHelp />
       <ShootingTips ids={LIVE_TIP_IDS} />
       <p>全身入鏡，站穩 {(READY_POLICY.holdMs / 1000).toFixed(1)} 秒後自動量測。追蹤中斷時留意畫面提示。若一段已結束，重新站穩後會開始新的一段。</p>
       <p>錄影從開啟到關閉鏡頭。按「停止」後，在原片旁按「設為前測」或「設為後測」。同一分頁也可直接選「本頁錄影」。比較限 {MAX_DURATION_SECONDS / 60} 分鐘、500 MB 以內的原片。</p>
       <p>影像只在本機處理，不會上傳。分頁暫存最近 {MAX_KEPT_SEGMENTS} 段量測與 {MAX_RECORDINGS} 次錄影。每次最多錄 {MAX_RECORDING_MS / 60000} 分鐘，超過約 {RECORDING_BUDGET_BYTES / 1024 / 1024} MB 會先釋放舊錄影。請在關閉或重整前下載。</p>
       <p>即時顯示 2D 膝彎曲，目標每秒 {LIVE_SAMPLING_HZ} 次。側面可辨別方向時，過伸顯示負值。左右依個案身體，鏡像只改變畫面。N/A 代表無有效量測，曲線斷開。</p>
+      <p>量測時超過 {STALL_THRESHOLD_MS / 1000} 秒沒有新影格，暫停顯示角度和標線。影格接回後，各膝分別判定。停止後可展開「查看停判時間」核對接回的首筆取樣。</p>
       <p>開啟「參考線」後，量測時會以紫色標出團隊模型估計的 C7、ASIS、PSIS 和骨盆線；正面或斜前方拍時看不到背後，只標兩側 ASIS。追蹤中斷時暫停顯示。骨盆前傾變化只在側面估計。</p>
       <p>開鏡前勾選「錄下整段影片」，在「更多設定」開啟「參考線」和「同時錄含骨架影片」。停止後按「看含骨架」或「下載含骨架」。錄影保留鏡頭原方向，前後測使用無標線的原片。</p>
       <p>沒錄到標線時，按「單片分析」重新分析原片。預設只看標線與膝角，在「動作檢查」選深蹲或坐到站即可切換讀值。</p>

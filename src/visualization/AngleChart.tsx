@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ReferenceLine } from 'recharts';
-import type { Sample } from '../domain/analysis';
+import type { LiveFrameGap, Sample } from '../domain/analysis';
 import { sessionFlexion, type SessionPoses } from '../motion/world3d';
 import { clinicalFlexion } from '../biomechanics/clinicalFlexion';
 import type { PelvicPoint } from '../motion/pelvicTilt';
@@ -44,10 +44,20 @@ function values(s: Sample, metric: ChartMetric, poses: SessionPoses | null | und
   if (metric === 'trunkLean') return { left: null, right: null, value: p?.trunkLean.rawAngleDeg ?? null };
   return { left: p?.kneeToe.left.value ?? null, right: p?.kneeToe.right.value ?? null, value: null };
 }
-export function AngleChart({ samples, side, timeMs, metric = 'knee', poses, size, pelvic, model }: { samples: Sample[]; side: 'left' | 'right' | 'both'; timeMs: number; metric?: ChartMetric; poses?: SessionPoses | null; size: SourceSize; pelvic?: ReadonlyMap<number, PelvicPoint> | null; model?: ModelFlexion | null }) {
+export function AngleChart({ samples, side, timeMs, metric = 'knee', poses, size, pelvic, model, gaps }: { samples: Sample[]; side: 'left' | 'right' | 'both'; timeMs: number | null; metric?: ChartMetric; poses?: SessionPoses | null; size: SourceSize; pelvic?: ReadonlyMap<number, PelvicPoint> | null; model?: ModelFlexion | null; gaps?: readonly LiveFrameGap[] | undefined }) {
   const spec = CHART_METRICS[metric];
   // Recomputed only when the data changes, not on every playback time update.
-  const data = useMemo(() => samples.map(s => ({ seconds: s.sourceTimeMs / 1000, ...values(s, metric, poses, size, pelvic, model) })), [samples, metric, poses, size.width, size.height, pelvic, model]);
+  const data = useMemo(() => {
+    const points = samples.map(s => ({ seconds: s.sourceTimeMs / 1000, ...values(s, metric, poses, size, pelvic, model) }));
+    if (!gaps?.length) return points;
+    const breaks = new Set(gaps.map(g => g.afterSampleIndex));
+    // A draw-only null breaks the path even if both surrounding measurements are valid.
+    return points.flatMap((point, i) => {
+      const next = points[i + 1];
+      if (!next || !breaks.has(samples[i]!.sampleIndex)) return [point];
+      return [point, { seconds: (point.seconds + next.seconds) / 2, left: null, right: null, value: null }];
+    });
+  }, [samples, metric, poses, size.width, size.height, pelvic, model, gaps]);
   const name = metric === 'hip' || metric === 'hip3d' || metric === 'hipModel' ? '髖' : '膝';
   return <div className="chart" role="img" aria-label={spec.aria}>
     <ResponsiveContainer width="100%" height={300}><LineChart data={data} margin={{ top: 15, right: 25, bottom: 25, left: 10 }}>
@@ -57,7 +67,7 @@ export function AngleChart({ samples, side, timeMs, metric = 'knee', poses, size
       {spec.bilateral && side !== 'left' && <Line dataKey="right" name={`右${name}`} stroke="#e8590c" dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />}
       {!spec.bilateral && <Line dataKey="value" name={spec.label} stroke="#5e5ce6" dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />}
       {(metric === 'kneeToe' || metric === 'pelvicTilt' || ((metric === 'knee' || metric === 'hip' || metric === 'kneeModel' || metric === 'hipModel') && data.some(d => (d.left ?? 0) < 0 || (d.right ?? 0) < 0))) && <ReferenceLine y={0} stroke="#8a94a6" strokeDasharray="4 4" />}
-      <ReferenceLine x={timeMs / 1000} stroke="#4a5870" />
+      {timeMs !== null && <ReferenceLine x={timeMs / 1000} stroke="#4a5870" />}
     </LineChart></ResponsiveContainer>
   </div>;
 }

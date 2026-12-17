@@ -48,6 +48,7 @@ import { GuideOverlay, heldGuides } from '../visualization/GuideOverlay';
 import { LineLegend } from '../visualization/LineLegend';
 import { CUE_POLICY } from '../motion/frontalCues';
 import { createLiveKeep, LivePanel } from './LivePanel';
+import { FullPreload, PreparationHelp } from './FullPreload';
 import { VideoReview } from './VideoReview';
 import { VideoResultSummary } from './VideoResultSummary';
 import { videoResultSummary, videoTrackingMessage } from './videoResultStatus';
@@ -386,7 +387,10 @@ export function App() {
     <section className="card setup" aria-label="選擇影片">
       <div className="setup-row">
         <label className="file-pick"><span className="file-btn">{info ? '更換影片' : '選擇影片'}</span><span className="hint">影片檔：MP4、MOV、M4V、WebM，10 分鐘、500 MB 以內</span><input type="file" accept={VIDEO_ACCEPT} disabled={busy || loading} onChange={e => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void choose(f); }} /></label>
-        <div className="actions">{busy ? <button className="secondary" onClick={cancel}>取消分析</button> : <button className="primary" disabled={!info || !selection || selecting || loading} onClick={() => void run()}>{error === MODEL_LOAD_ERROR ? '重試分析' : session ? '重新分析' : '開始分析'}</button>}</div>
+        <div className="actions">
+          {mode === 'video' && !busy && !model && modelVariant === 'full' && <FullPreload />}
+          {busy ? <button className="secondary" onClick={cancel}>取消分析</button> : <button className="primary" disabled={!info || !selection || selecting || loading} onClick={() => void run()}>{error === MODEL_LOAD_ERROR ? '重試分析' : session ? '重新分析' : '開始分析'}</button>}
+        </div>
       </div>
       {loading && <p role="status">讀取影片中…</p>}
       {info && <p className="file-info">{info.name} · {info.duration.toFixed(2)} 秒 · {info.width} × {info.height} 像素</p>}
@@ -561,6 +565,7 @@ export function App() {
     </section>
     {workspace?.panel}
     <details className="fold usage-guide"><summary>使用說明</summary>
+      <PreparationHelp />
       <ShootingTips {...(squatChecks || !info ? {} : { ids: activity === 'sit-to-stand' ? ['side', 'oblique', 'clothing', 'frame'] : ['clothing', 'frame'] })} />
       <h3>分析與回放</h3>
       <p>{fromRecording ? '即時錄影以原片重新分析。預設顯示標線與膝角，在「動作檢查」選擇動作或自動辨識即可切換讀值。' : '上傳後會自動辨識動作，認錯時可在「判斷不對？」改。'}長片可用快速模式預覽。回放不會重新分析，用「逐格檢查」核對來源時間與角度，停判區間請看「分析完成摘要」。N/A 代表該筆無有效量測。</p>

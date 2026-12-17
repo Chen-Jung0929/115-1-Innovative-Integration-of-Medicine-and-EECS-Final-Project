@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from '@playwrigh
 import { resolve } from 'node:path';
 import { syntheticPose } from '../e2e/fixtures';
 import type { Landmark, Session } from '../src/domain/analysis';
-import { csvRows, downloadText, mockInference, projectFull, video, type PoseWindow } from './browserFixtures';
+import { csvRows, downloadText, mockInference, mockUnstagedFull, video, type PoseWindow } from './browserFixtures';
 
 /** Apply the same playback, export and tracking assertions to Pages and the local multi-pose regression. */
 export async function verifyVideoStatus(
@@ -28,7 +28,7 @@ export async function verifyVideoStatus(
     'two-person': [{ fromMs: firstTwoMs, untilMs: lastTwoMs, candidates: [standing, personCloseBy] }],
   };
   const activate = (control: Locator) => browserName === 'webkit' ? control.press('Enter') : control.click();
-  await page.route(projectFull, route => route.fulfill({ body: 'synthetic-model' }));
+  await mockUnstagedFull(page);
   if (setupMulti) {
     await setupMulti(standing, windows['two-person'][0]!);
     await page.goto('./');

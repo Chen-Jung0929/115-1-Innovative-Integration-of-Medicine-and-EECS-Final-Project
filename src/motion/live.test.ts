@@ -5,8 +5,42 @@ import { humanPose } from '../test/fixtures';
 import { toCsv } from '../export/csv';
 import { kneeAngle } from '../biomechanics/knee';
 import { createPerformanceRecorder } from './livePerformance';
+import { createLiveGapLog, inLiveGap } from './liveGaps';
 const info = (selection: ReturnType<typeof fullFrameSelection>) => ({ width: 640, height: 360, selection, displayMirrored: true, startedAt: 0, modelPreparationMs: 0, appVersion: 'test', model: { packageVersion: 'x', assetId: 'local-task-file', assetSha256: 'abc', delegate: 'CPU' } });
 describe('live camera analysis', () => {
+  it('preserves measured samples, splits a recovered gap and records a terminal gap without inventing angles', () => {
+    const selection = fullFrameSelection(640, 360);
+    const a = createLiveAnalyzer(640, 360, selection);
+    const log = createLiveGapLog(400);
+    log.record(undefined, 700);
+    for (const t of [0, 100, 200, 300]) a.step([humanPose()], t);
+    const before = structuredClone(a.samples.at(-1)!);
+    log.record(before, 400);
+    log.record(before, 881.5);
+    const after = a.step([], 1100)!;
+    log.record(after, 1200);
+    const session = liveSession(a.samples, info(selection), 2350);
+    expect(toCsv(session)).not.toContain('gap_policy_version');
+    session.liveFrameGaps = log.finish(session.samples);
+    expect(session.liveFrameGaps).toHaveLength(2);
+    expect(session.liveFrameGaps[0]).toMatchObject({ afterSourceTimeMs: 300, resumeSourceTimeMs: 1100, wallDurationMs: 881.5, valid: false });
+    expect(session.liveFrameGaps[1]).toMatchObject({ afterSourceTimeMs: 1100, resumeSourceTimeMs: null, valid: false });
+    expect([300, 301, 1099, 1100, 1101].map(t => inLiveGap(session.liveFrameGaps, t))).toEqual([false, true, true, false, true]);
+    expect(session.samples).toHaveLength(5);
+    expect(session.samples[3]).toEqual(before);
+    expect(after.left.valid).toBe(false);
+    const [header, ...data] = toCsv(session).trim().split('\r\n').map(line => [...line.matchAll(/"((?:[^"]|"")*)"(?:,|$)/g)].map(m => m[1]!));
+    const rows = data.map(cells => {
+      expect(cells).toHaveLength(header!.length);
+      return Object.fromEntries(header!.map((key, i) => [key, cells[i]]));
+    });
+    expect(rows.filter(r => r.joint === 'knee')).toHaveLength(10);
+    expect(rows[8]).toMatchObject({ joint: 'camera_frame_gap', gap_after_sample_index: '3', gap_after_source_time_ms: '300',
+      gap_resume_source_time_ms: '1100', gap_wall_duration_ms: '881.5', gap_threshold_ms: '400', gap_policy_version: 'live-frame-gap-v1',
+      sample_index: '', source_time_ms: '', clinical_flexion_deg: '', metric_value: '', raw_angle_deg: '',
+      valid: 'false', auto_valid: 'false', invalid_reason: 'camera-frame-stall' });
+    expect(rows.at(-1)).toMatchObject({ joint: 'camera_frame_gap', gap_resume_source_time_ms: '', gap_after_sample_index: '4', valid: 'false' });
+  });
   it('rate-limits presented frames to the live sampling rate without reusing old poses', () => {
     expect(dueForSample(null, 0)).toBe(true);
     expect(dueForSample(0, 33)).toBe(false);
