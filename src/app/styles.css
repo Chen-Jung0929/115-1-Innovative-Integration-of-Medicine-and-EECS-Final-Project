@@ -107,6 +107,8 @@ details.fold p { overflow-wrap: anywhere; color: var(--muted); font-size: .92rem
 .usage-guide > summary { color: var(--text); }
 .usage-guide > h3 { margin-top: 16px; }
 details.fold { border-top: 1px solid var(--hair); margin-top: 14px; padding-top: 2px; }
+/* Keep the opened settings clear of the video card below */
+.check-settings[open] { margin-bottom: 18px; }
 .activity-scope details.activity-fix { border-top: 0; margin-top: 0; padding-top: 0; }
 summary { cursor: pointer; list-style: none; padding: 10px 0; font-weight: 500; color: var(--accent); }
 summary::-webkit-details-marker { display: none; }
@@ -132,7 +134,7 @@ aside, .banner { display: block; border-radius: var(--radius-sm); padding: 12px 
 .video-stage video { display: block; width: auto; height: auto; max-width: 100%; max-height: var(--stage-max-height); }
 .workspace.preview-only { grid-template-columns: minmax(0, 1fr); }
 .stage-col, .readout, .metric-value { min-width: 0; }
-.overlay, .frontal-layer, .guide-layer, .reference-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.overlay, .frontal-layer, .guide-layer, .words-layer, .reference-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .speed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 0; }
 .small-seg button { min-height: 30px; padding: 4px 14px; font-size: .85rem; }
 .scrub { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; margin: 12px 0 0; font-size: .9rem; }
@@ -203,11 +205,23 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cue-panel li { color: #fff; }
 .cue-ok { background: rgba(29,138,78,.88) !important; color: #fff !important; }
 .cue-muted { color: #f5f5f7 !important; font-weight: 500 !important; }
-/* Colour key sits under the video so the picture stays clear */
-.frontal-legend { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 8px 0 0; padding: 8px 12px; list-style: none; background: #1c1c1e; border-radius: var(--radius-sm); color: #d1d1d6; font-size: .8rem; line-height: 1.6; }
-.frontal-legend .swatch { display: inline-block; width: 18px; height: 0; border-top-width: 3px; margin-right: 6px; vertical-align: middle; }
-.guide-legend { margin-top: 4px; }
-.guide-legend .guide-note { color: #a1a1a6; }
+/* Colour key sits under the video so the picture stays clear: four meanings, line names on tap */
+.line-legend { margin: 8px 0 0; font-size: .85rem; color: var(--muted); }
+.line-legend > summary { padding: 6px 0; color: inherit; font-weight: 400; }
+/* Text switch beside the key, Beta note on its own row */
+.line-legend-row { display: grid; grid-template-columns: 1fr auto; align-items: start; gap: 0 12px; margin-top: 8px; }
+.line-legend-row > .switch { padding: 4px 0; }
+.line-legend-row > .line-legend { margin: 0; }
+.line-legend-row > p { grid-column: 1 / -1; margin: 2px 0 0; }
+@media (max-width: 600px) { .line-legend-row:has(> .line-legend[open]) { grid-template-columns: 1fr; } }
+.line-key { display: inline-flex; flex-wrap: wrap; gap: 4px 16px; }
+.line-key > span { display: inline-flex; align-items: center; gap: 6px; }
+.line-key i { width: 11px; height: 11px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
+.line-legend ul { list-style: none; margin: 2px 0 6px; padding: 0; display: grid; gap: 4px; }
+.line-legend li { display: flex; align-items: center; gap: 10px; }
+.line-legend p { margin: 4px 0; }
+.line-legend .swatch { flex: none; display: grid; align-items: center; width: 34px; height: 14px; padding: 0 5px; border-radius: 5px; background: #3a3a3c; }
+.line-legend .swatch i { border-top-width: 3px; }
 .frontal-note { font-size: .92rem; }
 
 /* Live camera */

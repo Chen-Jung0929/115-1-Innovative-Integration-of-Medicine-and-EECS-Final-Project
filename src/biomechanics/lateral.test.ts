@@ -120,23 +120,23 @@ describe('literature side checks (provisional, ADR-098)', () => {
   const val = (value: number): ScalarValue => ({ valid: true, value, invalidReasons: [] });
   const lat = (trunk: number, tibia: number, hipDepth = -1) => ({ side: 'left' as const, kneeForward: val(0), trunkLean: val(trunk), tibiaLean: val(tibia), hipDepth: val(hipDepth) });
   it('trunk leaning more than the shin at the bottom of the squat → one prompt; parallel or less → none', () => {
-    expect(CUE_POLICY.trunkTibiaMarginDeg).toBe(0);
-    expect(lateralCues(lat(35, 30), 95).map(c => c.text)).toEqual(['上身比小腿更往前倒（上身應與小腿大致平行）']);
-    expect(lateralCues(lat(35, 30, .1), 60).map(c => c.id)).toEqual(['trunk-tibia']); // hip below the knee = bottom
-    expect(lateralCues(lat(30, 30), 95)).toEqual([]);
+    expect(CUE_POLICY.trunkTibiaMarginDeg).toBe(10);
+    expect(lateralCues(lat(41, 30), 95).map(c => c.text)).toEqual(['上身比小腿更往前倒（上身應與小腿大致平行）']);
+    expect(lateralCues(lat(41, 30, .1), 60).map(c => c.id)).toEqual(['trunk-tibia']); // hip below the knee = bottom
+    expect(lateralCues(lat(40, 30), 95)).toEqual([]); // within 10° counts as parallel (ADR-157)
     expect(lateralCues(lat(20, 30), 95)).toEqual([]);
   });
   it('on the way down (knee 30–89°, hip above the knee) the trunk normally leans first: not judged', () => {
     expect(lateralCues(lat(18, 0), 70)).toEqual([]);
-    expect(lateralCues(lat(35, 30), 89)).toEqual([]);
-    expect(lateralCues(lat(35, 30), 90).map(c => c.id)).toEqual(['trunk-tibia']); // boundary: ≥ 90° counts as the bottom
-    expect(lateralCues(lat(35, 30), 10)).toEqual([]);
+    expect(lateralCues(lat(41, 30), 89)).toEqual([]);
+    expect(lateralCues(lat(41, 30), 90).map(c => c.id)).toEqual(['trunk-tibia']); // boundary: ≥ 90° counts as the bottom
+    expect(lateralCues(lat(41, 30), 10)).toEqual([]);
   });
   it('"leaning too far" covers it: only the stronger prompt is shown; with the weight-forward prompt they merge', () => {
     expect(lateralCues(lat(50, 30), 95).map(c => c.id)).toEqual(['trunk-forward', 'trunk-tibia']);
     expect(mergeSideCues(lateralCues(lat(50, 30), 95)).map(c => c.id)).toEqual(['trunk-forward']);
     const plumb: SidePlumb = { ear: val(.6), shoulder: val(.6), hip: val(0) };
-    const merged = mergeSideCues(lateralCues(lat(35, 30), 95, plumb));
+    const merged = mergeSideCues(lateralCues(lat(41, 30), 95, plumb));
     expect(merged.map(c => c.text)).toEqual(['上身比小腿更往前倒（肩膀也超過腳踝線很多）']);
     expect(merged[0]!.parts).toEqual(['side-trunk', 'side-plumb']);
   });

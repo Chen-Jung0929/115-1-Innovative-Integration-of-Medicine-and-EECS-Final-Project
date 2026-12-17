@@ -24,7 +24,25 @@ function hingeAxis(prox: THREE.Vector3, mid: THREE.Vector3, dist: THREE.Vector3,
 
 export interface Bones { group: THREE.Group; update(P: THREE.Vector3[]): void; /** Draw one side’s limbs see-through (occluded side in side-view clips), or none. */ fade(side: 'left' | 'right' | null): void }
 
-type BoneIndex = Record<string, { L: number; v: [number, number]; f: [number, number] }>;
+/** `head`: first triangle and triangle count of the skull and jaw inside the torso mesh, drawn as their own part. */
+type BoneIndex = Record<string, { L: number; v: [number, number]; f: [number, number]; head?: [number, number] }>;
+/** Where the skull sits on the top neck vertebra, in torso-mesh units (scaled with the torso). */
+const NECK = new THREE.Vector3(-0.008, 0.108, 0);
+/** The nose tip lies this far below the ear line when the head is level. */
+const NOSE_DROP = 12 * Math.PI / 180;
+/** The face points are noisy in depth: the skull turns at most this far from the trunk. */
+const MAX_HEAD_TURN = Math.PI / 3;
+
+/** Skull orientation from nose and ears, held within a believable range of the trunk; the trunk's own when they are missing. */
+export function headTurn(torso: THREE.Quaternion, nose?: THREE.Vector3 | null, earL?: THREE.Vector3 | null, earR?: THREE.Vector3 | null): THREE.Quaternion {
+  const out = torso.clone();
+  if (!nose || !earL || !earR) return out;
+  const right = earR.clone().sub(earL), fwd = nose.clone().sub(earL.clone().add(earR).multiplyScalar(0.5));
+  const up = new THREE.Vector3().crossVectors(right, fwd);
+  if (!(up.length() > 0.2 * right.length() * fwd.length())) return out;
+  const q = basis(up, right).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), NOSE_DROP));
+  return out.rotateTowards(q, MAX_HEAD_TURN);
+}
 function fetchAssets(baseUrl: string) {
   return Promise.all([
     fetch(`${baseUrl}bones.json`).then(r => { if (!r.ok) throw new Error('bones.json'); return r.json() as Promise<BoneIndex>; }),
@@ -52,16 +70,25 @@ function buildBones(scene: THREE.Scene, meta: BoneIndex, bin: ArrayBuffer): Bone
   for (const [name, m] of Object.entries(meta)) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(bin, m.v[0], m.v[1] * 3), 3));
-    g.setIndex(new THREE.BufferAttribute(new Uint32Array(bin, m.f[0], m.f[1] * 3), 1));
+    const faces = new Uint32Array(bin, m.f[0], m.f[1] * 3);
+    g.setIndex(new THREE.BufferAttribute(faces, 1));
     g.computeVertexNormals();
     const side = name.endsWith('_l') ? 0x9cc3f5 : name.endsWith('_r') ? 0xf5c09c : 0xece4d4;
     const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: side, roughness: 0.55 }));
     mesh.matrixAutoUpdate = false;
     group.add(mesh);
     seg[name] = { mesh, L: m.L };
+    if (m.head) {
+      // Draw the model's own skull once, as a part that can follow the face (a ball used to be drawn over it).
+      const from = m.head[0] * 3, to = from + m.head[1] * 3, skull = g.clone();
+      skull.setIndex(new THREE.BufferAttribute(faces.slice(from, to), 1));
+      const body = new Uint32Array(faces.length - (to - from)); body.set(faces.subarray(0, from)); body.set(faces.subarray(to), from);
+      g.setIndex(new THREE.BufferAttribute(body, 1));
+      skull.translate(-NECK.x, -NECK.y, -NECK.z);
+      const part = new THREE.Mesh(skull, mesh.material); part.matrixAutoUpdate = false;
+      group.add(part); seg.head = { mesh: part, L: 1 };
+    }
   }
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.1, 24, 16), new THREE.MeshStandardMaterial({ color: 0xece4d4, roughness: 0.55 }));
-  group.add(head);
   scene.add(group);
   const place = (name: string, pos: THREE.Vector3, q: THREE.Quaternion, s: number) => seg[name]?.mesh.matrix.compose(pos, q, new THREE.Vector3(s, s, s));
   const limb = (name: string, prox: THREE.Vector3, dist: THREE.Vector3, zRef: THREE.Vector3) => {
@@ -80,7 +107,8 @@ function buildBones(scene: THREE.Scene, meta: BoneIndex, bin: ArrayBuffer): Bone
     // MediaPipe hip points sit wider than the joint centres, so size the pelvis from thigh length.
     const thighScale = (p(24).distanceTo(p(26)) / (seg.femur_r?.L ?? 1) + p(23).distanceTo(p(25)) / (seg.femur_l?.L ?? 1)) / 2;
     place('pelvis', midHip, basis(up, right), thighScale);
-    limb('torso', midSh, midHip, shRight);
+    const trunk = limb('torso', midSh, midHip, shRight), trunkTurn = basis(midSh.clone().sub(midHip), shRight);
+    place('head', NECK.clone().multiplyScalar(trunk).applyQuaternion(trunkTurn).add(midSh), headTurn(trunkTurn, P[0], P[7], P[8]), trunk);
     for (const [s, hip, knee, ank, heel, toe, sh, el, wr] of [['r', 24, 26, 28, 30, 32, 12, 14, 16], ['l', 23, 25, 27, 29, 31, 11, 13, 15]] as const) {
       const legAxis = hingeAxis(p(hip), p(knee), p(ank), right);
       limb(`femur_${s}`, p(hip), p(knee), legAxis);
@@ -93,7 +121,6 @@ function buildBones(scene: THREE.Scene, meta: BoneIndex, bin: ArrayBuffer): Bone
       limb(`humerus_${s}`, p(sh), p(el), armAxis);
       limb(`forearm_${s}`, p(el), p(wr), armAxis);
     }
-    head.position.copy(midSh).add(new THREE.Vector3(0, 0.2, 0)).lerp(p(0), 0.5);
     // The landmarks already stand on y = 0 (ADR-093), but the foot meshes sit up to ~11 cm higher or lower than
     // the heel/toe landmarks; lift the whole group so the lowest foot-mesh point touches the floor.
     let low = Infinity;

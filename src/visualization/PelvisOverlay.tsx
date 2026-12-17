@@ -1,4 +1,6 @@
+import type { Word, WordBoard } from './OverlayWords';
 import { useEffect, useRef } from 'react';
+import { EST, overlayUnit } from './overlayStyle';
 import type { Sample } from '../domain/analysis';
 import { classifyView, LATERAL_INDICES, SIDE_PLUMB_INDICES, nearSide, type ViewKind } from '../biomechanics/lateral';
 import { FRONTAL_LANDMARKS as FL } from '../biomechanics/frontal';
@@ -7,8 +9,7 @@ import { fitWorldToImage, project } from '../biomechanics/pelvisProjection';
 import { predictStudentPoints, type PelvisStudentModel } from '../biomechanics/pelvisStudent';
 import type { PelvisWorld } from '../motion/pelvicTilt';
 
-export const PELVIS_COLOR = 'rgba(205,180,255,.9)';
-export const PELVIS_LEGEND = '骨盆前後連線（估計，看變化用）';
+export const PELVIS_COLOR = EST;
 /** Frontal view (ADR-140): only the two ASIS, joined, i.e. the pelvis line the PT group asked for (not the hip-joint line). */
 export const PELVIS_LEGEND_FRONTAL = '兩側 ASIS 連線（骨盆高低，估計）';
 
@@ -99,6 +100,18 @@ export function levelWithHips(sample: Sample, asisL: Point, asisR: Point, width:
 }
 
 /**
+ * The near arm is raised overhead (upper arm more than 120° from the trunk), so the shoulder covers the back of the
+ * neck and nobody can check the C7 estimate against the picture: C7 is left out (ADR-155). An arm held straight
+ * forward (about 90°) keeps it.
+ */
+function armHidesNeck(sample: Sample, near: 'left' | 'right', width: number, height: number): boolean {
+  const [s, e, h] = (near === 'left' ? [11, 13, 23] : [12, 14, 24]).map(i => sample.landmarks[i]);
+  if (!s || !e || !h || e.visibility < 0.5) return false;
+  const ax = (e.x - s.x) * width, ay = (e.y - s.y) * height, bx = (h.x - s.x) * width, by = (h.y - s.y) * height;
+  return ax * bx + ay * by < -0.5 * Math.hypot(ax, ay) * Math.hypot(bx, by);
+}
+
+/**
  * Near-side ASIS, PSIS (and C7 when the point model ran) in video pixels for one frame. Preferred: the team's point
  * model (ADR-107, trained on mocap markers, ≈2–3 cm off in validation). Fallback: the enhancer points projected with
  * a per-frame world → image fit (ADR-103), e.g. while the model file loads or for older sessions without z/world.
@@ -118,7 +131,7 @@ export function pelvisPointsForFrame(sample: Sample, pelvis: PelvisWorld | undef
   if (p) {
     const asis = near === 'left' ? p.ASIS_L : p.ASIS_R;
     const psis = near === 'left' ? p.PSIS_L : p.PSIS_R;
-    if (inFrame(asis) && inFrame(psis)) return { kind: 'side', asis, psis, c7: inFrame(p.C7) ? p.C7 : null, source: 'student' };
+    if (inFrame(asis) && inFrame(psis)) return { kind: 'side', asis, psis, c7: inFrame(p.C7) && !armHidesNeck(sample, near, width, height) ? p.C7 : null, source: 'student' };
   }
   if (!pelvis || classifyView(sample.landmarks, width, height) !== 'side') return null;
   const A = fitWorldToImage(sample.landmarks, width, height);
@@ -174,17 +187,18 @@ function drawMarkerPair(ctx: CanvasRenderingContext2D, a: Point, b: Point, c7: P
  * and, from the point model, C7. No number is shown or derived from these points (the pelvic tilt number stays the
  * enhancer's, ADR-101).
  */
-export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points: PelvisDrawing, width: number, height: number, mirrored = false) {
-  if (points.kind === 'frontal') { drawFrontal(ctx, sample, points, width, height, mirrored); return; }
+export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points: PelvisDrawing, width: number, height: number, mirrored = false, labels = true) {
+  if (points.kind === 'frontal') { drawFrontal(ctx, sample, points, width, height, mirrored, labels); return; }
   const near = nearSide(sample.landmarks);
   const display = (p: Point): Point => mirrored ? { x: width - p.x, y: p.y } : p;
   const asis = display(points.asis), psis = display(points.psis), c7 = points.c7 ? display(points.c7) : null;
   const unit = Math.max(2.5, width / 170);
   const leader = drawMarkerPair(ctx, asis, psis, c7, unit);
+  if (!labels) return;
   ctx.font = `600 ${Math.round(unit * 4.2)}px system-ui, sans-serif`; ctx.textBaseline = 'top';
-  // Label placement (ADR-105): keep clear of the side-view labels FrontalOverlay draws (700 weight, 5 units, middle
-  // baseline): trunk lean beside the hip–shoulder midpoint and knee-forward beside the knee, both on the side the person faces, shoulder-vs-line centred
-  // above the shoulder, 「腳尖線」 above the toe, baseline texts along the top edge; and of both pelvis circles.
+  // Label placement (ADR-105): keep clear of the side-view labels FrontalOverlay draws (600 weight, 5 units, middle
+  // baseline): trunk lean behind the hip–shoulder midpoint, knee-forward in front of the knee, shoulder-vs-line above the
+  // shoulder, baseline texts along the top edge; and of both pelvis circles.
   // Both labels are placed together: least overlap first, then closest to their own point, ASIS on the front side
   // and PSIS on the back side preferred, and never on top of each other. A short leader line marks a far label.
   const fontPx = Math.round(unit * 4.2);
@@ -193,18 +207,17 @@ export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points
   const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) + m - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) + m - Math.max(a.y, b.y));
   const busy: Box[] = [];
   const [S, H, K, Ank, E, T] = LATERAL_INDICES[near].map(i => { const q = sourcePoint(sample.landmarks, i, width, height); return typeof q === 'string' ? null : display(q); });
-  ctx.font = `700 ${Math.round(unit * 5)}px system-ui, sans-serif`;
+  ctx.font = `600 ${Math.round(unit * 5)}px system-ui, sans-serif`;
   const front = T && E ? (Math.sign(T.x - E.x) || 1) : 1; // same rule as FrontalOverlay's side labels
   const valueBox = (text: string, x: number, yMid: number, align: 'left' | 'right' | 'center' = 'left') => {
-    const w = ctx.measureText(text).width, h = unit * 6.5;
+    const w = ctx.measureText(text).width, h = unit * 7;
     const left = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
     busy.push({ x: left - unit, y: yMid - h / 2, w: w + unit * 2, h });
   };
-  if (H && S) valueBox('上身前傾 -00°', front > 0 ? Math.max(H.x, S.x) + unit * 4 : Math.min(H.x, S.x) - unit * 4, (H.y + S.y) / 2, front > 0 ? 'left' : 'right');
-  if (K) valueBox('膝超過腳尖 000%小腿長', K.x + front * unit * 5, K.y, front > 0 ? 'left' : 'right');
+  if (H && S) valueBox('上身前傾 -00°', front > 0 ? Math.min(H.x, S.x) - unit * 4 : Math.max(H.x, S.x) + unit * 4, (H.y + S.y) / 2, front > 0 ? 'right' : 'left'); // behind the trunk, as drawn
+  if (K) valueBox('膝超過腳尖 000%', K.x + front * unit * 5, K.y, front > 0 ? 'left' : 'right');
   // Same spot as FrontalOverlay: run toward the front when C7 is drawn (`shoulderLabelForward`, ADR-107).
-  if (S) { if (c7) { const w = ctx.measureText('肩在線前 000%小腿長').width; valueBox('肩在線前 000%小腿長', front > 0 ? Math.min(S.x + unit * 4, width - w - unit) : Math.max(S.x - unit * 4, w + unit), S.y - unit * 7, front > 0 ? 'left' : 'right'); } else valueBox('肩在線前 000%小腿長', S.x, S.y - unit * 7, 'center'); }
-  if (T) valueBox('腳尖線', T.x + unit * 3, T.y - unit * 6);
+  if (S) { if (c7) { const w = ctx.measureText('肩在線前 000%').width; valueBox('肩在線前 000%', front > 0 ? Math.min(S.x + unit * 4, width - w - unit) : Math.max(S.x - unit * 4, w + unit), S.y - unit * 7, front > 0 ? 'left' : 'right'); } else valueBox('肩在線前 000%', S.x, S.y - unit * 7, 'center'); }
   const earQ = sourcePoint(sample.landmarks, SIDE_PLUMB_INDICES[near].ear, width, height), ear = typeof earQ === 'string' ? null : display(earQ);
   for (const d of [S, H, K, Ank, ear]) if (d) busy.push({ x: d.x - unit * 2.5, y: d.y - unit * 2.5, w: unit * 5, h: unit * 5 }); // joint dots
   busy.push({ x: 0, y: 0, w: width, h: unit * 10 }); // 基準線（腳踝）／舊位置 texts near the top edge
@@ -238,14 +251,14 @@ export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points
   if (!best) return;
   const draw = (s: string, b: Box, p: Point) => {
     leader(p, Math.max(b.x, Math.min(b.x + b.w, p.x)), Math.max(b.y, Math.min(b.y + b.h, p.y)));
-    ctx.textAlign = 'left'; ctx.lineWidth = unit * 1.2; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(s, b.x, b.y);
-    ctx.fillStyle = PELVIS_COLOR; ctx.fillText(s, b.x, b.y);
+    ctx.textAlign = 'left'; ctx.lineWidth = unit * 1.2; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(s, b.x, b.y);
+    ctx.fillStyle = '#fff'; ctx.fillText(s, b.x, b.y);
   };
   draw('PSIS（估計）', best.p, psis); draw('ASIS（估計）', best.a, asis);
   if (c7) {
     // C7 (ADR-107): placed after the pelvis labels, same rules, preferring the back side. The white shoulder and ear
     // dots are already in `busy`; a label that is nearer to either of those dots than to C7 costs extra, so
-    // 「C7（估計）」 is never read as naming the shoulder or the ear.
+    // 「C7」 is never read as naming the shoulder or the ear.
     busy.push(best.a, best.p);
     const others = [S, ear].filter((d): d is Point => !!d);
     let cb: Box | null = null, cc = Infinity;
@@ -258,27 +271,39 @@ export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points
   }
 }
 
-export function PelvisOverlay({ sample, points, width, height, mirrored = false }: { sample: Sample; points: PelvisDrawing; width: number; height: number; mirrored?: boolean }) {
+export function PelvisOverlay({ sample, points, width, height, board, mirrored = false, names = false }: { sample: Sample; points: PelvisDrawing; width: number; height: number; board: WordBoard; mirrored?: boolean; /** Write ASIS, PSIS and C7 beside the marks. */ names?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d'); if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
-    drawPelvis(ctx, sample, points, width, height, mirrored);
-  }, [sample, points, width, height, mirrored]);
+    // On screen the words go through the shared word layer; a saved recording has none (and no colour key), so there
+    // drawPelvis writes 「（估計）」 labels itself.
+    drawPelvis(ctx, sample, points, width, height, mirrored, false);
+    const unit = overlayUnit(width), flip = (p: Point): Point => mirrored ? { x: width - p.x, y: p.y } : p;
+    const marks: [string, Point][] = points.kind === 'frontal' ? [['ASIS', points.asisLeft], ['ASIS', points.asisRight]] : [['ASIS', points.asis], ['PSIS', points.psis], ...(points.c7 ? [['C7', points.c7] as [string, Point]] : [])];
+    const at = marks.map(([name, p]) => ({ name, p: flip(p) })), mid = (at[0]!.p.x + at[1]!.p.x) / 2, forward = Math.sign(at[0]!.p.x - at[1]!.p.x) || 1;
+    const words = !names ? [] : at.map(({ name, p }): Word => {
+      const right = name === 'C7' ? forward < 0 : p.x >= mid;
+      return { text: name, at: { x: p.x + (right ? 5 : -5) * unit, y: p.y }, align: right ? 'left' : 'right', level: 'name', point: true };
+    });
+    board.set('pelvis', { words, marks: at.map(m => m.p) });
+    return () => { board.delete('pelvis'); };
+  }, [sample, points, width, height, board, mirrored, names]);
   return <canvas ref={ref} width={width} height={height} className="reference-layer pelvis-layer" data-model-source={points.source} aria-label={points.kind === 'frontal' ? PELVIS_LEGEND_FRONTAL : '估計的骨盆前後連線及標記點'} />;
 }
 
 /**
  * Frontal clip (ADR-140): the left and right ASIS, the dashed line between them and one 「ASIS（估計）」 label beside each
  * point, on its outer side. PSIS and C7 are on the back and are not drawn from the front. The labels keep clear of the
- * joint dots, the hip-joint line and the 「肩線」/「髖關節連線」/「腳尖線」/「基準線」 texts FrontalOverlay draws.
+ * joint dots, the hip-joint line and the 「基準線」 text FrontalOverlay draws.
  */
-function drawFrontal(ctx: CanvasRenderingContext2D, sample: Sample, points: Extract<PelvisDrawing, { kind: 'frontal' }>, width: number, height: number, mirrored: boolean) {
+function drawFrontal(ctx: CanvasRenderingContext2D, sample: Sample, points: Extract<PelvisDrawing, { kind: 'frontal' }>, width: number, height: number, mirrored: boolean, labels: boolean) {
   const display = (p: Point): Point => mirrored ? { x: width - p.x, y: p.y } : p;
   const at = (i: number) => { const q = sourcePoint(sample.landmarks, i, width, height); return typeof q === 'string' ? null : display(q); };
   const a = display(points.asisLeft), b = display(points.asisRight);
   const unit = Math.max(2.5, width / 170);
   const leader = drawMarkerPair(ctx, a, b, null, unit);
+  if (!labels) return;
 
   type Box = { x: number; y: number; w: number; h: number };
   const m = unit;
@@ -287,20 +312,15 @@ function drawFrontal(ctx: CanvasRenderingContext2D, sample: Sample, points: Extr
   const dotBox = (d: Point | null, r = unit * 2.5) => { if (d) busy.push({ x: d.x - r, y: d.y - r, w: r * 2, h: r * 2 }); };
   for (const i of [FL.leftShoulder, FL.rightShoulder, FL.leftHip, FL.rightHip, FL.leftKnee, FL.rightKnee, FL.leftHeel, FL.rightHeel, FL.leftToe, FL.rightToe, FL.leftEar, FL.rightEar, FL.nose]) dotBox(at(i));
   for (const c of [a, b]) dotBox(c, unit * 3.4);
-  // FrontalOverlay's horizontal lines run 1.6× the joint spacing, centred, with a 700-weight 5-unit label on the right end.
-  ctx.font = `700 ${Math.round(unit * 5)}px system-ui, sans-serif`;
-  const lineBand = (l: Point | null, r: Point | null, text: string) => {
+  // FrontalOverlay's horizontal lines run 1.6× the joint spacing, centred.
+  ctx.font = `600 ${Math.round(unit * 5)}px system-ui, sans-serif`;
+  const lineBand = (l: Point | null, r: Point | null) => {
     if (!l || !r) return;
     const cx = (l.x + r.x) / 2, cy = (l.y + r.y) / 2, half = Math.hypot(l.x - r.x, l.y - r.y) / 2 * 1.6, dy = Math.abs(l.y - r.y) * 0.8 + unit * 1.5;
     busy.push({ x: cx - half, y: cy - dy, w: half * 2, h: dy * 2 });
-    const w = ctx.measureText(text).width, h = unit * 6.5;
-    busy.push({ x: cx + half + unit * 3, y: cy - h / 2, w: w + unit * 2, h });
-    if (mirrored) busy.push({ x: cx - half - unit * 5 - w, y: cy - h / 2, w: w + unit * 2, h }); // side unknown after mirroring
   };
-  lineBand(at(FL.leftShoulder), at(FL.rightShoulder), '肩線');
-  lineBand(at(FL.leftHip), at(FL.rightHip), '髖關節連線');
-  const lt = at(FL.leftToe), rt = at(FL.rightToe), lk = at(FL.leftKnee), rk = at(FL.rightKnee);
-  if (lt && rt && lk && rk) { const w = ctx.measureText('腳尖線').width, h = unit * 6.5; busy.push({ x: Math.max(lt.x, rt.x) + unit * 2, y: (Math.min(lk.y, rk.y) + Math.max(lt.y, rt.y)) / 2 - h / 2, w: w + unit * 2, h }); }
+  lineBand(at(FL.leftShoulder), at(FL.rightShoulder));
+  lineBand(at(FL.leftHip), at(FL.rightHip));
 
   const fontPx = Math.round(unit * 4.2);
   ctx.font = `600 ${fontPx}px system-ui, sans-serif`; ctx.textBaseline = 'top';
@@ -353,8 +373,8 @@ function drawFrontal(ctx: CanvasRenderingContext2D, sample: Sample, points: Extr
   if (!best) return;
   const draw = (box: Box, p: Point) => {
     leader(p, Math.max(box.x, Math.min(box.x + box.w, p.x)), Math.max(box.y, Math.min(box.y + box.h, p.y)));
-    ctx.textAlign = 'left'; ctx.lineWidth = unit * 1.2; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(text, box.x, box.y);
-    ctx.fillStyle = PELVIS_COLOR; ctx.fillText(text, box.x, box.y);
+    ctx.textAlign = 'left'; ctx.lineWidth = unit * 1.2; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(text, box.x, box.y);
+    ctx.fillStyle = '#fff'; ctx.fillText(text, box.x, box.y);
   };
   draw(best.l, lp); draw(best.r, rp);
 }

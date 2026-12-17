@@ -42,8 +42,10 @@ import { frontalTimeline, occludedSide, type BaselineSource, type ViewChoice } f
 import { defaultChartMetric, flexionSource } from '../motion/primaryAngle';
 import { cardAlt, cardValue, HIP_NOTE, KNEE_NOTE, signedDeg, SOURCE_SUFFIX, ViewSourceNote } from './flexionDisplay';
 import { flexion3D } from '../biomechanics/lift3d';
-import { FrontalOverlay, FrontalCuePanel, FrontalLegend, linesDrawn } from '../visualization/FrontalOverlay';
-import { GuideLegend, GuideOverlay } from '../visualization/GuideOverlay';
+import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
+import { FrontalOverlay, FrontalCuePanel, linesDrawn } from '../visualization/FrontalOverlay';
+import { GuideOverlay, heldGuides } from '../visualization/GuideOverlay';
+import { LineLegend } from '../visualization/LineLegend';
 import { CUE_POLICY } from '../motion/frontalCues';
 import { createLiveKeep, LivePanel } from './LivePanel';
 import { FullPreload, PreparationHelp } from './FullPreload';
@@ -121,6 +123,8 @@ export function App() {
   const [frontalView,setFrontalView]=useState(true);
   /** Extra therapist reference lines (尚未驗證): hand–foot, trunk vs shank, knee in/out, centre of mass. */
   const [moreGuides,setMoreGuides]=useState(true);
+  const [lineNames,setLineNames]=useState(false);
+  const [wordBoard]=useState<WordBoard>(()=>new Map());
   const squatChecks = activity === 'squat';
   const showSquatLines = squatChecks && frontalView;
   const visibleChartMetric = squatChecks || chartMetric === 'knee3d' ? chartMetric : 'knee';
@@ -277,6 +281,11 @@ export function App() {
   const pose3d = poses3d && session && sample ? (held ? poseAt(session.samples, poses3d, timeMs, held, smoothMaxGapMs(hz)) : poses3d.get(sample.sampleIndex)) : undefined;
   const frontal = useMemo(() => session && info ? frontalTimeline(session.samples, info.width, info.height, baselineSource, obliqueRef, viewChoice, angleModelVariant(session.metadata.model) !== 'heavy') : [], [session, info, baselineSource, obliqueRef, viewChoice]);
   const frontalFrame = sample ? frontal.find(f => f.sampleIndex === sample.sampleIndex) : undefined;
+  const guideHold = useMemo(() => {
+    if (!moreGuides || !session || !info) return null;
+    const frames = new Map(frontal.map(f => [f.sampleIndex, f]));
+    return heldGuides(session.samples.flatMap(s => { const frame = frames.get(s.sampleIndex); return frame ? [{ sample: sampleWithFootHold(s, frame.footHold) ?? s, frame }] : []; }), info.width, info.height);
+  }, [moreGuides, session, info, frontal]);
   // ADR-152: side view, held near-foot points for drawing only (numbers other than knee-past-toe use the raw sample).
   const drawnFeet = sampleWithFootHold(drawn, frontalFrame?.footHold);
   /** ADR-113: whole-clip view decides whether the big knee/hip number is 2D (side) or the 3D skeleton (frontal/oblique). */
@@ -476,17 +485,20 @@ export function App() {
               }}
               onError={() => { if (info) { setError(`影片播放解碼失敗：${DECODE_HELP}`); setSession(null); } }} />
             <Overlay sample={drawnFeet} width={sourceWidth} height={sourceHeight} side={side} diagnostic={workspace?.diagnostic ?? false} muted={showReferenceLines} />
-            {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} shoulderLabelForward={!!pelvisDrawing?.c7} />}
-            {showReferenceLines && useSquatOverlay && moreGuides && <GuideOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} />}
+            {/* Beta guides sit under the check lines, so no guide line crosses a value on the picture. */}
+            {showReferenceLines && useSquatOverlay && moreGuides && <GuideOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} held={sample && guideHold?.get(sample.sampleIndex)} />}
+            {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
             {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} width={sourceWidth} height={sourceHeight} />}
-            {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} />}
+            {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
+            {showReferenceLines && <OverlayWords board={wordBoard} width={sourceWidth} height={sourceHeight} />}
             {workspace?.overlay}
           </div>}
         </VideoReview>
         {showSquatLines && session && !selecting && !playbackStatus?.warning && <FrontalCuePanel {...cue} />}
-        {showSquatLines && session && !selecting && linesDrawn(frontalFrame) && <FrontalLegend view={frontalFrame?.view} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />}
-        {showSquatLines && moreGuides && session && !selecting && linesDrawn(frontalFrame) && (frontalFrame?.view === 'side' || !frontalFrame?.approximate) && <GuideLegend view={frontalFrame?.view} />}
-        {pelvisDrawing && <p className="small muted">紫線 · {pelvisDrawing.source === 'student' ? '團隊模型估計骨盆位置' : '備用骨盆估計'}</p>}
+        {showReferenceLines && useSquatOverlay
+          ? <LineLegend names={lineNames} onNames={setLineNames} view={frontalFrame?.view} guides={moreGuides && (frontalFrame?.view === 'side' || !frontalFrame?.approximate)} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />
+          : pelvisDrawing && <LineLegend names={lineNames} onNames={setLineNames} view={pelvisDrawing.kind} checks={false} pelvis={pelvisDrawing.kind} />}
+        {pelvisDrawing?.source === 'enhancer' && <p className="small muted">目前使用備用的骨盆估計。</p>}
         {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">無穩定站姿，基準線採用最直立的幾格。</p>}
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>
         {session && <p className="muted small">{reviewTimeText(timeMs, sample, !!held, playbackEstimated)}</p>}
@@ -561,7 +573,7 @@ export function App() {
       {(!info || showTeamMarkers) && <p>紫色骨盆線與 C7、ASIS、PSIS 是模型估計位置，供深蹲與坐到站觀察；正面或斜前方拍時只標兩側 ASIS。骨盆前傾只看相對站姿的變化。</p>}
       {squatChecks && <>
         <h3>深蹲姿勢與角度</h3>
-        <p>請先站穩約 1 秒。正面紅線是站姿中線，側面紅線通過近側腳踝。淡色虛線代表基準已移動，請重新站穩。斜角的姿勢提示僅供參考。</p>
+        <p>請先站穩約 1 秒。畫面上白色是身體，藍色是參考線，紫色是估計位置，紅色是要注意的地方。正面的藍色基準線是站姿中線，側面的通過近側腳踝。淡色虛線代表基準已移動，請重新站穩。斜角的姿勢提示僅供參考。</p>
         <p>側面以畫面 2D 為主。其他視角優先顯示團隊模型估計的站姿變化。無法建立站姿基準時，正面與斜角改用 3D 骨架估計，缺少 3D 資料時使用 2D。</p>
         <p>團隊依 Full 或 Heavy 選用對應的角度模型。模型以實驗室 9 人的深蹲資料驗證，日常手機拍攝仍待確認。不同來源的角度不宜直接相減。提示依據 2D，門檻仍待治療師確認。</p>
       </>}
