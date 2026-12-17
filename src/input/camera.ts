@@ -1,5 +1,12 @@
+import { waitForStartup } from './startup';
+
 /** Live camera input adapter. Only obtains frames; pose, angles and QC stay in shared core modules. */
 export type Facing = 'user' | 'environment';
+
+const GRANT_MS = 30_000;
+const DEVICE_LIST_MS = 1_200;
+const PREVIEW_MS = 5_000;
+const REOPEN_PAUSES_MS = [250, 1000] as const;
 
 export function cameraConstraints(facing: Facing, deviceId?: string): MediaStreamConstraints {
   // Ideal values only: the browser may pick a lower resolution/frame rate that the device supports.
@@ -46,18 +53,22 @@ export function trackFacing(stream: MediaStream): Facing | null {
   return track ? facingFromLabel(track.label) : null;
 }
 
+function acquire(facing: Facing, signal: AbortSignal, deviceId?: string) {
+  signal.throwIfAborted();
+  return waitForStartup(navigator.mediaDevices.getUserMedia(cameraConstraints(facing, deviceId)), signal,
+    GRANT_MS, new Error('等待鏡頭授權或裝置回應逾時，請確認瀏覽器權限後重新開啟。'),
+    late => stopCamera(late, null));
+}
+
 /** Opens the requested direction; if the browser returned the other direction, retries with an explicit camera. */
 async function requestStream(facing: Facing, signal: AbortSignal): Promise<MediaStream> {
-  signal.throwIfAborted();
-  const first = await navigator.mediaDevices.getUserMedia(cameraConstraints(facing));
+  const first = await acquire(facing, signal);
   if (signal.aborted) return first; // openCamera releases a grant that arrived after cancellation.
   const got = trackFacing(first);
   if (got === facing) return first;
-  const discard = () => stopCamera(first, null);
-  signal.addEventListener('abort', discard, { once: true });
-  const cameras = await listCameras().catch(() => []);
-  signal.removeEventListener('abort', discard);
-  signal.throwIfAborted();
+  // A device list is an optional hint. It must not block an already granted stream.
+  const cameras = await waitForStartup(listCameras(), signal, DEVICE_LIST_MS, new Error('鏡頭清單逾時')).catch(() => []);
+  if (signal.aborted) return first;
   if (cameras.length < 2) return first; // Only one camera (most laptops): use it whatever its direction.
   const currentId = first.getVideoTracks()[0]?.getSettings?.().deviceId;
   // Direction unknown and labels unknown: keep the browser's choice rather than guess.
@@ -65,8 +76,12 @@ async function requestStream(facing: Facing, signal: AbortSignal): Promise<Media
   const pick = pickCamera(cameras, facing, currentId);
   if (!pick || pick.deviceId === currentId) return first;
   first.getTracks().forEach(track => track.stop()); // Many tablets cannot open two cameras at once.
-  try { return await navigator.mediaDevices.getUserMedia(cameraConstraints(facing, pick.deviceId)); }
-  catch { signal.throwIfAborted(); return navigator.mediaDevices.getUserMedia(cameraConstraints(facing)); }
+  try { return await acquire(facing, signal, pick.deviceId); }
+  catch (error) {
+    // Only fall back when the chosen device disappeared or no longer matches.
+    if (!(error instanceof Error) || !['NotFoundError', 'OverconstrainedError'].includes(error.name)) throw error;
+    return acquire(facing, signal);
+  }
 }
 
 /** Returns a Traditional Chinese reason when this page cannot use a camera, otherwise null. */
@@ -82,7 +97,8 @@ export function cameraErrorMessage(error: unknown): string {
   switch (name) {
     case 'NotAllowedError': case 'SecurityError': return '鏡頭權限被拒絕。請在瀏覽器網址列旁的權限設定允許使用鏡頭，再按一次開啟鏡頭。';
     case 'NotFoundError': case 'OverconstrainedError': return '找不到可用的鏡頭。請確認裝置有鏡頭，或改選另一個鏡頭方向。';
-    case 'NotReadableError': case 'AbortError': return '鏡頭可能正被其他程式（例如視訊會議）使用，請關閉後再試。';
+    case 'NotReadableError': return '鏡頭可能正被其他程式（例如視訊會議）使用，請關閉後再試。';
+    case 'AbortError': return '瀏覽器中斷了鏡頭啟動，請重新開啟鏡頭。';
     default: return `無法開啟鏡頭：${error instanceof Error ? error.message : String(error)}`;
   }
 }
@@ -90,7 +106,39 @@ export function cameraErrorMessage(error: unknown): string {
 /** Smallest frame side the tracker accepts (see checkedRoi). */
 const MIN_FRAME_PX = 32;
 
-export async function openCamera(video: HTMLVideoElement, facing: Facing, signal: AbortSignal): Promise<MediaStream> {
+class PreviewTimeout extends Error {}
+
+// A playing preview can still have no frame callbacks, a frozen media clock
+// or a 2 × 2 placeholder. Verify the same clock that live sampling uses
+// before starting either recorder. Do not feed these probes into inference.
+async function startPreview(video: HTMLVideoElement, stream: MediaStream, signal: AbortSignal) {
+  let closed = false, pending: number | null = null;
+  try {
+    const ready = video.play().then(() => {
+      if (closed || signal.aborted) return;
+      return new Promise<void>(resolve => {
+        let first: number | null = null;
+        const check: VideoFrameRequestCallback = (_, { mediaTime }) => {
+          pending = null;
+          if (closed || signal.aborted || video.srcObject !== stream) return;
+          if (video.readyState >= 2 && video.videoWidth >= MIN_FRAME_PX &&
+              video.videoHeight >= MIN_FRAME_PX && Number.isFinite(mediaTime)) {
+            first ??= mediaTime;
+            if (mediaTime > first) { resolve(); return; }
+          }
+          pending = video.requestVideoFrameCallback(check);
+        };
+        pending = video.requestVideoFrameCallback(check);
+      });
+    });
+    await waitForStartup(ready, signal, PREVIEW_MS, new PreviewTimeout('鏡頭沒有回傳畫面，請重試。'));
+  } finally {
+    closed = true;
+    if (pending !== null) video.cancelVideoFrameCallback(pending);
+  }
+}
+
+async function openOnce(video: HTMLVideoElement, facing: Facing, signal: AbortSignal): Promise<MediaStream> {
   const stream = await requestStream(facing, signal);
   // Late grants and play errors must never detach a newer attempt from the same video.
   let released = false;
@@ -103,31 +151,41 @@ export async function openCamera(video: HTMLVideoElement, facing: Facing, signal
   try {
     signal.throwIfAborted();
     video.muted = true; video.playsInline = true; video.srcObject = stream;
-    await video.play();
-    signal.throwIfAborted();
-    // Some cameras (and Chrome's fake device) first report a placeholder size such as 2 x 2 and
-    // only resize once the first real frame arrives; wait for a usable size before tracking starts.
-    const usable = () => video.videoWidth >= MIN_FRAME_PX && video.videoHeight >= MIN_FRAME_PX;
-    if (!usable()) {
-      await new Promise<void>((resolve, reject) => {
-        const cleanup = () => {
-          clearTimeout(timer);
-          video.removeEventListener('loadeddata', loaded);
-          video.removeEventListener('resize', loaded);
-          signal.removeEventListener('abort', abort);
-        };
-        const loaded = () => { if (usable()) { cleanup(); resolve(); } };
-        const abort = () => { cleanup(); reject(signal.reason); };
-        const timer = setTimeout(() => { cleanup(); reject(new Error('鏡頭沒有回傳畫面，請重試。')); }, 5000);
-        video.addEventListener('loadeddata', loaded);
-        video.addEventListener('resize', loaded);
-        signal.addEventListener('abort', abort, { once: true });
-      });
-    }
+    await startPreview(video, stream, signal);
     signal.throwIfAborted();
     return stream;
   } catch (e) { release(); throw e; }
   finally { signal.removeEventListener('abort', release); }
+}
+
+function pauseBeforeRetry(ms: number, signal: AbortSignal) {
+  signal.throwIfAborted();
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel);
+      resolve();
+    }, ms);
+    function cancel() { clearTimeout(timer); reject(signal.reason); }
+    signal.addEventListener('abort', cancel, { once:true });
+  });
+}
+
+export async function openCamera(video: HTMLVideoElement, facing: Facing, signal: AbortSignal,
+  onRetry?: (attempt: number) => void): Promise<MediaStream> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await openOnce(video, facing, signal); }
+    catch (error) {
+      signal.throwIfAborted();
+      // Drivers may still be releasing the previous take. Allow a longer
+      // second pause only for transient device errors, never for permissions.
+      const busy = (error instanceof Error || error instanceof DOMException) &&
+        ['NotReadableError', 'AbortError'].includes(error.name);
+      const pause = REOPEN_PAUSES_MS[attempt];
+      if (pause === undefined || !(busy || (attempt === 0 && error instanceof PreviewTimeout))) throw error;
+      onRetry?.(attempt + 1);
+      await pauseBeforeRetry(pause, signal);
+    }
+  }
 }
 
 /** The device id of the camera a stream came from ('' when the browser does not say). */

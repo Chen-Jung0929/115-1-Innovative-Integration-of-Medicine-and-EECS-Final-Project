@@ -48,6 +48,24 @@ export function startRecorder(stream: MediaStream, videoBitsPerSecond = 1_200_00
   };
 }
 
+/** The overlay owns a separate stream. Stopping MediaRecorder alone leaves
+ * its capture track live. The raw recorder only borrows the camera stream. */
+export function startCanvasRecorder(canvas: HTMLCanvasElement): SegmentRecorder | null {
+  let stream: MediaStream;
+  try { stream = canvas.captureStream(30); }
+  catch { return null; } // The optional copy must not take down the preview or raw recording.
+  const release = () => stream.getTracks().forEach(track => track.stop());
+  const recorder = startRecorder(stream, 1_000_000);
+  if (!recorder) { release(); return null; }
+  return {
+    stop() {
+      // Stop the encoder first. Its final data event may arrive asynchronously.
+      try { return recorder.stop(); }
+      finally { release(); }
+    },
+  };
+}
+
 export function downloadBlob(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
