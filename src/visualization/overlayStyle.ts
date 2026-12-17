@@ -37,7 +37,7 @@ function pill(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h:
 }
 
 /**
- * A word on the video, styled by what it is (ADR-163). Its colour is the colour of the line or mark it names, so the eye
+ * A word on the video, styled by what it is (ADR-165). Its colour is the colour of the line or mark it names, so the eye
  * pairs them without hunting:
  * - alert: white on a red plate (past a limit; the only filled plate, so it is seen first);
  * - note: text in the line's colour on a dark plate with a border of the same colour (worth a look, Beta);

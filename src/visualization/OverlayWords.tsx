@@ -16,9 +16,9 @@ export interface Word {
   /** Names one small mark (ASIS, PSIS, C7): chooses before the names of lines, which can be named anywhere along them. */
   point?: boolean;
   /** For a word about a slanted line: screen x change per pixel down along that line. Moving the word up or down slides it
-   * along the line too, so it stays beside the line instead of drifting away from it (ADR-163). */
+   * along the line too, so it stays beside the line instead of drifting away from it (ADR-165). */
   slope?: number;
-  /** Colour of the line or mark the word is about (white, blue, purple; ADR-163). An alert is always on red. */
+  /** Colour of the line or mark the word is about (white, blue, purple; ADR-165). An alert is always on red. */
   color?: string;
 }
 /** What one line layer puts on the board: its words, and the marks words should keep clear of. */
@@ -34,7 +34,7 @@ const shared = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - 
 const NAME_REACH = 3;
 
 /**
- * Most important first; each word takes the free spot closest to where it wants to be (ADR-163: only a few steps away,
+ * Most important first; each word takes the free spot closest to where it wants to be (ADR-165: only a few steps away,
  * so a word stays next to its line). A name with no free spot nearby is left out; a moved word gets a leader line.
  */
 export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string) => number, width: number, height: number, unit: number): PlacedWord[] {

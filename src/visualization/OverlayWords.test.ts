@@ -26,13 +26,13 @@ describe('words on the video', () => {
     const out = place([...Array.from({ length: 60 }, (_, i) => word(`線${i}`, 200, 300, 'name')), word('左膝往內', 200, 300, 'alert')]);
     expect(out.length).toBeLessThan(61); expect(out.some(p => p.word.text === '左膝往內')).toBe(true);
   });
-  it('keeps every word near its part: a name with no free spot close by is left out, a moved word gets a leader (ADR-163)', () => {
+  it('keeps every word near its part: a name with no free spot close by is left out, a moved word gets a leader (ADR-165)', () => {
     const out = place([word('上身前傾 46°', 200, 300, 'alert'), word('左膝往內', 200, 300, 'alert'), word('右膝往內', 200, 300, 'alert'), word('上身側傾', 200, 300, 'alert'), word('兩肩不平', 200, 300, 'alert')], [word('垂直線', 200, 300, 'name')]);
     const name = out.find(p => p.word.text === '垂直線');
     expect(name).toBeDefined(); expect(Math.abs(name!.y + name!.h / 2 - 300)).toBeLessThan(U * 7 * 3 + U * 7);
     out.filter(p => Math.hypot(Math.max(p.x - 200, 0, 200 - p.x - p.w), Math.max(p.y - 300, 0, 300 - p.y - p.h)) > U * 4).forEach(p => expect(p.leader, p.word.text).toBe(true));
   });
-  it('a word on a slanted line slides along the line when its spot is taken (ADR-163)', () => {
+  it('a word on a slanted line slides along the line when its spot is taken (ADR-165)', () => {
     const blocker = word('上身側傾', 200, 300, 'alert', 'center'), lean: Word = { ...word('上身前傾 49°', 200, 300, 'alert', 'center'), slope: 1 };
     const p = place([blocker], [lean]).find(q => q.word.text === '上身前傾 49°')!;
     const dy = p.y + p.h / 2 - 300, dx = p.x + p.w / 2 - 200;
