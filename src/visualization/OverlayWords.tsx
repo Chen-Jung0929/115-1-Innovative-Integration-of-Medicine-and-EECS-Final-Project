@@ -56,7 +56,7 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
     if (!best || (best.hit > 0 && word.level === 'name')) continue;
     const b = best.box, far = Math.hypot(Math.max(b.x - x, 0, x - b.x - w), Math.max(b.y - y, 0, y - b.y - h));
     if (word.level === 'name' && far > h * NAME_REACH) continue;
-    placed.push({ ...b, word, leader: far > unit * 2.5 });
+    placed.push({ ...b, word, leader: far > unit * 4 });
   }
   return placed;
 }
