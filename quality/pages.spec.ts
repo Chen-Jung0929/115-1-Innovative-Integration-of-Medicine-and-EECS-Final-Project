@@ -430,7 +430,7 @@ for (const { activity, label, pose } of [
       await expect(posture).toHaveCount(0);
       await expect(lines).toHaveCount(0);
       await expect(stage.locator('.frontal-layer')).toHaveCount(0);
-      await expect(page.locator('.cue-panel, .cue-ok, .frontal-legend')).toHaveCount(0);
+      await expect(page.locator('.cue-panel, .cue-ok, .line-legend')).toHaveCount(0);
       await expect(chart.locator('option')).toHaveText(['膝彎曲', '膝彎曲（3D 骨架，試驗）']);
       await expect(chart).toHaveValue('knee');
     };
