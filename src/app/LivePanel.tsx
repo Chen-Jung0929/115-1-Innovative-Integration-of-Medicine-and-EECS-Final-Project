@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSPro
 import type { Role } from '../compare/alignment';
 import { availableForComparison, type VideoSources } from '../compare/useVideoSources';
 import { MAX_DURATION_SECONDS, type Sample, type Session } from '../domain/analysis';
-import { canRecord, downloadBlob, pickRecorderMime, recordingFile, recordingFilename, startRecorder, type SegmentRecorder } from '../input/recorder';
+import { canRecord, downloadBlob, pickRecorderMime, recordingFile, recordingFilename, startCanvasRecorder, startRecorder, type SegmentRecorder } from '../input/recorder';
+import { waitForStartup } from '../input/startup';
 import { FEET_HINT } from '../biomechanics/feet';
 import { createStallMonitor, recordingFormat, stallAdvice, STALL_THRESHOLD_MS, type RecordingHealth } from '../input/recordingHealth';
 import { cameraErrorMessage, cameraUnavailableReason, listCameras, openCamera, stopCamera, streamDeviceId, type Facing } from '../input/camera';
@@ -173,7 +174,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const analyzer = useRef<Analyzer | null>(null);
   const runInfo = useRef<Omit<LiveRunInfo, 'startedAt'> | null>(null);
   const segmentStart = useRef(0);
-  const frameId = useRef(0);
+  const frameId = useRef<number | null>(null);
   const lastSampleMs = useRef<number | null>(null);
   const frameClock = useRef<ReturnType<typeof createStallMonitor> | null>(null);
   const watchdog = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -278,8 +279,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     frameClock.current = null;
     setFrameStalled(false); setReconnected(false);
     const v = video.current;
-    if (v && frameId.current) v.cancelVideoFrameCallback(frameId.current);
-    frameId.current = 0;
+    if (v && frameId.current !== null) v.cancelVideoFrameCallback(frameId.current);
+    frameId.current = null;
     stopCamera(stream.current, v); stream.current = null;
     engine.current?.close(); engine.current = null;
   }
@@ -318,7 +319,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       if (annotate && 'captureStream' in c) {
         composite.current = { canvas: c, annotate };
         drawComposite();
-        skel = startRecorder(c.captureStream(30), 1_000_000);
+        skel = startCanvasRecorder(c);
       }
       if (!skel) composite.current = null;
     }
@@ -501,11 +502,15 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       const files = await runtime;
       controller.signal.throwIfAborted();
       setPreparing('啟動姿態辨識…');
-      const prepared = await createSinglePoseEngine(asset.bytes, undefined, files);
+      // Bound initialisation separately from the model and WASM downloads.
+      const prepared = await waitForStartup(createSinglePoseEngine(asset.bytes, undefined, files),
+        controller.signal, 30_000, new Error('姿態辨識啟動逾時，請重新開啟鏡頭。'), late => late.close());
       if (controller.signal.aborted) { prepared.close(); return false; }
       engine.current = prepared;
       setState('requesting');
-      const opened = await openCamera(v, useFacing, controller.signal);
+      setPreparing('等待鏡頭授權與畫面…');
+      const opened = await openCamera(v, useFacing, controller.signal, attempt =>
+        setPreparing(attempt === 1 ? '鏡頭尚未就緒，正在重試…' : '鏡頭仍未就緒，正在最後一次重試…'));
       if (controller.signal.aborted) {
         stopCamera(opened, v.srcObject === opened ? v : null);
         return false;
@@ -513,7 +518,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       stream.current = opened;
       setPelvicWanted(true);
       // Count cameras after permission (labels and ids are filled then). Any device with 2+ cameras may switch.
-      void listCameras().then(c => setCameraCount(c.length)).catch(() => undefined);
+      void listCameras().then(c => { if (stream.current === opened) setCameraCount(c.length); }).catch(() => undefined);
       warmUpMs.current = performance.now() - prepareStart;
       const width = v.videoWidth, height = v.videoHeight;
       const c = document.createElement('canvas'); c.width = width; c.height = height; canvas.current = c;
@@ -525,18 +530,35 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       const monitor = createStallMonitor(STALL_THRESHOLD_MS, undefined, performance.now());
       frameClock.current = monitor;
       gate.current = createReadyGate(width, height); enterWaiting(); startRecording(width, height, monitor);
-      const deliver: VideoFrameRequestCallback = (_, meta) => {
-        if (frameClock.current !== monitor || stream.current !== opened) return;
-        frameId.current = v.requestVideoFrameCallback(deliver);
-        onFrame(meta, monitor);
+      let starting = true, rearmed = false;
+      const scheduleFrame = () => {
+        const id = v.requestVideoFrameCallback((_, meta) => {
+          if (frameId.current !== id || frameClock.current !== monitor || stream.current !== opened) return;
+          scheduleFrame();
+          onFrame(meta, monitor);
+          if (analyzer.current) starting = false;
+        });
+        frameId.current = id;
       };
-      frameId.current = v.requestVideoFrameCallback(deliver);
+      scheduleFrame();
       // No next callback is guaranteed. Clear the screen independently of sampling and recording.
       let paused = false;
       watchdog.current = setInterval(() => {
         if (frameClock.current !== monitor) return;
-        const stale = monitor.stalledMs(performance.now()) > 0;
+        const stalledMs = monitor.stalledMs(performance.now());
+        const stale = stalledMs > 0;
         if (stale) {
+          // Starting an encoder can strand a pending callback even after
+          // preview succeeded. Resubscribe once on the same stream. Never
+          // infer on a timer or reset a segment that has already measured.
+          if (starting && !rearmed && frameId.current !== null) {
+            rearmed = true;
+            v.cancelVideoFrameCallback(frameId.current);
+            scheduleFrame();
+          } else if (starting && stalledMs >= 5_000) {
+            stop('開鏡後沒有收到連續影格，已停止鏡頭。請重新開啟。');
+            return;
+          }
           if (!paused || latest.current) clearStaleFrame();
           drawComposite(true);
         }
@@ -674,7 +696,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           {state === 'off' && !model && <FullPreload />}
           {state === 'off' && <button className="primary" disabled={disabled} onClick={() => void start()}>{error === MODEL_LOAD_ERROR ? '重試開啟鏡頭' : '開啟鏡頭'}</button>}
           {(state === 'starting' || state === 'requesting') && <>
-            <span className="small" role="status">{state === 'requesting' ? '等待鏡頭授權與畫面…' : preparing}</span>
+            <span className="small" role="status">{preparing}</span>
             <button className="secondary" onClick={() => stop('已取消開啟鏡頭。')}>取消準備</button>
           </>}
           {live && measuring && <button className="secondary" onClick={restart}>結束這一段</button>}
@@ -705,6 +727,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       {record && !canRecord() && <p role="status" className="notice">瀏覽器不支援錄影，僅能保存量測。</p>}
       {!record && <p role="status" className="notice">本次只量測，沒有原片可供比較。</p>}
       {live && record && canRecord() && !rec.current && <p role="status">目前未錄影，量測仍在進行。</p>}
+      {live && rec.current?.raw && recordSkeleton && !rec.current.skel &&
+        <p role="status" className="small muted">無法錄製含骨架影片，仍會保留原片。</p>}
       {error === MODEL_LOAD_ERROR && <p>可到「上傳影片」選擇本機模型。</p>}{error && <p role="alert" className="error">{error}</p>}{notice && <p role="status" className="notice">{notice}</p>}
     </section>
     <section className="card" aria-labelledby="live-view-title" hidden={!live && state !== 'requesting'}><h2 id="live-view-title">即時畫面與角度</h2>
