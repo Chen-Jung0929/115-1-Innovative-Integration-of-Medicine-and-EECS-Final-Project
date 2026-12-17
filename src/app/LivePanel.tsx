@@ -24,6 +24,12 @@ import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { GuideOverlay, liveGuideFrame, useHeldGuides } from '../visualization/GuideOverlay';
 import { LineLegend } from '../visualization/LineLegend';
 import { PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
+import { CueCircles } from '../visualization/CueCircles';
+import { angleModelVariant } from './studentAsset';
+import { createCueShow, createLiveChecks } from '../motion/liveChecks';
+import { POSITION_POLICY, createStartTimer, positionHint, type PositionHint, type PositionKind } from '../motion/livePosition';
+import type { Cue } from '../motion/frontalCues';
+import { PositionGuide, StartCue, positionText } from './PositionGuide';
 import { createLiveOverlayFrames, createRecordingLayer, type LiveOverlayFrame, type RecordingStyle } from '../visualization/recordingLayer';
 import { AngleChart } from '../visualization/AngleChart';
 import pkg from '../../package.json';
@@ -181,9 +187,20 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const watchdog = useRef<ReturnType<typeof setInterval> | null>(null);
   const gapLog = useRef(createLiveGapLog(STALL_THRESHOLD_MS));
   const [frameStalled, setFrameStalled] = useState(false);
-  // ADR-167: camera angle shown on the picture, also before measuring starts.
+  // ADR-167: camera angle shown on the picture while measuring; before that one position hint takes its place (ADR-168).
   const viewHold = useRef(createViewHold());
   const [cameraView, setCameraView] = useState<ViewKind | null>(null);
+  const shownView = useRef<ViewKind | null>(null);
+  // ADR-168: what to fix before measuring, and the squat prompts while measuring.
+  const hintHold = useRef(createViewHold<PositionKind>(POSITION_POLICY.holdMs));
+  const startTimer = useRef(createStartTimer());
+  const [hint, setHint] = useState<PositionHint | null>(null);
+  const [cues, setCues] = useState<Cue[]>([]);
+  const liveChecks = useRef<ReturnType<typeof createLiveChecks> | null>(null), cueShow = useRef(createCueShow());
+  // The last known angle: the pelvis number stays marked as oblique while the angle is worked out again after a stall.
+  const obliqueView = useRef(false);
+  const [squatCues, setSquatCues] = useState(true);
+  const squatRef = useRef(squatCues); squatRef.current = squatCues;
   const [reconnected, setReconnected] = useState(false);
   const opening = useRef<AbortController | null>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
@@ -211,6 +228,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const [beep, setBeep] = useState(true);
   const beepRef = useRef(beep); beepRef.current = beep;
   const [startCue, setStartCue] = useState(0);
+  const [startGood, setStartGood] = useState(true);
   useEffect(() => {
     store.preferences = { facing, mirrored, record, referenceLines, moreGuides };
   }, [store, facing, mirrored, record, referenceLines, moreGuides]);
@@ -377,7 +395,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   /** Wait hands-free for one still, full-body person before the next segment starts. */
   function enterWaiting() {
     gate.current?.reset(); setReady(null); setFrame(undefined); setRecent([]);
-    setLivePelvic(null); setReconnected(false);
+    setLivePelvic(null); setReconnected(false); setHint(null); hintHold.current.reset(); startTimer.current.reset(); setCues([]);
   }
 
   /** Starts a new segment whose source time 0 is the camera media time of this frame (docs/ARCHITECTURE.md). */
@@ -393,7 +411,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     overlayFrames.current = createLiveOverlayFrames(width, height);
     segmentStart.current = performance.now(); lastSampleMs.current = null; pitchRec.current.reset();
     noticeHold.current = createNoticeHold('live', width, height); setLiveNotice(null);
-    setFrame(undefined); setRecent([]); setMeasuring(true); setLivePerf(null);
+    setFrame(undefined); setRecent([]); setMeasuring(true); setLivePerf(null); setCues([]);
+    cueShow.current = createCueShow(); liveChecks.current = createLiveChecks(width, height, angleModelVariant(runInfo.current!.model) !== 'heavy');
     const r = rec.current;
     pendingLink.current = r && r.mediaStartMs !== null ? { recordingId: r.id, offsetMs: Math.max(0, mediaTimeMs - r.mediaStartMs) } : null;
   }
@@ -401,7 +420,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   function clearStaleFrame() {
     latest.current = undefined;
     if (!analyzer.current) gate.current?.reset();
-    setFrameStalled(true); setFrame(undefined); setReady(null); setStartCue(0); viewHold.current.reset(); setCameraView(null);
+    setFrameStalled(true); setFrame(undefined); setReady(null); setStartCue(0); viewHold.current.reset(); shownView.current = null; setCameraView(null); hintHold.current.reset(); startTimer.current.reset(); setHint(null); setCues([]);
     setLivePelvic(null); setLivePerf(null); setRecent([]); setReconnected(false);
   }
 
@@ -440,13 +459,21 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     const person = candidates.length === 1 ? candidates[0]! : null;
     // Judged while upright, like an uploaded clip: a deep squat changes the proportions.
     const bent = person && (['left', 'right'] as const).some(s => (flexionProxy(kneeAngle(person, s, c.width, c.height)) ?? 0) > OFFLINE_CALIBRATION.relaxedMaxKneeFlexionDeg);
-    if (!bent) setCameraView(viewHold.current.update(t, person && classifyCheckView(person, c.width, c.height)));
+    if (!bent) shownView.current = viewHold.current.update(t, person && classifyCheckView(person, c.width, c.height));
+    setCameraView(shownView.current); if (shownView.current) obliqueView.current = shownView.current === 'oblique';
     lastSampleMs.current = t;
     let current = a;
     if (!current) {
       const r = gate.current?.observe(candidates, t) ?? null;
-      setReady(r);
-      if (!r?.ready) return;
+      // ADR-168: one hint at a time; it must last 0.4 s before it replaces the one on the picture.
+      const next = r && positionHint(candidates, r, shownView.current, c.width, c.height, squatRef.current && !!bent);
+      // No 'stand still' until the angle is known, or it would flip to 'turn' half a second later.
+      const kind = hintHold.current.update(t, !next || (next.kind === 'hold' && !shownView.current) ? null : next.kind);
+      setHint(old => kind && old?.kind === kind && kind !== next?.kind ? old : next && kind === next.kind ? next : null);
+      const timer = r && next && startTimer.current.update(t, kind, next.kind, r, shownView.current);
+      setReady(r && timer ? { ...r, heldMs: timer.heldMs } : r);
+      if (!r || !timer?.start) return;
+      setHint(null); hintHold.current.reset(); startTimer.current.reset(); setStartGood(timer.good);
       beginSegment(c.width, c.height, t);
       setNotice(r.feetClear === false ? '腳看不太清楚，已先開始量膝蓋。膝蓋和腳尖的對照要雙腳完整入鏡才準。' : '');
       setStartCue(n => n + 1); if (beepRef.current) playStartBeep();
@@ -470,12 +497,13 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     if (next.sampleIndex % LIVE_SAMPLING_HZ === 0) setLivePerf(perf.current?.summary() ?? null);
     latest.current = overlayFrames.current!(next);
     setFrame(latest.current); setLiveNotice(held);
+    setCues(squatRef.current ? cueShow.current(next.sourceTimeMs, liveChecks.current?.(next, shownView.current) ?? []) : []);
     const pw = pelvicRef.current.weights;
     if (!pelvicTracker.current && pw && pw !== 'error') pelvicTracker.current = createPelvicTracker(pw, pelvicRef.current.body);
     if (pelvicTracker.current) {
       // About 6 model steps per 10 Hz sample (≈2 ms on a desktop, measured in Node; phones are likely 3–5× slower).
       const tilt = pelvicTracker.current.push(next.sourceTimeMs, next.tracking.accepted ? next : null);
-      const now = classifyView(next.landmarks, runInfo.current?.width ?? 1, runInfo.current?.height ?? 1) === 'side', pv = pelvicView.current;
+      const v = classifyView(next.landmarks, runInfo.current?.width ?? 1, runInfo.current?.height ?? 1), now = v === 'side' || v === 'oblique', pv = pelvicView.current;
       if (now !== pv.cand) { pv.cand = now; pv.since = next.sourceTimeMs; }
       if (pv.cand !== pv.stable && next.sourceTimeMs - pv.since >= 600) pv.stable = pv.cand;
       const sideView = pv.stable;
@@ -487,7 +515,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
 
   /** Opens the camera; facing/mirror can be passed directly when switching, before React state updates land. */
   async function start(useFacing: Facing = facing, useMirrored: boolean = mirrored): Promise<boolean> {
-    setError(''); setNotice(''); viewHold.current.reset(); setCameraView(null);
+    setError(''); setNotice(''); viewHold.current.reset(); shownView.current = null; setCameraView(null);
     const v = video.current;
     if (!v) return false;
     const reason = cameraUnavailableReason({ isSecureContext: window.isSecureContext, hasMediaDevices: !!navigator.mediaDevices?.getUserMedia, hasFrameCallback: 'requestVideoFrameCallback' in HTMLVideoElement.prototype });
@@ -632,6 +660,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   async function enableSensor() { const r = await requestOrientationPermission(); setSensor(r === 'granted' ? 'on' : r); }
 
   const live = state === 'live';
+  const pill = livePill(cameraView, cues, liveNotice);
   // The picture sits below the settings card (a full screen down on a phone): bring it up once the camera is on.
   useEffect(() => {
     if (live) document.getElementById('live-view-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -722,6 +751,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {record && <label className="switch"><input type="checkbox" role="switch" checked={recordSkeleton} disabled={state !== 'off'} onChange={e => setRecordSkeleton(e.target.checked)} /><span>同時錄含骨架影片（較耗電腦效能）</span></label>}
         <label className="switch"><input type="checkbox" role="switch" checked={beep} onChange={e => { setBeep(e.target.checked); if (e.target.checked) primeBeep(); }} /><span>開始時提示音</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={mirrored} disabled={state !== 'off'} onChange={e => setMirrored(e.target.checked)} /><span>畫面像照鏡子</span></label>
+        <label className="switch"><input type="checkbox" role="switch" checked={squatCues} onChange={e => setSquatCues(e.target.checked)} /><span>深蹲提示（紅圈）</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={referenceLines} onChange={e => setReferenceLines(e.target.checked)} /><span>參考線</span></label>
         {referenceLines && <label className="switch"><input type="checkbox" role="switch" checked={moreGuides} onChange={e => setMoreGuides(e.target.checked)} /><span>深蹲參考線 Beta（不錄進影片）</span></label>}
         {sensor === 'off' && TILT_SENSOR_LIKELY && <button className="secondary" onClick={() => void enableSensor()}>讀取手機俯角</button>}
@@ -741,7 +771,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     </section>
     <section className="card" aria-labelledby="live-view-title" hidden={!live && state !== 'requesting'}><h2 id="live-view-title">即時畫面與角度</h2>
       {live && <p role="status" className={measuring && sample?.tracking.accepted && (sample.left.valid || sample.right.valid) && !liveNotice ? 'live-status' : 'live-status wait'}>
-        <span>{frameStalled ? '影格中斷，暫停量測' : measuring ? liveStatus(sample, liveNotice) : waitStatus(ready)}</span>
+        <span>{frameStalled ? '影格中斷，暫停量測' : measuring ? liveStatus(sample, liveNotice) : hint && hint.kind !== 'hold' ? positionText(hint, mirrored).filter(Boolean).join('，') : waitStatus(ready)}</span>
         {reconnected && !frameStalled && <span className="small">影格已接回</span>}
         <span className="live-status-end">{rec.current && <span className="recording-indicator">錄影中</span>}
           {/* The page scrolls to the picture when measuring starts; keep a way to stop right here. */}
@@ -754,8 +784,10 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           {!frameStalled && <Overlay sample={sample} width={size.width} height={size.height} side={side} muted={showReferenceLines} />}
           {showReferenceLines && <BodyReferenceOverlay sample={sample} width={size.width} height={size.height} />}
           {guideFrame && <GuideOverlay sample={sample} frame={guideFrame} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} bodyNames held={guideHeld} />}
-          {live && !frameStalled && cameraView && <StatusPill pill={livePill(cameraView)} />}
-          {live && measuring && startCue > 0 && <StartCue key={startCue} />}
+          {live && !frameStalled && measuring && !(startCue > 0 && startGood && pill?.tone === 'ok') && <StatusPill pill={pill} />}
+          {live && !frameStalled && measuring && pill?.tone === 'bad' && sample && <CueCircles cues={cues} landmarks={sample.landmarks} width={size.width} height={size.height} />}
+          {live && !frameStalled && !measuring && hint && <PositionGuide hint={hint} held={(ready?.heldMs ?? 0) / READY_POLICY.holdMs} width={size.width} height={size.height} mirrored={mirrored} />}
+          {live && measuring && startCue > 0 && <StartCue key={startCue} squat={squatCues} good={startGood} width={size.width} height={size.height} onDone={() => setStartCue(0)} />}
           {markerSample && pelvisDrawing && <PelvisOverlay sample={markerSample} points={pelvisDrawing} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} />}
           {showReferenceLines && <OverlayWords board={wordBoard} width={size.width} height={size.height} />}
         </div>
@@ -778,7 +810,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           return <Metric key={s} name={`${s === 'left' ? '左' : '右'}膝彎曲`} value={showClinicalFlexion(f)} note={angle?.valid ? (f?.signed ? '' : '此視角不分正負') : sample ? plainReason(angle, true, liveNotice) : frameStalled ? '影格中斷' : '尚未量到'}>
             <p>膝彎曲（臨床習慣：站直 0°、彎曲為正、過伸為負）：側面拍攝時依個案面向分正負，其他拍攝角度不分正負（= 180° − 膝角）。數值：{clinicalFlexionDetail(f)}。膝角 = 髖–膝–踝在膝蓋的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定屈曲 proxy：{angle?.valid ? `${flexionProxy(angle)!.toFixed(1)}°` : 'N/A'}</p><p>本段有效比例：{pct(s)}</p></Metric>;
         })}
-      </div>{live && livePelvic?.side && <div className="measurements"><PelvicMetric point={livePelvic.point} state={pelvicWeights === 'error' ? 'error' : 'ready'} body={body} onBody={onBody} /></div>}</div></div></div>
+      </div>{live && livePelvic?.side && <div className="measurements"><PelvicMetric point={livePelvic.point} state={pelvicWeights === 'error' ? 'error' : 'ready'} body={body} onBody={onBody} oblique={obliqueView.current} /></div>}</div></div></div>
       {live && recent.length > 1 && <><p className="muted small">最近 15 秒 · 2D 膝彎曲</p><AngleChart samples={recent} side={side} timeMs={recent.at(-1)!.sourceTimeMs} size={size} /></>}
     </section>
     {recordings.length > 0 && <section className="card recordings" aria-labelledby="recordings-title">
@@ -890,13 +922,6 @@ function RecordingRow({ r, latest, live, measured, clips, captureRole, onCompare
       {r.skeleton && <button title="下載整段影片（含骨架）" onClick={() => downloadBlob(recordingFilename(r.startedAt, r.skeleton!.type, true), r.skeleton!)}>下載含骨架</button>}
     </div>
   </div>;
-}
-
-/** Large check mark shown once when a segment starts by itself; it fades out on its own. */
-function StartCue() {
-  const [shown, setShown] = useState(true);
-  useEffect(() => { const t = setTimeout(() => setShown(false), 1800); return () => clearTimeout(t); }, []);
-  return shown ? <div className="start-cue" role="status"><span className="start-cue-mark" aria-hidden="true">✓</span><span>可以開始</span></div> : null;
 }
 
 let beepContext: AudioContext | null = null;

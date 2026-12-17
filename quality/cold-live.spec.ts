@@ -4,6 +4,8 @@ import { revision } from './site';
 import { downloadText, video } from './browserFixtures';
 import type { Session } from '../src/domain/analysis';
 
+// With nobody in view, the second text replaces the first after about half a second.
+const WAITING = /全身入鏡，站好不動 1\.5 秒後自動開始。|請站進畫面/;
 const fullHash = '5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1';
 
 test('a fresh browser opens the camera with the packaged Full model while Google is blocked', async ({ page, baseURL, browserName }) => {
@@ -33,7 +35,7 @@ test('a fresh browser opens the camera with the packaged Full model while Google
   const [modelResponse] = await Promise.all([model, runtime]);
   expect(modelResponse.status()).toBe(200);
   expect(createHash('sha256').update(await modelResponse.body()).digest('hex')).toBe(fullHash);
-  await expect(page.getByRole('status').filter({ hasText: '全身入鏡，站好不動 1.5 秒後自動開始。' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('status').filter({ hasText: WAITING })).toBeVisible({ timeout: 30_000 });
   const camera = page.getByLabel('即時鏡頭畫面', { exact: true });
   const track = await camera.evaluateHandle((video: HTMLVideoElement) => (video.srcObject as MediaStream).getVideoTracks()[0]);
   expect(await track.evaluate(value => value?.readyState)).toBe('live');
@@ -44,7 +46,7 @@ test('a fresh browser opens the camera with the packaged Full model while Google
   await page.context().setOffline(true);
   try {
     await page.getByRole('button', { name: '開啟鏡頭', exact: true }).click();
-    await expect(page.getByRole('status').filter({ hasText: '全身入鏡，站好不動 1.5 秒後自動開始。' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('status').filter({ hasText: WAITING })).toBeVisible({ timeout: 30_000 });
     const second = await camera.evaluateHandle((video: HTMLVideoElement) => (video.srcObject as MediaStream).getVideoTracks()[0]);
     expect(await second.evaluate((value, first) => value !== first && value?.readyState === 'live', track)).toBe(true);
     await page.getByRole('button', { name: '停止', exact: true }).click();

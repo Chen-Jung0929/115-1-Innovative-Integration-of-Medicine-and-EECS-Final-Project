@@ -20,7 +20,7 @@ export const CHART_METRICS: Record<ChartMetric, { label: string; aria: string; a
   hipModel: { label: '髖彎曲（模型估計，和站直比）', aria: '左右髖彎曲角時間曲線（團隊角度模型估計，和這支影片站直時比；試驗）；沒有模型值的取樣為斷點', axis: '和站直比（°）', domain: [FLEX_MIN, FLEX_MAX], bilateral: true },
   hip3d: { label: '髖彎曲（3D 骨架，試驗）', aria: '左右髖 3D 骨架彎曲角時間曲線（試驗）；無效取樣為斷點', axis: '彎曲（°，3D 骨架）', domain: [0, FLEX_MAX], bilateral: true },
   trunkLean: { label: '上身（軀幹）前傾', aria: '上身（軀幹）前傾角時間曲線；無效取樣為斷點', axis: '與垂直線夾角（°）', domain: [0, 90], bilateral: false },
-  pelvicTilt: { label: '骨盆前傾變化（相對站直，試驗）', aria: '骨盆前傾相對站直時的變化時間曲線（試驗，只在正側面拍攝）；+ = 更往前傾，− = 往後捲；無效取樣為斷點', axis: '相對站直（°，+ 前傾）', domain: ['auto', 'auto'], bilateral: false },
+  pelvicTilt: { label: '骨盆前傾變化（相對站直，試驗）', aria: '骨盆前傾相對站直時的變化時間曲線（試驗，正側面或斜側面拍攝）；+ = 更往前傾，− = 往後捲；無效取樣為斷點', axis: '相對站直（°，+ 前傾）', domain: ['auto', 'auto'], bilateral: false },
   kneeToe: { label: '膝蓋對腳尖線（膝蓋內夾）', aria: '左右膝相對腳尖鉛垂線位置時間曲線；無效取樣為斷點', axis: '髖寬（+ = 膝在內側）', domain: ['auto', 'auto'], bilateral: true },
 };
 /** Source frame size for the signed flexion (aspect-corrected pixels). */
@@ -44,7 +44,7 @@ function values(s: Sample, metric: ChartMetric, poses: SessionPoses | null | und
   if (metric === 'trunkLean') return { left: null, right: null, value: p?.trunkLean.rawAngleDeg ?? null };
   return { left: p?.kneeToe.left.value ?? null, right: p?.kneeToe.right.value ?? null, value: null };
 }
-export function AngleChart({ samples, side, timeMs, metric = 'knee', poses, size, pelvic, model, gaps }: { samples: Sample[]; side: 'left' | 'right' | 'both'; timeMs: number | null; metric?: ChartMetric; poses?: SessionPoses | null; size: SourceSize; pelvic?: ReadonlyMap<number, PelvicPoint> | null; model?: ModelFlexion | null; gaps?: readonly LiveFrameGap[] | undefined }) {
+export function AngleChart({ samples, side, timeMs, metric = 'knee', poses, size, pelvic, model, gaps, caution = false }: { samples: Sample[]; side: 'left' | 'right' | 'both'; timeMs: number | null; metric?: ChartMetric; poses?: SessionPoses | null; size: SourceSize; pelvic?: ReadonlyMap<number, PelvicPoint> | null; model?: ModelFlexion | null; gaps?: readonly LiveFrameGap[] | undefined; /** Reference only (oblique view): orange curve. */ caution?: boolean }) {
   const spec = CHART_METRICS[metric];
   // Recomputed only when the data changes, not on every playback time update.
   const data = useMemo(() => {
@@ -65,7 +65,7 @@ export function AngleChart({ samples, side, timeMs, metric = 'knee', poses, size
       <YAxis domain={spec.domain} label={{ value: spec.axis, angle: -90, position: 'insideLeft' }} /><Tooltip /><Legend verticalAlign="top" />
       {spec.bilateral && side !== 'right' && <Line dataKey="left" name={`左${name}`} stroke="#0071e3" dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />}
       {spec.bilateral && side !== 'left' && <Line dataKey="right" name={`右${name}`} stroke="#e8590c" dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />}
-      {!spec.bilateral && <Line dataKey="value" name={spec.label} stroke="#5e5ce6" dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />}
+      {!spec.bilateral && <Line dataKey="value" name={spec.label} stroke={caution ? '#e07b00' : '#5e5ce6'} dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />}
       {(metric === 'kneeToe' || metric === 'pelvicTilt' || ((metric === 'knee' || metric === 'hip' || metric === 'kneeModel' || metric === 'hipModel') && data.some(d => (d.left ?? 0) < 0 || (d.right ?? 0) < 0))) && <ReferenceLine y={0} stroke="#8a94a6" strokeDasharray="4 4" />}
       {timeMs !== null && <ReferenceLine x={timeMs / 1000} stroke="#4a5870" />}
     </LineChart></ResponsiveContainer>

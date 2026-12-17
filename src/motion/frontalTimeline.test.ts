@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { frontalImpossible, frontalTimeline, kneeToeView, occludedSide } from './frontalTimeline';
+import { frontalImpossible, frontalTimeline, kneeToeView, occludedSide, sagittalView, shankLean } from './frontalTimeline';
 import { humanPose, makeSample } from '../test/fixtures';
 import type { Landmark } from '../domain/analysis';
 const v = (x: number, y: number): Landmark => ({ x, y, visibility: 1 });
@@ -109,6 +109,19 @@ describe('frontal timeline over analysed samples', () => {
     expect(frontalImpossible(impossible)).toBe(true);
     expect(impossible.cues.map(c => c.id)).not.toContain('knee-left');
     expect([run(turned(.08, 45)), run(turned(.0435, 61)), impossible, run(turned(.08, 45), 'frontal'), run(turned(.0435, 80))].map(kneeToeView)).toEqual(['oblique', 'oblique', 'oblique', 'frontal', 'side']);
+  });
+  it('ADR-168: pelvis and shank are shown obliquely too, marked by the detected view, and an oblique shank never prompts', () => {
+    const view = (half: number, choice: 'auto' | 'side' | 'frontal' = 'auto') => sagittalView(frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, (() => { const p = pose(); p[11] = v(.5 - half, .2); p[12] = v(.5 + half, .2); return p; })())), 100, 100, 'standing-trunk', true, choice)[5]!);
+    expect([view(.02), view(.05), view(.08), view(.1), view(.08, 'side')]).toEqual(['side', 'oblique', 'oblique', null, 'oblique']);
+    const s = at(0, pose());
+    expect(shankLean(s, 100, 100).tibiaLean.valid).toBe(true);
+    expect(shankLean({ ...s, tracking: { ...s.tracking, accepted: false, identity: 'target-lost' } }, 100, 100).tibiaLean.valid).toBe(false);
+    // Deep, trunk leaning more than an upright shank: only the trunk-against-shank prompt applies.
+    const deep = () => { const p = pose(); p[11] = v(.6, .45); p[12] = v(.64, .45); p[23] = v(.4, .76); p[24] = v(.41, .76); p[25] = v(.5, .75); p[26] = v(.51, .75); p[27] = v(.5, .9); p[28] = v(.51, .9); p[29] = v(.47, .92); p[30] = v(.48, .92); p[31] = v(.56, .92); p[32] = v(.57, .92); return p; };
+    const bent = { valid: true as const, rawAngleDeg: 80, invalidReasons: [] as [] };
+    const ids = (half: number, choice: 'auto' | 'side' = 'auto') => frontalTimeline([0, 1, 2, 3, 4, 5, 6, 7].map(i => { const p = deep(); p[11] = v(.6 - half, .45); p[12] = v(.6 + half, .45); return at(i, p, { left: bent, right: bent }); }), 100, 100, 'standing-trunk', true, choice)[7]!.cues.map(c => c.id);
+    expect(ids(.01)).toContain('trunk-tibia');
+    expect(ids(.06)).not.toContain('trunk-tibia');
   });
   it('opt-in: an oblique clip closer to frontal is checked like a frontal one and marked reference-only', () => {
     const oblique = () => { const p = pose(); p[11] = v(.42, .2); p[12] = v(.58, .2); return p; };

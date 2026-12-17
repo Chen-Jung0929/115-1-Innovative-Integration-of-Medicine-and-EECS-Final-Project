@@ -12,9 +12,6 @@ export const SHOOTING_TIPS: readonly { id: string; text: string }[] = [
   { id: 'frame', text: '鏡頭固定不動、頭到腳完整入鏡、畫面中只有一人。' },
 ];
 
-/** One-line reminder for places with no room for the full list (oblique-view prompts). */
-export const OBLIQUE_TIP = '膝、髖角度請改從正側面拍';
-
 /** The tips as a short list (same wording on both pages). */
 export function ShootingTips({ title = '怎麼拍最準', ids }: { title?: string; ids?: readonly string[] }) {
   const tips = ids ? SHOOTING_TIPS.filter(t => ids.includes(t.id)) : SHOOTING_TIPS;

@@ -1,0 +1,41 @@
+import type { Landmark } from '../domain/analysis';
+import { sourcePoint, type Point } from '../biomechanics/knee';
+import { nearSide } from '../biomechanics/lateral';
+import type { BodyPart, Cue } from '../motion/frontalCues';
+import { ALERT, overlayUnit } from './overlayStyle';
+
+export interface CueMark { key: string; x: number; y: number; rx: number; ry: number; /** Degrees, clockwise on screen. */ turn: number }
+
+/** Where to circle for each prompt: the knee, or the whole trunk, head, shoulders or hips. One ring per place. */
+export function cueMarks(cues: readonly Pick<Cue, 'parts'>[], landmarks: readonly Landmark[], width: number, height: number): CueMark[] {
+  const at = (i: number): Point | null => { const p = sourcePoint(landmarks, i, width, height); return typeof p === 'string' ? null : p; };
+  const mid = (a: Point | null, b: Point | null) => a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : a ?? b;
+  const near = nearSide(landmarks) === 'left' ? 0 : 1, S = mid(at(11), at(12)), H = mid(at(23), at(24));
+  if (!S || !H) return [];
+  const torso = Math.hypot(S.x - H.x, S.y - H.y), span = (a: Point | null, b: Point | null) => a && b ? Math.hypot(a.x - b.x, a.y - b.y) / 2 : 0;
+  const ring = (key: string, p: Point | null, rx: number, ry = rx, turn = 0): CueMark | null => p && { key, x: p.x, y: p.y, rx, ry, turn };
+  const mark = (part: BodyPart): CueMark | null => {
+    switch (part) {
+      case 'knee-left': return ring('knee-left', at(25), torso * .28);
+      case 'knee-right': return ring('knee-right', at(26), torso * .28);
+      case 'side-knee': return ring(near ? 'knee-right' : 'knee-left', at(25 + near), torso * .28);
+      case 'head': return ring('head', at(0), torso * .34);
+      case 'shoulder': return ring('shoulder', S, span(at(11), at(12)) + torso * .18, torso * .2);
+      case 'pelvis': return ring('pelvis', H, span(at(23), at(24)) + torso * .22, torso * .22);
+      default: return ring('trunk', mid(S, H), torso * .66, Math.max(torso * .34, span(at(11), at(12)) + torso * .12), Math.atan2(S.y - H.y, S.x - H.x) * 180 / Math.PI);
+    }
+  };
+  const out = new Map<string, CueMark>();
+  for (const part of cues.flatMap(c => c.parts)) { const m = mark(part); if (m) out.set(m.key, m); }
+  return [...out.values()];
+}
+
+/** ADR-168: red rings on the body parts named by the red pill. Drawn only together with it. */
+export function CueCircles({ cues, landmarks, width, height }: { cues: readonly Pick<Cue, 'parts'>[]; landmarks: readonly Landmark[]; width: number; height: number }) {
+  const unit = overlayUnit(width);
+  return <svg className="cue-circles" viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+    {cueMarks(cues, landmarks, width, height).map(m => <g key={m.key} fill="none" transform={`rotate(${m.turn} ${m.x} ${m.y})`}>
+      <ellipse cx={m.x} cy={m.y} rx={m.rx} ry={m.ry} stroke="rgba(0,0,0,.45)" strokeWidth={unit * 2.6} />
+      <ellipse cx={m.x} cy={m.y} rx={m.rx} ry={m.ry} stroke={ALERT} strokeWidth={unit * 1.7} /></g>)}
+  </svg>;
+}

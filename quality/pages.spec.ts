@@ -197,11 +197,9 @@ test('@smoke desktop video uses Full and draws team markers independently of pel
   await select.selectOption('sit-to-stand');
   await expectPainted(marker);
   await expectPainted(basic);
-  await expect(page.locator('.cue-panel')).toHaveCount(0);
   await select.selectOption('push-up');
   await expect(marker).toHaveCount(0);
   await expectPainted(basic);
-  await expect(page.locator('.cue-panel')).toHaveCount(0);
   await page.getByRole('switch', { name: '參考線', exact: true }).uncheck();
   await expect(basic).toHaveCount(0);
 
@@ -430,7 +428,7 @@ for (const { activity, label, pose } of [
       await expect(posture).toHaveCount(0);
       await expect(lines).toHaveCount(0);
       await expect(stage.locator('.frontal-layer')).toHaveCount(0);
-      await expect(page.locator('.cue-panel, .cue-ok, .line-legend')).toHaveCount(0);
+      await expect(page.locator('.cue-circles, .line-legend')).toHaveCount(0);
       await expect(chart.locator('option')).toHaveText(['膝彎曲', '膝彎曲（3D 骨架，試驗）']);
       await expect(chart).toHaveValue('knee');
     };
@@ -442,7 +440,7 @@ for (const { activity, label, pose } of [
       await expect(scope).toContainText('姿勢提示');
       await expect(posture).toBeVisible();
       await expect(lines).toBeChecked();
-      await expect(page.locator('.cue-panel')).toBeVisible();
+      await expect(stage.locator('.status-pill')).toBeVisible();
       await expect(stage.locator('.frontal-layer')).toBeVisible();
       await expect.poll(() => stage.locator('.frontal-layer').evaluate((canvas: HTMLCanvasElement) =>
         canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data.some((value, index) =>

@@ -26,7 +26,7 @@ import type { SubjectSelection } from '../domain/tracking';
 import { AngleChart, CHART_METRICS, MODEL_CHART_METRICS, type ChartMetric } from '../visualization/AngleChart';
 import { hipFlexionProxy } from '../biomechanics/posture';
 import { Metric } from './Metric';
-import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
+import { OBLIQUE_NOTE, PelvicMetric, usePelvicWeights } from './PelvicTilt';
 import { clampBody, pelvisAtTime, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
 import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame, pelvisViewForClip } from '../visualization/PelvisOverlay';
@@ -36,15 +36,16 @@ import { sessionModelFlexion } from '../motion/modelAngles';
 import { calibrationNote, liftSession, nearLegLength, poseAt, sessionFlexion } from '../motion/world3d';
 import { MANUAL_PITCH_RANGE, manualPitch, pitchLabel } from '../motion/devicePitch';
 import { Skeleton3D } from '../visualization/Skeleton3D';
+import { CueCircles } from '../visualization/CueCircles';
 import { StatusPill, uploadPill } from '../visualization/StatusPill';
 import { clinicalFlexionDetail, kneeToeNote, kneeToeValue, plainReason, qcStatus, reviewTimeText, showAngle, SIGNED_FLEXION_HELP, SIGNED_KNEE_HELP, trackingNotices, UNSIGNED_FLEXION_HELP } from './plain';
 import { sampleWithFootHold } from '../motion/footHold';
-import { frontalTimeline, kneeToeView, occludedSide, wholeVideoView, type BaselineSource, type ViewChoice } from '../motion/frontalTimeline';
+import { frontalTimeline, kneeToeView, occludedSide, sagittalView, shankLean, wholeVideoView, type BaselineSource, type ViewChoice } from '../motion/frontalTimeline';
 import { defaultChartMetric, flexionSource } from '../motion/primaryAngle';
 import { cardAlt, cardValue, HIP_NOTE, KNEE_NOTE, signedDeg, SOURCE_SUFFIX, ViewSourceNote } from './flexionDisplay';
 import { flexion3D } from '../biomechanics/lift3d';
 import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
-import { FrontalOverlay, FrontalCuePanel, linesDrawn } from '../visualization/FrontalOverlay';
+import { FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
 import { GuideOverlay, heldGuides } from '../visualization/GuideOverlay';
 import { LineLegend } from '../visualization/LineLegend';
 import { CUE_POLICY } from '../motion/frontalCues';
@@ -297,7 +298,10 @@ export function App() {
   // Which side the body hides depends on where the camera was, not on the check the user forced, so use the auto whole-clip view.
   const farSide = useMemo(() => session ? occludedSide(session.samples, frontal.find(f => f.clipView)?.clipView ?? null) : null, [session, frontal]);
   const farLegLength = useMemo(() => nearLegLength(poses3d, farSide), [poses3d, farSide]);
-  const sideIndex = useMemo(() => new Set(frontal.filter(f => (f.clipView ?? f.view) === 'side').map(f => f.sampleIndex)), [frontal]);
+  const sideIndex = useMemo(() => new Set(frontal.filter(sagittalView).map(f => f.sampleIndex)), [frontal]);
+  // ADR-168: shown for an oblique view too, in orange and as reference only.
+  const obliqueIndex = useMemo(() => new Set(frontal.filter(f => sagittalView(f) === 'oblique').map(f => f.sampleIndex)), [frontal]);
+  const frameOblique = !!frontalFrame && sagittalView(frontalFrame) === 'oblique';
   const pelvicWeights = usePelvicWeights(sideIndex.size > 0);
   const [pelvic, setPelvic] = useState<Map<number, PelvicPoint> | null>(null);
   useEffect(() => {
@@ -320,7 +324,7 @@ export function App() {
   // ADR-140: where the camera stands for the whole clip (auto view, not the manual check choice) decides the pelvis drawing.
   const pelvisView = useMemo(() => session ? pelvisViewForClip(session.samples, wholeVideoView(session.samples, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx)) : null, [session]);
   const pelvisDrawing = markerSample && session ? pelvisPointsForFrame(markerSample,
-    pelvic ? pelvisAtTime(session.samples, pelvic, timeMs, markerSample, smoothMaxGapMs(hz)) : undefined,
+    pelvic && !obliqueIndex.size ? pelvisAtTime(session.samples, pelvic, timeMs, markerSample, smoothMaxGapMs(hz)) : undefined,
     wholeFrameMarkers ? pelvisStudent : undefined, sourceWidth, sourceHeight, pelvisView) : null;
   /** ADR-112/114/115: knee/hip flexion from the team's angle model (version picked by the session's pose model): small text on side clips, the big number on other squat clips. */
   const angleVariant = session ? angleModelVariant(session.metadata.model) : null;
@@ -345,11 +349,12 @@ export function App() {
     videoResult.lockStarts.get(sample.sampleIndex), videoResult.restarts.get(sample.sampleIndex),
   ) : null;
   // While a seek is in flight there is no sample yet: keep the last prompt instead of flashing "no result".
-  // Read the existing gated side-view metric; never show an oblique approximation as a side measure.
-  const shank = frontalFrame?.view === 'side' && !frontalFrame.approximate ? frontalFrame.lateral : null;
+  // The gated side-view metric; from an oblique view the same formula, marked as reference only (ADR-168).
+  const shank = frameOblique && sample ? shankLean(sample, sourceWidth, sourceHeight) : frontalFrame?.view === 'side' && !frontalFrame.approximate ? frontalFrame.lateral : null;
   const lastCue = useRef<{ frame: typeof frontalFrame; hasSample: boolean; notice: typeof trackNotice } | null>(null);
   const cue = seeking && lastCue.current ? lastCue.current : { frame: frontalFrame, hasSample: !!sample, notice: trackNotice };
   if (!seeking) lastCue.current = cue;
+  const pill = uploadPill({ view: frontal.find(f => f.clipView)?.clipView ?? null, frame: cue.frame, notice: cue.notice, checks: showSquatLines, flexion: flexionSource(clipView, modelForClip, clipHas3d ? 0 : null) });
   // The whole-video calibration note is only true when the clip never had a live standing lock.
   const everStoodStill = useMemo(() => frontal.some(f => f.calibration === 'standing-lock'), [frontal]);
   const pct = (s: 'left' | 'right') => { const value = session ? coverage(session.samples, s) : null; return value === null ? 'N/A' : `${(value * 100).toFixed(1)}%`; };
@@ -492,11 +497,11 @@ export function App() {
             {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} width={sourceWidth} height={sourceHeight} />}
             {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
             {showReferenceLines && <OverlayWords board={wordBoard} width={sourceWidth} height={sourceHeight} />}
-            {session && !selecting && <StatusPill pill={uploadPill({ view: frontal.find(f => f.clipView)?.clipView ?? null, frame: cue.frame, notice: cue.notice, checks: showSquatLines })} />}
+            {session && !selecting && pill?.tone === 'bad' && cue.frame && drawnFeet && <CueCircles cues={cue.frame.cues} landmarks={drawnFeet.landmarks} width={sourceWidth} height={sourceHeight} />}
+            {session && !selecting && <StatusPill pill={pill} />}
             {workspace?.overlay}
           </div>}
         </VideoReview>
-        {showSquatLines && session && !selecting && !playbackStatus?.warning && <FrontalCuePanel {...cue} />}
         {showReferenceLines && useSquatOverlay
           ? <LineLegend names={lineNames} onNames={setLineNames} view={frontalFrame?.view} guides={moreGuides && (frontalFrame?.view === 'side' || !frontalFrame?.approximate)} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />
           : pelvisDrawing && <LineLegend names={lineNames} onNames={setLineNames} view={pelvisDrawing.kind} checks={false} pelvis={pelvisDrawing.kind} />}
@@ -539,11 +544,12 @@ export function App() {
             <p>暫定髖屈曲 proxy {angle?.valid ? `${hipFlexionProxy(angle)!.toFixed(1)}°` : 'N/A'}。{qcStatus(angle, !!sample)}</p>
             <p>相對站姿的模型估計 {m === null ? 'N/A' : signedDeg(m)}，3D 骨架估計 {w === null ? 'N/A' : `${w.toFixed(1)}°`}。</p></Metric>;
         })}
-        {frameSide && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} />}
-        {session && <Metric name="小腿前傾（側面估計）"
+        {frameSide && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} oblique={frameOblique} />}
+        {session && <Metric name="小腿前傾（側面估計）" caution={frameOblique && !!shank?.tibiaLean.valid}
           value={shank?.tibiaLean.valid ? `${shank.tibiaLean.value.toFixed(1)}°` : 'N/A'}
-          note={shank?.tibiaLean.valid ? `靠鏡頭側：${sideName(shank.side)}腳；0° = 小腿垂直` : !sample || shank ? '目前取樣沒有可靠的點位或足部方向' : '請使用正側面拍攝的影片'}>
+          note={shank?.tibiaLean.valid ? frameOblique ? `斜拍估計，僅供參考（${sideName(shank.side)}腳）` : `靠鏡頭側：${sideName(shank.side)}腳；0° = 小腿垂直` : !sample || shank ? '目前取樣沒有可靠的點位或足部方向' : '請從正側面或斜側面拍'}>
           <p>取靠近鏡頭的腳，在畫面上量腳踝到膝蓋的連線與垂直線的角度。膝蓋往腳尖方向為正；相機需擺正。這是 2D 姿勢估計，不是踝關節背屈角度，也不納入前後測或匯出。</p>
+          <p>斜拍時畫面上的角度不等於真正的小腿角度：和動作捕捉比對（9 人深蹲），約 40–55° 的鏡頭平均誤差約 4–5°，越接近正面誤差越大。</p>
         </Metric>}
         <Metric name="上身（軀幹）前傾" value={showAngle(sample?.posture?.final.trunkLean)} note={sample?.posture?.final.trunkLean.valid ? '0° = 上身直立' : plainReason(sample?.posture?.final.trunkLean, !!sample, trackNotice)}>
           <p>兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。</p><p>{qcStatus(sample?.posture?.final.trunkLean, !!sample)}</p></Metric>
@@ -559,10 +565,10 @@ export function App() {
     {workspace?.hint}
     <section className="card" aria-labelledby="chart-title" hidden={!session}><div className="card-head"><h2 id="chart-title">角度曲線與匯出</h2>
       {session && <label className="compact">曲線指標<select aria-label="曲線指標" value={chartShown} onChange={e=>setChartMetric(e.target.value as ChartMetric)}>{(squatChecks ? (Object.keys(CHART_METRICS) as ChartMetric[]).filter(k => modelForClip || !MODEL_CHART_METRICS.includes(k)) : KNEE_CHART_METRICS).map(k=><option key={k} value={k}>{CHART_METRICS[k].label}</option>)}</select></label>}</div>
-      {session ? <><AngleChart samples={session.samples} side={side} timeMs={timeMs} metric={chartShown} poses={poses3d} size={{ width: session.metadata.sourceWidthPx, height: session.metadata.sourceHeightPx }} pelvic={pelvic} model={modelFlexMap} />{MODEL_CHART_METRICS.includes(chartShown)&&<p className="muted small">模型估計相對站姿的變化，CSV 保留 2D 角度。</p>}{chartShown==='pelvicTilt'&&!sideIndex.size&&<p>骨盆前傾變化只在正側面拍攝的影片顯示。</p>}{chartShown.endsWith('3d')&&!session.samples.some(s=>s.landmarks.some(p=>p.world))&&<p>這次分析沒有 3D 骨架點，請重新分析。</p>}{chartShown!=='knee'&&chartShown!=='knee3d'&&chartShown!=='kneeModel'&&!session.samples.some(s=>s.posture)&&<p>此分析版本沒有姿勢指標，請重新分析。</p>}
+      {session ? <><AngleChart samples={session.samples} side={side} timeMs={timeMs} metric={chartShown} poses={poses3d} size={{ width: session.metadata.sourceWidthPx, height: session.metadata.sourceHeightPx }} pelvic={pelvic} model={modelFlexMap} caution={chartShown==='pelvicTilt'&&obliqueIndex.size>0} />{chartShown==='pelvicTilt'&&obliqueIndex.size>0&&<p className="caution-note">{OBLIQUE_NOTE}</p>}{MODEL_CHART_METRICS.includes(chartShown)&&<p className="muted small">模型估計相對站姿的變化，CSV 保留 2D 角度。</p>}{chartShown==='pelvicTilt'&&!sideIndex.size&&<p>正面拍攝的影片不顯示骨盆前傾變化。</p>}{chartShown.endsWith('3d')&&!session.samples.some(s=>s.landmarks.some(p=>p.world))&&<p>這次分析沒有 3D 骨架點，請重新分析。</p>}{chartShown!=='knee'&&chartShown!=='knee3d'&&chartShown!=='kneeModel'&&!session.samples.some(s=>s.posture)&&<p>此分析版本沒有姿勢指標，請重新分析。</p>}
         <p className="muted small">已分析 {session.samples.length} 個取樣 · 每秒 {hz} 次目標取樣 · 缺值處斷線</p>
         <div className="actions">
-        <button className="secondary" onClick={() => downloadFile(`knee-${session.metadata.sessionId}.csv`, toCsv(session, pelvic ? { pelvic, body } : undefined), 'text/csv;charset=utf-8')}>下載 CSV</button>
+        <button className="secondary" onClick={() => downloadFile(`knee-${session.metadata.sessionId}.csv`, toCsv(session, pelvic ? { pelvic, body, oblique: obliqueIndex } : undefined), 'text/csv;charset=utf-8')}>下載 CSV</button>
         <button className="secondary" onClick={() => downloadFile(`research-${session.metadata.sessionId}.json`, JSON.stringify(session, null, 2), 'application/json')}>下載研究 JSON</button>
       </div><p className="muted small">輸出含人體資料，請妥善保管。{!squatChecks && ' 深蹲欄位不適用。'}</p></> : <p className="muted">目前沒有分析結果。</p>}
     </section>
