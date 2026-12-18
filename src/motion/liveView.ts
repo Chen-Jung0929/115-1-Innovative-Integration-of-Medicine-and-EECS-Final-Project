@@ -52,8 +52,8 @@ export function createLiveView() {
       let now = viewFromNumbers(ratio, yaw, settled);
       // A few frames after a stall change it only when they are far past the limit: a body starting to bend shifts the numbers.
       if (settled !== null && now !== settled && age < LIVE_VIEW_POLICY.changeMs) now = viewFromNumbers(ratio, yaw, settled, 2);
-      // A view on the label is replaced only by one that lasts.
-      if (shown === null || now === shown) other = null;
+      // A clear turn changes the label at once; numbers just past a limit must last.
+      if (shown === null || now === shown || viewFromNumbers(ratio, yaw, shown) !== shown) other = null;
       else if (other?.view !== now) { other = { view: now, since: t }; return shown; }
       else if (t - other.since < LIVE_VIEW_POLICY.changeMs) return shown;
       else other = null;
@@ -61,7 +61,9 @@ export function createLiveView() {
       return shown = now;
     },
     /** A bent or lying frame keeps the view; that person is not lost. */
-    bent() { lostSince = null; return shown; },
+    bent() { lostSince = null; other = null; return shown; },
+    /** Another view is waiting to replace the label: measuring must not start yet. */
+    changing: () => other !== null,
     /** The picture stalled: show nothing until the person has been seen again. */
     pause: clear,
     /** A new camera start. */

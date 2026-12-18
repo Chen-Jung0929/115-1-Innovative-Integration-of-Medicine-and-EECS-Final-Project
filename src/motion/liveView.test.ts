@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createLiveView, viewFromNumbers } from './liveView';
+import { createStartTimer } from './livePosition';
+import { READY_POLICY } from './live';
 
 describe('live camera view', () => {
   it('a camera right on the side limit keeps one label through standing and squatting', () => {
@@ -30,9 +32,9 @@ describe('live camera view', () => {
     const view = createLiveView();
     for (let t = 0; t <= 2000; t += 100) view.update(t, { ratio: 0.15, yaw: 80 });
     let v = view.update(2100, { ratio: 0.45, yaw: 45 }); expect(v).toBe('side');
-    for (let t = 2200; t <= 4500; t += 100) v = view.update(t, { ratio: 0.45, yaw: 45 });
+    for (let t = 2200; t <= 3600; t += 100) v = view.update(t, { ratio: 0.45, yaw: 45 });
     expect(v).toBe('oblique');
-    for (let t = 4600; t <= 7500; t += 100) v = view.update(t, { ratio: 0.75, yaw: 5 });
+    for (let t = 3700; t <= 6000; t += 100) v = view.update(t, { ratio: 0.75, yaw: 5 });
     expect(v).toBe('frontal');
   });
   const hold = (view: ReturnType<typeof createLiveView>, from: number, to: number, ratio: number, yaw: number) => {
@@ -51,6 +53,27 @@ describe('live camera view', () => {
     const front = createLiveView();
     expect(hold(front, 0, 3000, 0.5, 40)).toBe('oblique');
     expect(hold(front, 3100, 7000, 0.6, 16)).toBe('frontal');
+  });
+  it('measuring after a turn starts with the new direction on the label', () => {
+    const views = { frontal: [0.75, 8], oblique: [0.45, 45], side: [0.15, 80], 'side near the limit': [0.22, 66.5] } as const;
+    const turns = [['oblique', 'side'], ['oblique', 'frontal'], ['frontal', 'side'], ['side', 'frontal'], ['oblique', 'side near the limit']] as const;
+    for (const [from, to] of turns) for (const turnMs of [300, 600, 1000]) {
+      const view = createLiveView(), timer = createStartTimer(), a = views[from], b = views[to];
+      let started: string | null = null;
+      for (let t = 0; t <= 12000 && !started; t += 100) {
+        const k = Math.min(1, Math.max(0, (t - 4000) / turnMs)), done = t - 4000 - turnMs;
+        const label = view.update(t, { ratio: a[0] + (b[0] - a[0]) * k, yaw: a[1] + (b[1] - a[1]) * k });
+        if (done < 0) continue;
+        const r = timer.update(t, 'hold', 'hold', { ready: done >= READY_POLICY.holdMs, reason: 'ready', heldMs: done, feetClear: true } as never, view.changing() ? null : label);
+        if (r.start) started = label;
+      }
+      expect(`${from} > ${to} in ${turnMs}: ${started}`).toBe(`${from} > ${to} in ${turnMs}: ${to.split(' ')[0]}`);
+    }
+  });
+  it('time spent bent does not count towards a change', () => {
+    const view = createLiveView();
+    hold(view, 0, 1100, 0.22, 67);
+    for (let i = 0; i < 4; i++) { view.bent(); expect(hold(view, 2000 + i * 2000, 2400 + i * 2000, 0.24, 62)).toBe('side'); }
   });
   it('after a stall a clearly different direction shows at once', () => {
     const view = createLiveView();

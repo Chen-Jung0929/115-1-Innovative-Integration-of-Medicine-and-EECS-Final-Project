@@ -478,7 +478,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       // No 'stand still' until the angle is known: the tick needs it.
       const kind = hintHold.current.update(t, !next || (next.kind === 'hold' && !shownView.current) ? null : next.kind);
       setHint(old => next && kind === next.kind ? next : kind && old?.kind === kind ? old : null);
-      const timer = r && next && startTimer.current.update(t, kind, next.kind, r, shownView.current);
+      const timer = r && next && startTimer.current.update(t, kind, next.kind, r, viewHold.current.changing() ? null : shownView.current);
       setReady(r && timer ? { ...r, heldMs: timer.heldMs } : r);
       if (!r || !timer?.start) return;
       setHint(null); hintHold.current.reset(); startTimer.current.reset(); setStartGood(timer.good);
