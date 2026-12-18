@@ -55,6 +55,8 @@ describe('standing lines of the live picture', () => {
     const words = (blue: boolean) => drawBodyReferences(ink, sample, W, H, 'side', lines, blue).map(w => w.text);
     expect(words(true)).toEqual(['基準線', '腳尖線', '垂直線', `肩在線前 ${Math.round(10 / shank)}%`, `膝超過腳尖 ${Math.round(4 / shank)}%`, '上身前傾 38°', '小腿']);
     expect(words(false)).toEqual(['上身前傾 38°', '小腿']);
+    const j = { valid: true, state: 'TRACKED', reasons: [] }, lost = { ...sample, tracking: { ...sample.tracking, accepted: true, joints: { left: { ...j, valid: false, state: 'RECOVERING' }, right: { ...j, valid: false, state: 'RECOVERING' } } } } as unknown as typeof sample;
+    expect(drawBodyReferences(ink, lost, W, H, 'side', lines).map(w => w.text)).toEqual(['基準線', '腳尖線', '垂直線', '上身前傾 38°', '小腿']);
     // The feet have just moved: nothing is compared with the old line.
     const moved = p.map(q => ({ ...q, x: q.x + .3 }));
     expect(step(2100, moved, 'side')!.side!.shoulderAhead).toBeNull();

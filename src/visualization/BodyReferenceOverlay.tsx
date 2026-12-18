@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { sourcePoint, type Point } from '../biomechanics/knee';
 import { classifyView, LATERAL_INDICES, LATERAL_POLICY, nearSide, type ViewKind } from '../biomechanics/lateral';
 import { showDegrees } from '../app/plain';
+import { gateReason } from '../tracking/gate';
 import type { LiveLines } from '../motion/liveLines';
 import { BODY, REF, REF_OLD, overlayUnit } from './overlayStyle';
 import type { Word, WordBoard } from './OverlayWords';
@@ -91,19 +92,21 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
       dashed({ x: c.x + dx, y: c.y + dy }, { x: c.x - dx, y: c.y - dy }, [gap * 2.5, gap * 2]);
     }
     if (side && view === 'side') {
+      // As on the upload page: no percentages while the near knee cannot be trusted.
+      const sure = !gateReason(sample.tracking, [side.near]);
       const [s, h, k] = LATERAL_INDICES[side.near].map(i => point(i)) as [Point | string, Point | string, Point | string], f = side.facing;
       const ahead = f > 0 ? 'left' as const : 'right' as const, back = f > 0 ? 'right' as const : 'left' as const;
       if (typeof s !== 'string' && typeof h !== 'string') {
         const len = Math.hypot(s.x - h.x, s.y - h.y), y = h.y - len * 0.75;
         dashed(h, { x: h.x, y: h.y - len }, [gap * 2.5, gap * 2]);
         // Upright, it lies on the trunk line: no separate name.
-        if (Math.abs(s.x - h.x) > len * 0.15) words.push({ text: '垂直線', at: { x: h.x - f * gap * 3, y }, part: { x: h.x, y }, align: back, level: 'name', color: REF, slope: 0, run: len * 0.25 });
+        if (Math.abs(s.x - h.x) > len * 0.15) words.push({ text: '垂直線', at: { x: h.x - f * gap * 3, y }, part: { x: h.x, y }, align: back, level: 'name', color: REF, slope: 0, run: len * 0.25, /* Before the trunk lean, which would otherwise sit on this line. */ value: true });
       }
-      if (b && side.shoulderAhead !== null && typeof s !== 'string') {
+      if (sure && b && side.shoulderAhead !== null && typeof s !== 'string') {
         dashed({ x: b.x, y: s.y }, s, [gap * 1.5, gap * 1.5]);
         words.push({ text: `肩${side.shoulderAhead >= 0 ? '在線前' : '在線後'} ${Math.round(Math.abs(side.shoulderAhead) * 100)}%`, at: { x: s.x + f * gap * 4, y: s.y - gap * 7 }, part: s, align: ahead, level: 'name', color: REF, value: true });
       }
-      if (side.kneePast !== null && typeof k !== 'string') words.push({ text: side.kneePast > 0 ? `膝超過腳尖 ${Math.round(side.kneePast * 100)}%` : '膝在腳尖後方', at: { x: k.x + f * gap * 5, y: k.y }, part: k, align: ahead, level: 'name', color: REF, value: true });
+      if (sure && side.kneePast !== null && typeof k !== 'string') words.push({ text: side.kneePast > 0 ? `膝超過腳尖 ${Math.round(side.kneePast * 100)}%` : '膝在腳尖後方', at: { x: k.x + f * gap * 5, y: k.y }, part: k, align: ahead, level: 'name', color: REF, value: true });
     }
   }
   if (view === 'side') {
