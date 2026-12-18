@@ -33,7 +33,7 @@ export function referenceView(landmarks: readonly Landmark[], width: number, hei
   return classifyView(landmarks, width, height);
 }
 
-function lyingDown(landmarks: readonly Landmark[], width: number, height: number): boolean {
+export function lyingDown(landmarks: readonly Landmark[], width: number, height: number): boolean {
   const [ls, rs, lh, rh] = [11, 12, 23, 24].map(i => landmarks[i]!) as [Landmark, Landmark, Landmark, Landmark];
   const ax = ((lh.x + rh.x - ls.x - rs.x) / 2) * width, ay = ((lh.y + rh.y - ls.y - rs.y) / 2) * height;
   return Math.abs(ax) > Math.abs(ay);

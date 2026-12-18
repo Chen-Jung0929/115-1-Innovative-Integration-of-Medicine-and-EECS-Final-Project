@@ -15,11 +15,12 @@ describe('live camera view', () => {
   it('a stalled picture does not give the limit a second chance', () => {
     const view = createLiveView();
     for (let t = 0; t <= 2000; t += 100) view.update(t, { ratio: 0.22, yaw: 66 });
+    expect(view.bent()).toBe('side');
     view.pause(); expect(view.bent()).toBeNull();
     for (let t = 5000; t <= 6000; t += 100) view.update(t, { ratio: 0.23, yaw: 63 });
     expect(view.bent()).toBe('side');
     view.pause();
-    for (let t = 9000; t <= 9700; t += 100) view.update(t, { ratio: 0.45, yaw: 45 });
+    for (let t = 9000; t <= 9700; t += 100) view.update(t, { ratio: 0.38, yaw: 60 });
     expect(view.bent()).toBe('side');
     view.reset();
     for (let t = 17000; t <= 18000; t += 100) view.update(t, { ratio: 0.23, yaw: 63 });
@@ -29,10 +30,33 @@ describe('live camera view', () => {
     const view = createLiveView();
     for (let t = 0; t <= 2000; t += 100) view.update(t, { ratio: 0.15, yaw: 80 });
     let v = view.update(2100, { ratio: 0.45, yaw: 45 }); expect(v).toBe('side');
-    for (let t = 2200; t <= 3600; t += 100) v = view.update(t, { ratio: 0.45, yaw: 45 });
+    for (let t = 2200; t <= 4500; t += 100) v = view.update(t, { ratio: 0.45, yaw: 45 });
     expect(v).toBe('oblique');
-    for (let t = 3700; t <= 6000; t += 100) v = view.update(t, { ratio: 0.75, yaw: 5 });
+    for (let t = 4600; t <= 7500; t += 100) v = view.update(t, { ratio: 0.75, yaw: 5 });
     expect(v).toBe('frontal');
+  });
+  const hold = (view: ReturnType<typeof createLiveView>, from: number, to: number, ratio: number, yaw: number) => {
+    let v = null as ReturnType<typeof view.bent>;
+    for (let t = from; t <= to; t += 100) v = view.update(t, { ratio, yaw: yaw + (t / 100 % 3) - 1 });
+    return v;
+  };
+  it('the way someone walks in does not decide the label once they stand', () => {
+    const left = createLiveView();
+    expect(hold(left, 0, 3000, 0.4, 45)).toBe('oblique');
+    for (let t = 3100; t <= 5000; t += 100) left.update(t, null);
+    expect(hold(left, 5100, 8000, 0.22, 66.5)).toBe('side');
+    const turned = createLiveView(); // Stays in the picture and turns to a side view close to the limit.
+    expect(hold(turned, 0, 3000, 0.4, 45)).toBe('oblique');
+    expect(hold(turned, 3100, 7000, 0.22, 66.5)).toBe('side');
+    const front = createLiveView();
+    expect(hold(front, 0, 3000, 0.5, 40)).toBe('oblique');
+    expect(hold(front, 3100, 7000, 0.6, 16)).toBe('frontal');
+  });
+  it('after a stall a clearly different direction shows at once', () => {
+    const view = createLiveView();
+    expect(hold(view, 0, 3000, 0.15, 78)).toBe('side');
+    view.pause();
+    expect(hold(view, 6000, 6700, 0.75, 5)).toBe('frontal');
   });
   it('nothing is shown before 0.6 s or after the person has left for 0.6 s', () => {
     const view = createLiveView();
