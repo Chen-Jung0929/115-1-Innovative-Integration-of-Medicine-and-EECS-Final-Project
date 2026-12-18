@@ -77,7 +77,7 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
       if (word.level === 'name' && word.slope !== undefined && !word.value && Math.abs(k * step) > run + step * 0.5) continue;
       const along = Math.max(-run, Math.min(run, k * step)), slide = along * (word.slope ?? 0), bx = Math.max(unit, Math.min(width - w - unit, left + slide)), by = Math.max(unit, Math.min(bottom, y - h / 2 + k * step)), box = { x: bx, y: by, w, h };
       const hit = (placed.reduce((s, p) => s + shared(box, p), 0) + (covered ? shared(box, covered) : 0)) / (w * h);
-      // Covering someone else's ring makes the word look like its name; covering a joint hides the skeleton (ADR-177).
+      // Covering someone else's ring makes the word look like its name; covering a joint hides the skeleton (ADR-177), so the name of a line is then left out.
       const onMarks = marks.filter(m => shared(box, { x: m.x - r, y: m.y - r, w: r * 2, h: r * 2 }) > 0).reduce((s, m) => s + (Math.hypot(m.x - home.x, m.y - home.y) < unit ? 90 : 130), 0);
       // On a slanted line the part moves with the word: the point of the line level with it.
       const part = word.slope !== undefined ? { x: home.x + slide, y: home.y + along } : home;
@@ -88,7 +88,7 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
       // Past someone else's ring or line end it would be read as theirs: a plain name is then left out.
       const passed = leader ? marks.filter(m => m.named && Math.hypot(m.x - part.x, m.y - part.y) > unit * 4 && runsThrough(from, to, { x: m.x - unit * 2, y: m.y - unit * 2, w: unit * 4, h: unit * 4 })).length : 0;
       const cost = (crossed ? 500 : 0) + passed * 60 + (leader ? 12 + reach / unit * (word.point ? 4 : 2) : 0) + Math.max(0, Math.abs(k * step) - run) / step * 120 + (hit > 0 ? 1000 + hit * 1000 : 0) + onMarks + Math.abs(by + h / 2 - y) / step * 22 + (left === across && left !== here ? 30 : Math.abs(left - here) / unit * 1.6) + Math.abs(bx - left - slide) / unit * 2;
-      if (!best || cost < best.cost) best = { box, cost, hit: hit + (crossed || (passed > 0 && !word.point && !word.value) ? 1 : 0), leader, from, to };
+      if (!best || cost < best.cost) best = { box, cost, hit: hit + (crossed || ((passed > 0 || onMarks >= 130) && !word.point && !word.value) ? 1 : 0), leader, from, to };
     }
     if (!best || (best.hit > 0 && word.level === 'name')) continue;
     const b = best.box, far = Math.hypot(Math.max(b.x - x, 0, x - b.x - w), Math.max(b.y - y, 0, y - b.y - h));

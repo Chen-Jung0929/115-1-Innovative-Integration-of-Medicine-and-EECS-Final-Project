@@ -168,9 +168,9 @@ export function BodyReferenceOverlay({ sample, shown, lines, references = true, 
     ctx.clearRect(0, 0, width, height);
     const words = drawBodyReferences(ctx, sample, width, height, shown, lines, references);
     // CSS mirrors the lines; the words sit on their own layer, so only their places are flipped.
-    // The knee dots of the live page: no word on top of them.
-    const knees = !sample || !lines ? [] : [25, 26].flatMap(i => { const p = sourcePoint(sample.landmarks, i, width, height); return typeof p === 'string' ? [] : [mirrored ? { x: width - p.x, y: p.y } : p]; });
-    board.set('body', { marks: knees, words: !names ? [] : !mirrored ? words : words.map(w => ({ ...w, at: { x: width - w.at.x, y: w.at.y }, ...(w.part && { part: { x: width - w.part.x, y: w.part.y } }), ...(w.ends && { ends: w.ends.map(p => ({ x: width - p.x, y: p.y })) }), ...(w.slope === undefined ? {} : { slope: -w.slope }), align: w.align === 'left' ? 'right' : 'left' })) });
+    // The knee and ankle dots of the live page: no word on top of them.
+    const joints = !sample || !lines ? [] : [25, 26, 27, 28].flatMap(i => { const p = sourcePoint(sample.landmarks, i, width, height); return typeof p === 'string' ? [] : [mirrored ? { x: width - p.x, y: p.y } : p]; });
+    board.set('body', { marks: joints, words: !names ? [] : !mirrored ? words : words.map(w => ({ ...w, at: { x: width - w.at.x, y: w.at.y }, ...(w.part && { part: { x: width - w.part.x, y: w.part.y } }), ...(w.ends && { ends: w.ends.map(p => ({ x: width - p.x, y: p.y })) }), ...(w.slope === undefined ? {} : { slope: -w.slope }), align: w.align === 'left' ? 'right' : 'left' })) });
     return () => { board.delete('body'); };
   }, [sample, shown, lines, references, width, height, board, mirrored, names]);
   return <canvas ref={ref} width={width} height={height} className="reference-layer body-reference-layer" aria-label="肩線、髖關節連線、軀幹與參考線" />;
