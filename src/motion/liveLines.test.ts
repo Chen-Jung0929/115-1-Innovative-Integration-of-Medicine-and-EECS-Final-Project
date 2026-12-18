@@ -39,6 +39,26 @@ describe('standing lines of the live picture', () => {
     const hidden = front().map((p, i) => i === 31 ? { ...p, visibility: .6 } : p);
     expect(step(1700, hidden, 'frontal')!.toes.map(t => Math.round(t.x))).toEqual([420]);
   });
+  it('front: keeps the standing slope of the shoulder and hip lines', () => {
+    const tilted = front().map((p, i) => i === 11 ? { ...p, y: p.y + .02 } : p), step = createLiveLines(W, H);
+    expect(step(0, tilted, 'frontal')!.standing).toBeUndefined();
+    const a = run(step, 100, 1500, tilted, 'frontal')!.standing!, deg = Math.atan2(.02, .2) * 180 / Math.PI;
+    expect(a.shoulderDeg).toBeCloseTo(deg, 1); expect(a.hipDeg).toBeCloseTo(0, 3);
+    expect(run(step, 1600, 2500, front(.1), 'frontal')!.standing!.shoulderDeg).toBeCloseTo(deg, 1);
+  });
+  it('side: writes the same trunk lean as the card, and where shoulder and knee are', () => {
+    const ink = new Proxy({}, { get: () => () => undefined, set: () => true }) as CanvasRenderingContext2D;
+    const step = createLiveLines(W, H); run(step, 0, 1500, side(), 'side');
+    const p = side(.1), lines = run(step, 1600, 2000, p, 'side')!, shank = Math.hypot(.1, .16);
+    expect(lines.side!.shoulderAhead).toBeCloseTo(.1 / shank, 2); expect(lines.side!.kneePast).toBeCloseTo(.04 / shank, 2);
+    const sample = { ...makeSample({ landmarks: p }), liveAngles: { view: 'side' as const, source: '2d' as const, knee: { left: 60, right: 60 }, hip: { left: 60, right: 60 }, trunkLean: 38.4, shankLean: null } };
+    const words = (blue: boolean) => drawBodyReferences(ink, sample, W, H, 'side', lines, blue).map(w => w.text);
+    expect(words(true)).toEqual(['基準線', '腳尖線', '垂直線', `肩在線前 ${Math.round(10 / shank)}%`, `膝超過腳尖 ${Math.round(4 / shank)}%`, '上身前傾 38°', '小腿']);
+    expect(words(false)).toEqual(['上身前傾 38°', '小腿']);
+    // The feet have just moved: nothing is compared with the old line.
+    const moved = p.map(q => ({ ...q, x: q.x + .3 }));
+    expect(step(2100, moved, 'side')!.side!.shoulderAhead).toBeNull();
+  });
   it('turned while the label has not followed yet: no lines', () => {
     const step = createLiveLines(W, H); run(step, 0, 1500, front(), 'frontal');
     const turned = front().map((p, i) => i === 11 ? { ...p, x: .55 } : i === 12 ? { ...p, x: .45 } : p); // Shoulder/torso 0.4.
@@ -53,6 +73,7 @@ describe('standing lines of the live picture', () => {
     const names = (l: typeof lines) => drawBodyReferences(ink, sample, W, H, 'frontal', l).map(w => w.text);
     expect(names(lines)).toEqual(['基準線', '腳尖線', '肩線', '髖關節連線', '身體中線']);
     expect(names(null)).toEqual(['肩線', '髖關節連線', '身體中線']);
+    expect(drawBodyReferences(ink, sample, W, H, 'frontal', lines, false).map(w => w.text)).toEqual(['肩線', '髖關節連線', '身體中線']);
     expect(names({ ...lines!, baseline: { ...lines!.baseline!, old: true } })).not.toContain('基準線');
   });
 });

@@ -5,19 +5,18 @@ type Item = [text: string, color: string, dashed: boolean];
 
 /**
  * Colour key under the video: four meanings always in sight, each line's name one tap away.
- * `checks`: the squat check lines are drawn; `standing`: only the baseline and toe lines of them (live page); `guides`: the Beta lines are drawn; `pelvis`: which estimated pelvis points.
+ * `checks`: the squat check lines are drawn; `standing`: the same lines on the live page, without prompts; `guides`: the Beta lines are drawn; `pelvis`: which estimated pelvis points.
  */
 export function LineLegend({ view, checks = true, standing = false, guides = false, live = false, oldBaseline = false, pelvis, names = false, onNames, onStanding }: {
   view: ViewKind | null | undefined; checks?: boolean; standing?: boolean; guides?: boolean; live?: boolean; oldBaseline?: boolean; pelvis?: 'side' | 'frontal' | undefined;
   /** Line names written on the picture, and the switch for it (left out where the overlay cannot show them). */ names?: boolean; onNames?: (on: boolean) => void;
-  /** Switch for the baseline and toe lines (live page; left out where the view has none). */ onStanding?: ((on: boolean) => void) | undefined;
+  /** Switch for the blue lines (live page; left out where the view has none). */ onStanding?: ((on: boolean) => void) | undefined;
 }) {
   const side = view === 'side', items: Item[] = [];
-  if (side) items.push([checks ? '上身（髖到肩）和小腿' : '上身（髖到肩）', BODY, false]);
+  if (side) items.push([checks || live ? '上身（髖到肩）和小腿' : '上身（髖到肩）', BODY, false]);
   else items.push(['肩線、髖關節連線、身體中線', BODY, false]);
-  if (checks || standing) items.push(side ? ['基準線：站直時過腳踝的垂直線', REF, false] : ['基準線：站直時的身體中線', REF, false]);
-  if (standing && !checks) items.push(['腳尖線：看膝蓋的位置', REF, true]);
-  if (checks) {
+  if (checks || standing) {
+    items.push(side ? ['基準線：站直時過腳踝的垂直線', REF, false] : ['基準線：站直時的身體中線', REF, false]);
     if (oldBaseline) items.push(['淡色基準線：腳已移動，暫不判斷', REF_OLD, true]);
     items.push(['腳尖線：看膝蓋的位置', REF, true], side ? ['過髖的垂直線：看上身前傾', REF, true] : ['站直時的肩線和髖線：看有沒有歪', REF, true]);
   }
@@ -32,11 +31,11 @@ export function LineLegend({ view, checks = true, standing = false, guides = fal
     <summary aria-label="標線說明"><span className="line-key">{key.map(([t, c]) => <span key={t}><i style={{ background: c }} />{t}</span>)}</span></summary>
     <ul>{items.map(([t, c, dashed]) => <li key={t}><span className="swatch"><i style={{ borderTopColor: c, borderTopStyle: dashed ? 'dashed' : 'solid' }} /></span>{t}</li>)}</ul>
     <p>字的顏色和它說的線相同。{checks && '紅底白字：超過門檻，先看這個；'}有框的字：值得留意的觀察或狀態；沒有框的字：線的名稱或正常數值。</p>
-    {side && checks && <p>「%」是和小腿長度相比。</p>}
+    {side && (checks || standing) && <p>「%」是和小腿長度相比。</p>}
     {onNames && <p>平常只寫偏掉的地方。打開「顯示全部文字」會寫出每條線的名稱和數值。</p>}
   </details>
     {onNames && <label className="switch"><input type="checkbox" role="switch" checked={names} onChange={e => onNames(e.target.checked)} /><span>顯示全部文字</span></label>}
-    {onStanding && <label className="switch standing-switch"><input type="checkbox" role="switch" checked={standing} onChange={e => onStanding(e.target.checked)} /><span>基準線和腳尖線</span></label>}
+    {onStanding && <label className="switch standing-switch"><input type="checkbox" role="switch" checked={standing} onChange={e => onStanding(e.target.checked)} /><span>藍色參考線</span></label>}
     {guides && <p className="small muted">Beta 參考線是畫面估計，僅供參考。{live && '光線不足或腿和背景分不開時會跳動。'}</p>}
   </div>;
 }

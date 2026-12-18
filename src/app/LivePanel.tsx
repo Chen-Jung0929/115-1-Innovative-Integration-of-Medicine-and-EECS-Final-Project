@@ -130,7 +130,7 @@ export type SegmentLink = { recordingId: string; offsetMs: number;
   usedModel?: boolean };
 /** Saved live results kept by the parent while the camera page is closed (ADR-092). Mutated in place. */
 export type LiveKeep = {
-  preferences: { facing: Facing; mirrored: boolean; record: boolean; referenceLines: boolean; moreGuides: boolean; /** Baseline and toe lines. */ standingLines: boolean };
+  preferences: { facing: Facing; mirrored: boolean; record: boolean; referenceLines: boolean; moreGuides: boolean; /** The blue reference lines. */ blueLines: boolean };
   results: Session[];
   links: Record<string, SegmentLink>;
   getRecordings: () => CameraRecording[];
@@ -141,7 +141,7 @@ export function createLiveKeep(): LiveKeep {
   const listeners = new Set<() => void>();
   let recordings: CameraRecording[] = [];
   return {
-    preferences: { facing: 'user', mirrored: true, record: true, referenceLines: true, moreGuides: false, standingLines: true },
+    preferences: { facing: 'user', mirrored: true, record: true, referenceLines: true, moreGuides: false, blueLines: true },
     results: [], links: {},
     getRecordings: () => recordings,
     setRecordings: next => { recordings = next; for (const listener of listeners) listener(); },
@@ -175,9 +175,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const [referenceLines, setReferenceLines] = useState(store.preferences.referenceLines);
   /** Extra squat reference lines on the live picture; off by default and not drawn into the recording. */
   const [moreGuides, setMoreGuides] = useState(store.preferences.moreGuides);
-  /** Baseline and toe lines, with their own switch under the picture: off when they are too much. */
-  const [standingLines, setStandingLines] = useState(store.preferences.standingLines);
-  const standingRef = useRef(standingLines); standingRef.current = standingLines;
+  /** The blue reference lines have their own switch under the picture: off when they are too much. */
+  const [blueLines, setBlueLines] = useState(store.preferences.blueLines);
   const [lineNames, setLineNames] = useState(false);
   const [wordBoard] = useState<WordBoard>(() => new Map());
   const video = useRef<HTMLVideoElement>(null);
@@ -211,7 +210,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const gate = useRef<ReturnType<typeof createReadyGate> | null>(null);
   const liveAngles = useRef<ReturnType<typeof createLiveAngles> | null>(null);
-  // ADR-173: standing baseline and toe lines, kept from the wait before the start.
+  // ADR-173: reference lines; they need to see the person stand, so they start in the wait before the start.
   const liveLines = useRef<ReturnType<typeof createLiveLines> | null>(null);
   // ADR-171: weights for this camera run's pose model. Squats only, as on the upload page; a failed load leaves the 3D estimate.
   const angleWeights = useRef<AngleStudentModel | null>(null);
@@ -241,8 +240,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const [startCue, setStartCue] = useState(0);
   const [startGood, setStartGood] = useState(true);
   useEffect(() => {
-    store.preferences = { facing, mirrored, record, referenceLines, moreGuides, standingLines };
-  }, [store, facing, mirrored, record, referenceLines, moreGuides, standingLines]);
+    store.preferences = { facing, mirrored, record, referenceLines, moreGuides, blueLines };
+  }, [store, facing, mirrored, record, referenceLines, moreGuides, blueLines]);
   const rec = useRef<{ id: string; raw: SegmentRecorder | null; skel: SegmentRecorder | null; mediaStartMs: number | null; timer: ReturnType<typeof setTimeout>; stalls: ReturnType<typeof createStallMonitor> } | null>(null);
   const pendingLink = useRef<SegmentLink | null>(null);
   const composite = useRef<{
@@ -261,8 +260,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const markerVariant = state === 'live' ? pelvisModelVariant(runInfo.current?.model) : 'full';
   const wantMarkers = referenceLines && state !== 'off' && (!model || state === 'live');
   const markers = usePelvisStudentStatus(wantMarkers, markerVariant);
-  const recordingStyle = useRef<RecordingStyle>({ side, referenceLines, student: markers.model });
-  recordingStyle.current = { side, referenceLines, student: markers.model };
+  const recordingStyle = useRef<RecordingStyle>({ side, referenceLines, blueLines, student: markers.model });
+  recordingStyle.current = { side, referenceLines, blueLines, student: markers.model };
   // ADR-101: experimental pelvic tilt change, side view only. Weights load when the camera first opens.
   const [pelvicWanted, setPelvicWanted] = useState(false);
   const pelvicWeights = usePelvicWeights(pelvicWanted);
@@ -513,7 +512,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     if (next.sampleIndex % LIVE_SAMPLING_HZ === 0) setLivePerf(perf.current?.summary() ?? null);
     next.liveAngles = (liveAngles.current ??= newLiveAngles(c.width, c.height)).read(next, t, shownView.current);
     const standing = lines(t, next.tracking.accepted ? next.landmarks : null, shownView.current);
-    latest.current = overlayFrames.current!(next, shownView.current, standingRef.current ? standing : null);
+    latest.current = overlayFrames.current!(next, shownView.current, standing);
     setFrame(latest.current); setLiveNotice(held);
     setCues(squatRef.current ? cueShow.current(next.sourceTimeMs, liveChecks.current?.(next, shownView.current) ?? []) : []);
     const pw = pelvicRef.current.weights;
@@ -807,7 +806,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           style={{ '--source-ratio': size.width / size.height } as CSSProperties} hidden={state === 'off'}>
           <video ref={video} playsInline muted aria-label="即時鏡頭畫面" />
           {!frameStalled && <Overlay sample={sample} width={size.width} height={size.height} side={side} muted={showReferenceLines} />}
-          {showReferenceLines && <BodyReferenceOverlay sample={sample} shown={cameraView} lines={standingLines ? frame?.lines : null} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} />}
+          {showReferenceLines && <BodyReferenceOverlay sample={sample} shown={cameraView} lines={frame?.lines} references={blueLines} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} />}
           {guideFrame && <GuideOverlay sample={sample} frame={guideFrame} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} held={guideHeld} />}
           {live && !frameStalled && measuring && !(startCue > 0 && startGood && !liveNotice && pill?.tone === 'wait') && <StatusPill pill={pill} />}
           {live && !frameStalled && measuring && pill?.tone === 'bad' && sample && <CueCircles cues={cues} landmarks={sample.landmarks} width={size.width} height={size.height} />}
@@ -823,7 +822,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {live && referenceLines && !markers.model && !markers.failed && <p role="status" className="small muted">載入團隊標線…</p>}
         {showReferenceLines && markers.model && sample?.tracking.accepted && !pelvisDrawing &&
           <p className="small muted">這一格無法估計骨盆標線</p>}
-        {showReferenceLines && <LineLegend view={sample && referenceView(sample.landmarks, size.width, size.height, cameraView)} checks={false} standing={standingLines && cameraView !== 'oblique'} onStanding={cameraView === 'oblique' ? undefined : setStandingLines} guides={!!guideFrame && guideFrame.view !== 'oblique'} live pelvis={pelvisDrawing?.kind} names={lineNames} onNames={setLineNames} />}
+        {showReferenceLines && <LineLegend view={sample && referenceView(sample.landmarks, size.width, size.height, cameraView)} checks={false} standing={blueLines && cameraView !== 'oblique'} onStanding={cameraView === 'oblique' ? undefined : setBlueLines} guides={!!guideFrame && guideFrame.view !== 'oblique'} live pelvis={pelvisDrawing?.kind} names={lineNames} onNames={setLineNames} />}
         {live && measuring && livePerf && <PerformanceDetails perf={livePerf} />}
       </div><div className="readout" data-sample-index={sample?.sampleIndex} data-source-time-ms={sample?.sourceTimeMs}>
         <div className="group"><h3 className="group-title">{liveAnglesTitle(sample?.liveAngles)}</h3>

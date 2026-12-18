@@ -12,7 +12,7 @@ export interface LiveOverlayFrame {
   shown?: ViewKind;
   sample: Sample;
   pelvisView: ViewKind | null;
-  /** Standing baseline and toe lines, when this frame has them. */
+  /** What the live page draws besides the body lines, when this frame has it. */
   lines?: LiveLines;
 }
 
@@ -31,6 +31,8 @@ export function createLiveOverlayFrames(width: number, height: number) {
 export interface RecordingStyle {
   side: AnatomicalSide | 'both';
   referenceLines: boolean;
+  /** The blue lines among them (the switch under the live picture); on unless turned off. */
+  blueLines?: boolean;
   student: PelvisStudentModel | undefined;
 }
 
@@ -46,7 +48,7 @@ export function createRecordingLayer(width: number, height: number) {
   return (output: Pick<CanvasRenderingContext2D, 'drawImage'>, frame: LiveOverlayFrame, style: RecordingStyle) => {
     const { sample, pelvisView } = frame;
     if (!sample.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return;
-    if (sample !== last?.sample || frame.shown !== last.shown || pelvisView !== last.pelvisView || previous?.side !== style.side || previous.referenceLines !== style.referenceLines ||
+    if (sample !== last?.sample || frame.shown !== last.shown || pelvisView !== last.pelvisView || previous?.side !== style.side || previous.referenceLines !== style.referenceLines || previous.blueLines !== style.blueLines ||
         previous.student !== style.student) {
       ctx.clearRect(0, 0, width, height);
       ctx.save();
@@ -54,7 +56,7 @@ export function createRecordingLayer(width: number, height: number) {
       ctx.restore();
       if (style.referenceLines) {
         ctx.save();
-        drawBodyReferences(ctx, sample, width, height, frame.shown, frame.lines);
+        drawBodyReferences(ctx, sample, width, height, frame.shown, frame.lines, style.blueLines ?? true);
         ctx.restore();
         // Mirror the live display only. The original and its annotated copy
         // share camera coordinates and the label text must read left to right.
