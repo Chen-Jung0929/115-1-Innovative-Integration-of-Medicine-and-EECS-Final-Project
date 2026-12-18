@@ -77,8 +77,8 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
       if (word.level === 'name' && word.slope !== undefined && !word.value && Math.abs(k * step) > run + step * 0.5) continue;
       const along = Math.max(-run, Math.min(run, k * step)), slide = along * (word.slope ?? 0), bx = Math.max(unit, Math.min(width - w - unit, left + slide)), by = Math.max(unit, Math.min(bottom, y - h / 2 + k * step)), box = { x: bx, y: by, w, h };
       const hit = (placed.reduce((s, p) => s + shared(box, p), 0) + (covered ? shared(box, covered) : 0)) / (w * h);
-      // Covering someone else's ring makes the word look like its name.
-      const onMarks = marks.filter(m => shared(box, { x: m.x - r, y: m.y - r, w: r * 2, h: r * 2 }) > 0).reduce((s, m) => s + (Math.hypot(m.x - home.x, m.y - home.y) < unit || !m.named ? 60 : 130), 0);
+      // Covering someone else's ring makes the word look like its name; covering a joint hides the skeleton (ADR-177).
+      const onMarks = marks.filter(m => shared(box, { x: m.x - r, y: m.y - r, w: r * 2, h: r * 2 }) > 0).reduce((s, m) => s + (Math.hypot(m.x - home.x, m.y - home.y) < unit ? 90 : 130), 0);
       // On a slanted line the part moves with the word: the point of the line level with it.
       const part = word.slope !== undefined ? { x: home.x + slide, y: home.y + along } : home;
       const from = nearest(box, part), reach = Math.hypot(part.x - from.x, part.y - from.y), leader = word.slope !== undefined ? reach > unit * (word.align === 'center' ? 5 : 7) : reach > unit * 7 || Math.hypot(nearest(box, { x, y }).x - x, nearest(box, { x, y }).y - y) > unit * 4;

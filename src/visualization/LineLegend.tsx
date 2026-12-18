@@ -5,7 +5,7 @@ type Item = [text: string, color: string, dashed: boolean];
 
 /**
  * Colour key under the video: four meanings always in sight, each line's name one tap away.
- * `checks`: the squat check lines are drawn; `standing`: the same lines on the live page, without prompts; `guides`: the Beta lines are drawn; `alerts`: the live page circles what to correct in red; `pelvis`: which estimated pelvis points.
+ * `checks`: the squat check lines are drawn; `standing`: the same lines on the live page, without prompts; `guides`: the Beta lines are drawn; `alerts`: the live page draws what to correct in red; `pelvis`: which estimated pelvis points.
  */
 export function LineLegend({ view, checks = true, standing = false, guides = false, alerts = false, live = false, oldBaseline = false, pelvis, names = false, onNames, onStanding }: {
   view: ViewKind | null | undefined; checks?: boolean; standing?: boolean; guides?: boolean; alerts?: boolean; live?: boolean; oldBaseline?: boolean; pelvis?: 'side' | 'frontal' | undefined;

@@ -9,7 +9,7 @@ const DEEP = '蹲得夠深';
 const NAMES: Record<ViewKind, string> = { side: '側面拍攝', oblique: '斜角拍攝', frontal: '正面拍攝' };
 /** Shorter wording for the two prompts that name body lines instead of what is wrong. */
 const PLAIN_CUE: Record<string, string> = { pelvis: '兩邊髖部不一樣高', 'trunk-tibia': '上身太往前倒' };
-/** What the short wording leaves out: the side, or the other places that are circled. */
+/** What the short wording leaves out: the side, or the other places drawn in red. */
 const rest = ({ id, text }: Pick<Cue, 'id' | 'text'>) => {
   const inside = text.match(/（(.*)）$/)?.[1];
   if (id === 'pelvis') return text.match(/往([左右])傾/)?.[1]?.concat('邊比較低');
