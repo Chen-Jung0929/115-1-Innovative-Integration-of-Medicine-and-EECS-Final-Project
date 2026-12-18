@@ -6,6 +6,7 @@ import { FEET_HINT, feetInView, footInView } from '../biomechanics/feet';
 import { LATERAL_INDICES, SIDE_PLUMB_INDICES } from '../biomechanics/lateral';
 import { type BodyPart } from '../motion/frontalCues';
 import { OBLIQUE_MIN_SHOULDER_RATIO, type FrontalFrame } from '../motion/frontalTimeline';
+import { showDegrees } from '../app/plain';
 import { ALERT, BODY, REF, REF_OLD, kneeWedge, overlayUnit } from './overlayStyle';
 import type { Word, WordBoard } from './OverlayWords';
 
@@ -84,7 +85,7 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
         line(H, { x: H.x, y: H.y - len }, REF, unit * 0.7, [unit * 2.5, unit * 2]);
         line(H, S, trunkHot ? ALERT : BODY, unit * 1.2);
         // Behind the trunk: in front of it the shank direction line ran into the value, so it read as that line's angle.
-        if (lat.trunkLean.valid && (names || trunkHot)) label(`上身前傾 ${Math.round(lat.trunkLean.value)}°`, { x: front > 0 ? Math.min(H.x, S.x) - unit * 4 : Math.max(H.x, S.x) + unit * 4, y: (H.y + S.y) / 2 }, front > 0 ? 'right' : 'left', past(trunkHot));
+        if (lat.trunkLean.valid && (names || trunkHot)) label(`上身前傾 ${showDegrees(lat.trunkLean.value)}`, { x: front > 0 ? Math.min(H.x, S.x) - unit * 4 : Math.max(H.x, S.x) + unit * 4, y: (H.y + S.y) / 2 }, front > 0 ? 'right' : 'left', past(trunkHot));
       }
       if (A && K) line(A, K, BODY, unit * 0.9);
       if (names) {

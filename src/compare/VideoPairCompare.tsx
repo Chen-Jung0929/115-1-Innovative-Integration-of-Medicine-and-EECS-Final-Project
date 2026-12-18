@@ -17,6 +17,7 @@ import { AnalysisProgress } from '../app/AnalysisProgress';
 import type { LiveKeep } from '../app/LivePanel';
 import { durationLabel } from '../app/analysisTiming';
 import { PairReviewWindow } from './PairReviewWindow';
+import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
 import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
 import { LineLegend } from '../visualization/LineLegend';
@@ -420,7 +421,9 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
     const index = shownFrames?.[r].sample?.sampleIndex;
     return index === undefined ? undefined : timelines?.[r].get(index);
   };
-  const views = [...new Set(roles.map(postureFor).filter(linesDrawn).map(f=>f!.view))];
+  const postures = roles.map(postureFor).filter(f => !!f?.tracked);
+  /** One colour key per kind of drawing on screen; null = body lines only. */
+  const views = [...new Set(postures.map(f => linesDrawn(f) ? f!.view : null))];
   const changeText = (deg: number | null) => deg === null ? '無法估計' :
     Math.abs(deg) < .05 ? '兩次接近' : `後測${deg>0?'多':'少'} ${Math.abs(deg).toFixed(1)}°`;
   function chooseSide(next: AnatomicalSide) {
@@ -483,8 +486,10 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
             {!clip && <button className="record-source" type="button" onClick={() => onRecord(role)}>
               錄製{label[role]}
             </button>}
-            {session && frame && <Overlay sample={sampleWithFootHold(frame.drawn ?? frame.sample, posture?.footHold)} width={width} height={height} side="both" muted={showLines && linesDrawn(posture)} />}
+            {session && frame && <Overlay sample={sampleWithFootHold(frame.drawn ?? frame.sample, posture?.footHold)} width={width} height={height} side="both" muted={showLines} />}
             {session && frame && showLines && <FrontalOverlay sample={sampleWithFootHold(frame.drawn ?? frame.sample, posture?.footHold)} frame={posture} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
+            {/* Oblique: no posture checks, so only the body lines, like the live and upload pages. */}
+            {session && frame && showLines && !linesDrawn(posture) && <BodyReferenceOverlay sample={frame.drawn ?? frame.sample} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
             {session && frame && showLines && <OverlayWords board={wordBoards[role]} width={width} height={height}/>}
           </div>
           {report && <p className="pair-frame-reading small"><span>{sideLabel[side]}彎曲{source && SOURCE_SUFFIX[source]}</span>
@@ -557,7 +562,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       </div>}
       {report && <div className="pair-notes">
         {!playing && !shownFrames && !seekError && <p className="small">正在對照影格…</p>}
-        {showLines && views.map((view,i)=><LineLegend key={view} view={view} names={lineNames} {...(i===0?{onNames:setLineNames}:{})}/>)}
+        {showLines && views.map((view,i)=><LineLegend key={view ?? 'body'} view={view} checks={view !== null} names={lineNames} {...(i===0?{onNames:setLineNames}:{})}/>)}
       </div>}
       </PairReviewWindow>
     </section>

@@ -222,7 +222,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .pill-icon circle { stroke: none; fill: #2fb457; } .bad > .pill-icon circle { fill: #ff453a; } .warn > .pill-icon circle { fill: #ffb340; } .warn > .pill-icon path { stroke: #1c1c1e; }
 /* Colour key sits under the video so the picture stays clear: four meanings, line names on tap */
 .line-legend { margin: 8px 0 0; font-size: .85rem; color: var(--muted); }
-.line-legend > summary { padding: 6px 0; color: inherit; font-weight: 400; }
+.line-legend > summary { display: flex; align-items: flex-end; padding: 6px 0; color: inherit; font-weight: 400; }
 /* Text switch beside the key, Beta note on its own row */
 .line-legend-row { display: grid; grid-template-columns: 1fr auto; align-items: start; gap: 0 12px; margin-top: 8px; }
 .line-legend-row > .switch { padding: 4px 0; }
