@@ -465,7 +465,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     // Judged while upright, like an uploaded clip: a deep squat changes the proportions.
     const bent = person && (['left', 'right'] as const).some(s => (flexionProxy(kneeAngle(person, s, c.width, c.height)) ?? 0) > OFFLINE_CALIBRATION.relaxedMaxKneeFlexionDeg);
     const ratio = person && viewRatio(person, c.width, c.height);
-    shownView.current = bent || (shownView.current && person && ratio !== null && lyingDown(person, c.width, c.height)) ? viewHold.current.bent() : viewHold.current.update(t, person && ratio !== null ? { ratio, yaw: shoulderYawDeg(person) } : null);
+    shownView.current = bent || (shownView.current && person && ratio !== null && lyingDown(person, c.width, c.height)) ? viewHold.current.bent() : viewHold.current.update(t, person && ratio !== null ? { ratio, yaw: shoulderYawDeg(person) } : null, !!a);
     setCameraView(shownView.current); if (shownView.current) obliqueView.current = shownView.current === 'oblique';
     lastSampleMs.current = t;
     let current = a;

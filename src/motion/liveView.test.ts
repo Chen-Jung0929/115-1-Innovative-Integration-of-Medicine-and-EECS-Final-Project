@@ -70,6 +70,22 @@ describe('live camera view', () => {
       expect(`${from} > ${to} in ${turnMs}: ${started}`).toBe(`${from} > ${to} in ${turnMs}: ${to.split(' ')[0]}`);
     }
   });
+  it('while measuring, the body moving in each repetition does not change the label', () => {
+    const run = (measuring: boolean) => {
+      const view = createLiveView(), seen: (string | null)[] = [];
+      hold(view, 0, 3000, 0.45, 40);
+      // Raising the arms: for 1.8 s of every 4 s the shoulders look like facing the camera.
+      for (let t = 3100; t <= 40000; t += 100) seen.push(view.update(t, t % 4000 < 2200 ? { ratio: 0.45, yaw: 40 } : { ratio: 0.62, yaw: 8 }, measuring));
+      return seen.filter((v, i) => i > 0 && v !== seen[i - 1]).length;
+    };
+    expect(run(true)).toBe(0);
+  });
+  it('while measuring, someone who really turns gets the new label after some seconds', () => {
+    const view = createLiveView(); hold(view, 0, 3000, 0.15, 80);
+    let at: number | null = null;
+    for (let t = 3100; t <= 12000; t += 100) if (view.update(t, { ratio: 0.75, yaw: 5 }, true) === 'frontal') at ??= t;
+    expect(at).toBeGreaterThan(5500); expect(at).toBeLessThan(8000);
+  });
   it('time spent bent does not count towards a change', () => {
     const view = createLiveView();
     hold(view, 0, 1100, 0.22, 67);

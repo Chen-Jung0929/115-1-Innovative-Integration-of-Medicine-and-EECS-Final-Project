@@ -5,10 +5,12 @@ import { CHECK_VIEW_POLICY, LATERAL_POLICY, type ViewKind } from '../biomechanic
  * is upright, on the median of the last 2 s, so one noisy frame near a limit decides nothing. Once the same view has been
  * seen on a person who stands still in that direction, it changes only when the numbers pass the limit by a margin: a camera
  * placed right on a limit must not flip between two labels, because the pelvis markers and the source of the angles follow
- * the label. Someone walking in or turning has not settled, so the plain limits apply until they stand.
+ * the label. While measuring, the camera stays put and the body moves: raising the arms, curling or sitting up turns the
+ * shoulders in every repetition. A view then changes only after it has differed without a break for `measuringChangeMs`.
+ * Someone walking in or turning has not settled, so the plain limits apply until they stand.
  */
 export const LIVE_VIEW_POLICY = {
-  version: 'live-view-v1', windowMs: 2000, firstMs: 600, lostMs: 600, changeMs: 1000, ratioMargin: 0.06, yawMarginDeg: 6,
+  version: 'live-view-v1', windowMs: 2000, firstMs: 600, lostMs: 600, changeMs: 1000, measuringChangeMs: 3000, ratioMargin: 0.06, yawMarginDeg: 6,
   /** Settled = over a full window the shoulder turn varied less than this (10th to 90th percentile). */
   settledYawDeg: 14, settledRatio: 0.15,
 } as const;
@@ -34,7 +36,7 @@ export function createLiveView() {
   const clear = () => { shown = null; other = null; seen = []; lostSince = null; };
   return {
     /** One upright frame; null numbers when nobody usable is in the picture. */
-    update(t: number, numbers: { ratio: number; yaw: number | null } | null): ViewKind | null {
+    update(t: number, numbers: { ratio: number; yaw: number | null } | null, measuring = false): ViewKind | null {
       if (!numbers) {
         lostSince ??= t;
         if (t - lostSince >= LIVE_VIEW_POLICY.lostMs) { const since = lostSince; clear(); settled = null; lostSince = since; }
@@ -49,13 +51,14 @@ export function createLiveView() {
       const steady = spread(yaws) <= LIVE_VIEW_POLICY.settledYawDeg && spread(ratios) <= LIVE_VIEW_POLICY.settledRatio;
       // Turning on the spot: what was settled no longer holds.
       if (!steady && age >= LIVE_VIEW_POLICY.changeMs) settled = null;
+      if (measuring && shown !== null) settled = shown;
       let now = viewFromNumbers(ratio, yaw, settled);
       // A few frames after a stall change it only when they are far past the limit: a body starting to bend shifts the numbers.
       if (settled !== null && now !== settled && age < LIVE_VIEW_POLICY.changeMs) now = viewFromNumbers(ratio, yaw, settled, 2);
       // A clear turn changes the label at once; numbers just past a limit must last.
-      if (shown === null || now === shown || viewFromNumbers(ratio, yaw, shown) !== shown) other = null;
+      if (shown === null || now === shown || (!measuring && viewFromNumbers(ratio, yaw, shown) !== shown)) other = null;
       else if (other?.view !== now) { other = { view: now, since: t }; return shown; }
-      else if (t - other.since < LIVE_VIEW_POLICY.changeMs) return shown;
+      else if (t - other.since < (measuring ? LIVE_VIEW_POLICY.measuringChangeMs : LIVE_VIEW_POLICY.changeMs)) return shown;
       else other = null;
       if (steady && age >= LIVE_VIEW_POLICY.windowMs * 0.9) settled = now;
       return shown = now;
