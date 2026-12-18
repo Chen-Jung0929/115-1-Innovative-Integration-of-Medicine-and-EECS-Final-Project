@@ -55,10 +55,10 @@ describe('words on the video', () => {
       for (const q of out) if (q !== p) for (let i = 0; i <= 20; i++) expect(apart({ x: p.from!.x + (p.to!.x - p.from!.x) * i / 20, y: p.from!.y + (p.to!.y - p.from!.y) * i / 20, w: 0, h: 0 }, { x: q.x + 2, y: q.y + 2, w: q.w - 4, h: q.h - 4 }), `${p.word.text} / ${q.word.text}`).toBe(true);
     }
   });
-  it('a value stops at the end of its slanted line, then moves beside it with a leader', () => {
+  it('a value stays next to its slanted line, between the ends, or gets a leader', () => {
     const lean: Word = { ...word('上身前傾 49°', 200, 300, 'name', 'center'), slope: 0, run: 20, part: { x: 200, y: 300 } };
     const p = place([word('上身側傾', 200, 290, 'alert', 'center'), word('左膝往內', 200, 310, 'alert', 'center')], [lean]).find(q => q.word === lean);
-    if (p) expect(Math.abs(p.y + p.h / 2 - 300) <= 21 || p.leader).toBe(true);
+    if (p) expect(Math.hypot(Math.max(p.x - 200, 0, 200 - p.x - p.w), Math.max(p.y - 320, 0, 280 - p.y - p.h)) <= U * 5 || p.leader).toBe(true);
   });
   it('a word on a slanted line slides along the line when its spot is taken (ADR-165)', () => {
     const blocker = word('上身側傾', 200, 300, 'alert', 'center'), lean: Word = { ...word('上身前傾 49°', 200, 300, 'alert', 'center'), slope: 1 };

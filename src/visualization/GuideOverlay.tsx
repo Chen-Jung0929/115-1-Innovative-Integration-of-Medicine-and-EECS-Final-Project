@@ -83,7 +83,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     ctx.fillStyle = COM; ctx.beginPath(); ctx.arc(p.x, p.y, unit * 1.1, 0, 2 * Math.PI); ctx.fill();
   };
   const quiet = (ok: boolean, draw: () => void) => { ctx.globalAlpha = ok ? QUIET : 1; draw(); ctx.globalAlpha = 1; };
-  const say = (text: string | null, name: string, at: Point, align: 'left' | 'right', color: string, part: Point, point = false) => { const t = text ?? (names ? name : null); if (t) words.push({ text: t, at, align, level: text ? 'note' : 'name', color, part, point }); };
+  const say = (text: string | null, name: string, at: Point, align: 'left' | 'right', color: string, part: Point) => { const t = text ?? (names ? name : null); if (t) words.push({ text: t, at, align, level: text ? 'note' : 'name', color, part }); };
   const at = (i: number): Point => ({ x: landmarks[i]!.x * width, y: landmarks[i]!.y * height });
   /** The remark if it is past its limit and has held; one already shown stays until the hold lets go of it, so it never flashes. */
   const steady = (say: (p: GuidePolicy) => string | null, now = true): string | null => {
@@ -125,7 +125,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     if (g.com) {
       const { point } = g.com;
       comMark(point); marks.push(point);
-      say(null, '重心', { x: point.x + g.forward * unit * 5, y: point.y }, ahead, COM, point, true);
+      say(null, '重心', { x: point.x + g.forward * unit * 5, y: point.y }, ahead, COM, point);
     }
     return done();
   }
@@ -162,7 +162,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     const text = steady(p => frontalComText(towardLeft, p), held?.squatting ?? false);
     if (text) line(point, { x: point.x, y: floorY }, COM, unit * 0.9, [unit * 1.2, unit * 1.6]);
     comMark(point); marks.push(point);
-    say(text, '重心', { x: point.x + unit * 5, y: point.y }, 'left', COM, point, true);
+    say(text, '重心', { x: point.x + unit * 5, y: point.y }, 'left', COM, point);
   }
   return done();
 }

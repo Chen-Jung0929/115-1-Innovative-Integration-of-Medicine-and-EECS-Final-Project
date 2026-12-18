@@ -60,20 +60,24 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
     const y = under ? covered.y + covered.h + h * 0.65 : word.at.y;
     const here = word.align === 'center' ? x - w / 2 : word.align === 'right' ? x - w : x;
     const across = word.align === 'center' ? here : word.align === 'right' ? x + unit * 10 : x - unit * 10 - w;
-    const part = word.part ?? { x: word.align === 'left' ? x - unit * 2.5 : word.align === 'right' ? x + unit * 2.5 : x, y }, stop = unit * (word.point ? 3 : 0.8);
+    const home = word.part ?? { x: word.align === 'left' ? x - unit * 2.5 : word.align === 'right' ? x + unit * 2.5 : x, y }, stop = unit * (word.point ? 3 : 0.8);
     let best: { box: Box; cost: number; hit: number; leader: boolean; from: Point; to: Point } | null = null;
     // Beside its part first, then a little further out on the same side, then across it.
     const out = word.align === 'center' ? 0 : word.align === 'right' ? -unit : unit;
-    for (const left of [here, here + out * 8, here + out * 16, across]) for (const k of [0, -1, 1, -2, 2, -3, 3]) {
+    // On a slanted line: on it, or just beside it.
+    const sides = word.slope !== undefined && word.align === 'center' ? [here, here - w / 2 - unit * 3, here + w / 2 + unit * 3] : [here, here + out * 8, here + out * 16, across];
+    for (const left of sides) for (const k of [0, -1, 1, -2, 2, -3, 3]) {
       const run = word.run ?? Infinity, along = Math.max(-run, Math.min(run, k * step)), slide = along * (word.slope ?? 0), bx = Math.max(unit, Math.min(width - w - unit, left + slide)), by = Math.max(unit, Math.min(bottom, y - h / 2 + k * step)), box = { x: bx, y: by, w, h };
       const hit = (placed.reduce((s, p) => s + shared(box, p), 0) + (covered ? shared(box, covered) : 0)) / (w * h);
       const onMarks = marks.filter(m => shared(box, { x: m.x - r, y: m.y - r, w: r * 2, h: r * 2 }) > 0).length;
-      const from = nearest(box, part), reach = Math.hypot(part.x - from.x, part.y - from.y), leader = word.slope !== undefined ? left !== here || Math.abs(k * step) > run : reach > unit * 7 || Math.hypot(nearest(box, { x, y }).x - x, nearest(box, { x, y }).y - y) > unit * 4;
+      // On a slanted line the part moves with the word: the point of the line level with it.
+      const part = word.slope !== undefined ? { x: x + slide, y: y + along } : home;
+      const from = nearest(box, part), reach = Math.hypot(part.x - from.x, part.y - from.y), leader = word.slope !== undefined ? reach > unit * 5 : reach > unit * 7 || Math.hypot(nearest(box, { x, y }).x - x, nearest(box, { x, y }).y - y) > unit * 4;
       const to = reach > stop ? { x: part.x + (from.x - part.x) * stop / reach, y: part.y + (from.y - part.y) * stop / reach } : from;
       // A thin line through another word, or a word on another word's thin line, pairs the wrong things.
       const crossed = placed.some(p => (leader && runsThrough(from, to, p)) || (p.leader && runsThrough(p.from!, p.to!, box)));
       const passed = leader ? marks.filter(m => Math.hypot(m.x - part.x, m.y - part.y) > unit * 4 && runsThrough(from, to, { x: m.x - unit * 2, y: m.y - unit * 2, w: unit * 4, h: unit * 4 })).length : 0;
-      const cost = (crossed ? 500 : 0) + passed * 60 + (leader ? 12 : 0) + (hit > 0 ? 1000 + hit * 1000 : 0) + onMarks * 60 + Math.abs(by + h / 2 - y) / step * 22 + (left === across && left !== here ? 30 : Math.abs(left - here) / unit * 1.6) + Math.abs(bx - left - slide) / unit * 2;
+      const cost = (crossed ? 500 : 0) + passed * 60 + (leader ? 12 + reach / unit : 0) + Math.max(0, Math.abs(k * step) - run) / step * 40 + (hit > 0 ? 1000 + hit * 1000 : 0) + onMarks * 60 + Math.abs(by + h / 2 - y) / step * 22 + (left === across && left !== here ? 30 : Math.abs(left - here) / unit * 1.6) + Math.abs(bx - left - slide) / unit * 2;
       if (!best || cost < best.cost) best = { box, cost, hit: hit + (crossed ? 1 : 0), leader, from, to };
     }
     if (!best || (best.hit > 0 && word.level === 'name')) continue;

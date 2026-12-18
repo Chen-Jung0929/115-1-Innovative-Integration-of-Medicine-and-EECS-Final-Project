@@ -188,6 +188,9 @@ test('@smoke desktop video uses Full and draws team markers independently of pel
   await chooseActivity(page, 'squat');
   await expect(marker).toBeVisible();
   await expectPainted(marker);
+  // This clip is oblique: posture lines only when asked for (ADR-172).
+  await openFold(page, '檢查設定');
+  await page.getByRole('switch', { name: '斜角也判斷（僅供參考）' }).check();
   await expectPainted(page.locator('.video-stage:visible canvas.frontal-layer'));
   await page.getByRole('button', { name: '放大檢查（含疊圖）' }).click();
   const enlarged = page.getByRole('dialog', { name: '放大影片檢查' });
@@ -428,7 +431,9 @@ for (const { activity, label, pose } of [
       await expect(posture).toHaveCount(0);
       await expect(lines).toHaveCount(0);
       await expect(stage.locator('.frontal-layer')).toHaveCount(0);
-      await expect(page.locator('.cue-circles, .line-legend')).toHaveCount(0);
+      await expect(page.locator('.cue-circles')).toHaveCount(0);
+      // The colour key names the body lines, so it stays while they are drawn (ADR-172).
+      await expect(page.locator('.line-legend')).toBeVisible();
       await expect(chart.locator('option')).toHaveText(['膝彎曲', '膝彎曲（3D 估計）']);
       await expect(chart).toHaveValue('knee');
     };
