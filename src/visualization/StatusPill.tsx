@@ -5,6 +5,7 @@ import type { FlexionSource } from '../motion/primaryAngle';
 import { TRACKING_TEXT, type TrackingNotice } from '../app/plain';
 
 export const VIEW_HOLD_MS = 600;
+const DEEP = '蹲得夠深';
 const NAMES: Record<ViewKind, string> = { side: '側面拍攝', oblique: '斜角拍攝', frontal: '正面拍攝' };
 /** Shorter wording for the two prompts that name body lines instead of what is wrong. */
 const PLAIN_CUE: Record<string, string> = { pelvis: '兩邊髖部不一樣高', 'trunk-tibia': '上身太往前倒' };
@@ -24,13 +25,15 @@ const SOURCE: Record<FlexionSource, string> = { model: '膝、髖由模型估計
  * Live camera: only some checks run there (ADR-168), so red names what they found and nothing is ever green. Otherwise
  * it only names the camera angle: which one to use depends on what the therapist wants to look at.
  */
-export function livePill(view: ViewKind | null, cues: readonly Pick<Cue, 'id' | 'text'>[] = [], notice?: Pick<TrackingNotice, 'cause' | 'blocking'> | null, flexion?: FlexionSource): Pill | null {
+export function livePill(view: ViewKind | null, cues: readonly Pick<Cue, 'id' | 'text'>[] = [], notice?: Pick<TrackingNotice, 'cause' | 'blocking'> | null, flexion?: FlexionSource, deep = false): Pill | null {
   const why = notice && TRACKING_TEXT[notice.cause];
   if (why && notice.blocking) return { tone: 'wait', text: why.problem, detail: why.live };
   if (why && (view === 'oblique' || !cues.length)) return { tone: 'warn', text: `⚠ ${why.problem}`, detail: why.live };
   if (!view) return null;
-  if (cues.length && view !== 'oblique') return badPill(NAMES[view], cues, why?.problem);
-  return { tone: 'wait', text: NAMES[view], ...(view === 'oblique' && flexion && { detail: SOURCE[flexion] }) };
+  const low = view === 'side' && deep && DEEP;
+  if (cues.length && view !== 'oblique') return badPill(NAMES[view], cues, why?.problem, low);
+  const detail = view === 'oblique' ? flexion && SOURCE[flexion] : low;
+  return { tone: 'wait', text: NAMES[view], ...(detail && { detail }) };
 }
 
 const plainCue = ({ id, text }: Pick<Cue, 'id' | 'text'>) => PLAIN_CUE[id] ?? text.replace(/（.*）$/, '');
@@ -51,7 +54,7 @@ export function uploadPill({ view, frame, notice, checks, flexion }: { view: Vie
   const name = `${NAMES[view]}${checks && frame.manual ? '（手動）' : ''}`;
   if (!checks) return { tone: 'wait', text: name };
   if (frame.manual && frame.approximate) return { tone: 'warn', text: `⚠ ${NAMES[view]}・檢查方式不符`, detail: '請把「檢查方式」改成自動判斷' };
-  const side = frame.view === 'side', deep = side && deepEnough(frame.lateral) && '蹲得夠深';
+  const side = frame.view === 'side', deep = side && deepEnough(frame.lateral) && DEEP;
   // The shoulder check needs the standing line; the knee and trunk checks run without it.
   const line = side && (frame.sideBaseline.state !== 'locked' ? '肩膀位置還沒判斷' : frame.sideFootAway && '腳移動了，肩膀位置暫不判斷');
   if (frame.cues.length) return badPill(name, frame.cues, notice && TRACKING_TEXT[notice.cause].problem, deep, line);

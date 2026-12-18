@@ -30,7 +30,7 @@ import { SOURCE_SUFFIX } from './flexionDisplay';
 import type { AngleStudentModel } from '../biomechanics/angleStudent';
 import { createCueShow, createLiveChecks } from '../motion/liveChecks';
 import { POSITION_POLICY, createStartTimer, positionHint, type PositionHint, type PositionKind } from '../motion/livePosition';
-import type { Cue } from '../motion/frontalCues';
+import { deepEnough, trunkLeanFlagged, type Cue } from '../motion/frontalCues';
 import { PositionGuide, StartCue, positionText } from './PositionGuide';
 import { createLiveOverlayFrames, createRecordingLayer, type LiveOverlayFrame, type RecordingStyle } from '../visualization/recordingLayer';
 import { AngleChart } from '../visualization/AngleChart';
@@ -45,7 +45,7 @@ import { OFFLINE_CALIBRATION, occludedSide, wholeClipView } from '../motion/fron
 import { defaultChartMetric } from '../motion/primaryAngle';
 import { LIVE_TIP_IDS, ShootingTips } from './shootingTips';
 import { FullPreload, PreparationHelp } from './FullPreload';
-import { classifyView, shoulderYawDeg, viewRatio, type ViewKind } from '../biomechanics/lateral';
+import { classifyView, measureLateral, shoulderYawDeg, viewRatio, type ViewKind } from '../biomechanics/lateral';
 import { createLiveLines } from '../motion/liveLines';
 import { createLiveView } from '../motion/liveView';
 import { createViewHold, livePill, StatusPill } from '../visualization/StatusPill';
@@ -203,6 +203,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const liveChecks = useRef<ReturnType<typeof createLiveChecks> | null>(null), cueShow = useRef(createCueShow());
   // The last known angle: the pelvis number stays marked as oblique while the angle is worked out again after a stall.
   const obliqueView = useRef(false);
+  // 「蹲得夠深」 as on an uploaded clip; held briefly so it does not flicker at the limit.
+  const deepHold = useRef(createViewHold<boolean>(200)), [deep, setDeep] = useState(false);
   const [squatCues, setSquatCues] = useState(true);
   const squatRef = useRef(squatCues); squatRef.current = squatCues;
   const [reconnected, setReconnected] = useState(false);
@@ -405,7 +407,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   /** Wait hands-free for one still, full-body person before the next segment starts. */
   function enterWaiting() {
     gate.current?.reset(); liveAngles.current = null; liveLines.current = null; setReady(null); setFrame(undefined); setRecent([]);
-    setLivePelvic(null); setReconnected(false); setHint(null); hintHold.current.reset(); startTimer.current.reset(); setCues([]);
+    setLivePelvic(null); setReconnected(false); setHint(null); hintHold.current.reset(); startTimer.current.reset(); deepHold.current.reset(); setDeep(false); setCues([]);
   }
 
   /** Starts a new segment whose source time 0 is the camera media time of this frame (docs/ARCHITECTURE.md). */
@@ -514,6 +516,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     const standing = lines(t, next.tracking.accepted ? next.landmarks : null, shownView.current);
     latest.current = overlayFrames.current!(next, shownView.current, standing);
     setFrame(latest.current); setLiveNotice(held);
+    setDeep(deepHold.current.update(next.sourceTimeMs, squatRef.current && shownView.current === 'side' && next.tracking.accepted && deepEnough(measureLateral(next.landmarks, c.width, c.height))) ?? false);
     setCues(squatRef.current ? cueShow.current(next.sourceTimeMs, liveChecks.current?.(next, shownView.current) ?? []) : []);
     const pw = pelvicRef.current.weights;
     if (!pelvicTracker.current && pw && pw !== 'error') pelvicTracker.current = createPelvicTracker(pw, pelvicRef.current.body);
@@ -680,7 +683,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   async function enableSensor() { const r = await requestOrientationPermission(); setSensor(r === 'granted' ? 'on' : r); }
 
   const live = state === 'live';
-  const pill = livePill(cameraView, cues, liveNotice, sample?.liveAngles?.source);
+  const pill = livePill(cameraView, cues, liveNotice, sample?.liveAngles?.source, deep);
   // The picture sits below the settings card (a full screen down on a phone): bring it up once the camera is on.
   useEffect(() => {
     if (live) document.getElementById('live-view-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -776,15 +779,15 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         <label className="switch"><input type="checkbox" role="switch" checked={beep} onChange={e => { setBeep(e.target.checked); if (e.target.checked) primeBeep(); }} /><span>開始時提示音</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={mirrored} disabled={state !== 'off'} onChange={e => setMirrored(e.target.checked)} /><span>畫面像照鏡子</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={squatCues} onChange={e => setSquatCues(e.target.checked)} /><span>深蹲提示（紅圈）</span></label>
-        <label className="switch"><input type="checkbox" role="switch" checked={referenceLines} onChange={e => setReferenceLines(e.target.checked)} /><span>參考線</span></label>
-        {referenceLines && <label className="switch"><input type="checkbox" role="switch" checked={moreGuides} onChange={e => setMoreGuides(e.target.checked)} /><span>深蹲參考線 Beta（不錄進影片）</span></label>}
+        <label className="switch"><input type="checkbox" role="switch" checked={referenceLines} onChange={e => setReferenceLines(e.target.checked)} /><span>顯示標線</span></label>
+        {referenceLines && <label className="switch"><input type="checkbox" role="switch" checked={moreGuides} onChange={e => setMoreGuides(e.target.checked)} /><span>更多參考線 Beta（不錄進影片）</span></label>}
         {sensor === 'off' && TILT_SENSOR_LIKELY && <button className="secondary" onClick={() => void enableSensor()}>讀取手機俯角</button>}
         {sensor === 'on' && <span className="muted small">{livePitch === null ? '等待手機傾斜感測器…（筆電通常沒有）' : `鏡頭俯角 ${livePitch.toFixed(0)}°（手機感測器）`}</span>}
         {sensor === 'denied' && <span className="muted small">未取得傾斜感測器權限（iPhone 需在 https 網址按按鈕允許）。</span>}
         {sensor === 'unsupported' && <span className="muted small">這個瀏覽器沒有傾斜感測器。</span>}
       </div></details>
       {state === 'off' && !error && !notice && <p className="muted small">
-        一個人入鏡，頭到腳都要看得到。站好幾秒就會自動開始。前測和後測請從同一個方向拍。
+        一個人入鏡，頭到腳都要看得到。站好幾秒就會自動開始。前測和後測請用同一個位置、方向和站姿拍，腳尖盡量朝前。
       </p>}
       {record && !canRecord() && <p role="status" className="notice">瀏覽器不支援錄影，僅能保存量測。</p>}
       {!record && <p role="status" className="notice">本次只量測，沒有原片可供比較。</p>}
@@ -822,17 +825,17 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {live && referenceLines && !markers.model && !markers.failed && <p role="status" className="small muted">載入團隊標線…</p>}
         {showReferenceLines && markers.model && sample?.tracking.accepted && !pelvisDrawing &&
           <p className="small muted">這一格無法估計骨盆標線</p>}
-        {showReferenceLines && <LineLegend view={sample && referenceView(sample.landmarks, size.width, size.height, cameraView)} checks={false} standing={blueLines && cameraView !== 'oblique'} onStanding={cameraView === 'oblique' ? undefined : setBlueLines} guides={!!guideFrame && guideFrame.view !== 'oblique'} live pelvis={pelvisDrawing?.kind} names={lineNames} onNames={setLineNames} />}
+        {showReferenceLines && <LineLegend view={sample && referenceView(sample.landmarks, size.width, size.height, cameraView)} checks={false} alerts={squatCues && cameraView !== 'oblique'} standing={blueLines && cameraView !== 'oblique'} onStanding={cameraView === 'oblique' ? undefined : setBlueLines} guides={!!guideFrame && guideFrame.view !== 'oblique'} live pelvis={pelvisDrawing?.kind} names={lineNames} onNames={setLineNames} />}
         {live && measuring && livePerf && <PerformanceDetails perf={livePerf} />}
       </div><div className="readout" data-sample-index={sample?.sampleIndex} data-source-time-ms={sample?.sourceTimeMs}>
         <div className="group"><h3 className="group-title">{liveAnglesTitle(sample?.liveAngles)}</h3>
-        <LiveAnglesTable sample={sample} side={side} notice={liveNotice} stalled={frameStalled}>
+        <LiveAnglesTable sample={sample} trunkHot={measuring && trunkLeanFlagged(cues)} side={side} notice={liveNotice} stalled={frameStalled}>
           <p>膝彎曲是大腿和小腿之間的彎曲，髖彎曲是上身和大腿之間的彎曲，站直約 0°。側面用畫面上的 2D 角度，看得出方向時，往後伸展是負值；正面和斜前方用團隊模型估計，顯示和開始前站好時比彎了多少。模型還沒載入，或「深蹲提示」關閉後的下一段，改用 3D 估計，站直時不一定是 0°。</p>
           <p>上身前傾、小腿前傾是和畫面垂直線的夾角，0° = 直立，手機要擺正。上身前傾只在側面顯示；小腿前傾取靠近鏡頭的腳，斜拍僅供參考，正面不顯示。</p>
           {(['left', 'right'] as const).filter(s => side === 'both' || side === s).map(s => <p key={s}>{s === 'left' ? '左' : '右'}膝 2D 內角（髖–膝–踝）{showAngle(sample?.[s])}，暫定屈曲 proxy {sample?.[s].valid ? `${flexionProxy(sample[s])!.toFixed(1)}°` : 'N/A'}，本段有效比例 {pct(s)}。</p>)}
         </LiveAnglesTable>
 {live && livePelvic?.side && <div className="measurements"><PelvicMetric point={livePelvic.point} state={pelvicWeights === 'error' ? 'error' : 'ready'} body={body} onBody={onBody} oblique={obliqueView.current} /></div>}</div></div></div>
-      {live && recent.length > 1 && <><p className="muted small">最近 15 秒的膝蓋彎曲角度</p><AngleChart samples={recent} metric="kneeLive" side={side} timeMs={recent.at(-1)!.sourceTimeMs} size={size} /></>}
+      {live && recent.length > 1 && <><p className="muted small">最近 15 秒的膝彎曲</p><AngleChart samples={recent} metric="kneeLive" side={side} timeMs={recent.at(-1)!.sourceTimeMs} size={size} /></>}
     </section>
     {recordings.length > 0 && <section className="card recordings" aria-labelledby="recordings-title">
       <div className="card-head">
@@ -897,8 +900,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       <p>影像只在本機處理，不會上傳。分頁暫存最近 {MAX_KEPT_SEGMENTS} 段量測與 {MAX_RECORDINGS} 次錄影。每次最多錄 {MAX_RECORDING_MS / 60000} 分鐘，超過約 {RECORDING_BUDGET_BYTES / 1024 / 1024} MB 會先釋放舊錄影。請在關閉或重整前下載。</p>
       <p>膝、髖彎曲在側面顯示 2D 角度，正面和斜前方顯示模型估計，和上傳影片、前後測比較用同一種算法。上身前傾只在側面顯示，小腿前傾在側面和斜角顯示，斜角僅供參考。目標每秒 {LIVE_SAMPLING_HZ} 次。側面可辨別方向時，過伸顯示負值。模型估計以開始前站好的姿勢為 0°，所以要先站直。關閉「深蹲提示」時改用 3D 估計，站直時不一定是 0°。左右依個案身體，鏡像只改變畫面。N/A 代表無有效量測，曲線斷開。</p>
       <p>量測時超過 {STALL_THRESHOLD_MS / 1000} 秒沒有新影格，暫停顯示角度和標線。影格接回後，各膝分別判定。停止後可展開「查看卡住的時間」核對接回的首筆取樣。</p>
-      <p>開啟「參考線」後，量測時會以紫色標出團隊模型估計的 C7、ASIS、PSIS 和骨盆線；正面或斜前方拍時看不到背後，只標兩側 ASIS。追蹤中斷時暫停顯示。骨盆前傾變化在側面和斜角估計，斜角僅供參考。</p>
-      <p>開鏡前勾選「錄下整段影片」，在「更多設定」開啟「參考線」和「同時錄含骨架影片」。停止後按「看含骨架」或「下載含骨架」。錄影保留鏡頭原方向，前後測使用無標線的原片。</p>
+      <p>開啟「顯示標線」後，量測時會以紫色標出團隊模型估計的 C7、ASIS、PSIS 和骨盆線；正面或斜前方拍時看不到背後，只標兩側 ASIS。追蹤中斷時暫停顯示。骨盆前傾變化在側面和斜角估計，斜角僅供參考。</p>
+      <p>開鏡前勾選「錄下整段影片」，在「更多設定」開啟「顯示標線」和「同時錄含骨架影片」。停止後按「看含骨架」或「下載含骨架」。錄影保留鏡頭原方向，前後測使用無標線的原片。</p>
       <p>沒錄到標線時，按「單片分析」重新分析原片。預設只看標線與膝角，在「動作檢查」選深蹲或坐到站即可切換讀值。</p>
       <p>3D 骨架可拖曳旋轉，藍色為左側、橘色為右側。骨骼外形取自 OpenSim，僅用於顯示。手機俯角可協助修正顯示方向。研究 JSON 含原始點位和效能紀錄。</p>
     </details>

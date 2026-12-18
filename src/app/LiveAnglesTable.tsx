@@ -17,7 +17,7 @@ export const liveAnglesTitle = (a: LiveAngles | undefined): string => !a ? '角�
  * Live numbers, big enough to read a few steps away: knee and hip with left and right next to each other, then the leans
  * that can be read from this camera angle. A row that does not suit the view is left out, not shown as N/A (ADR-169).
  */
-export function LiveAnglesTable({ sample, side, notice, stalled, children }: { sample: Sample | undefined; side: 'left' | 'right' | 'both'; notice: TrackingNotice | null; stalled: boolean; children?: ReactNode }) {
+export function LiveAnglesTable({ sample, side, notice, stalled, trunkHot = false, children }: { sample: Sample | undefined; side: 'left' | 'right' | 'both'; notice: TrackingNotice | null; stalled: boolean; /** The picture prompts about the trunk lean: its number is red too. */ trunkHot?: boolean; children?: ReactNode }) {
   const a = sample?.liveAngles, sides = (['left', 'right'] as const).filter(s => side === 'both' || side === s);
   const value = (v: number | null | undefined) => { const text = showDegrees(v); return <span className={text === 'N/A' ? 'angle na' : 'angle'}>{text}</span>; };
   const missing = (joint: 'knee' | 'hip', s: SideKey) => {
@@ -39,7 +39,7 @@ export function LiveAnglesTable({ sample, side, notice, stalled, children }: { s
           <th scope="row">{sides.length > 1 ? name : `${SIDE_NAME[sides[0]!]}${name}`}{note(joint) && <span className="metric-note">{note(joint)}</span>}</th>
           {sides.map(s => <td key={s}>{value(a?.[joint][s])}</td>)}
         </tr>)}
-        {a?.view === 'side' && <tr><th scope="row">上身前傾</th><td colSpan={sides.length}>{value(a.trunkLean)}</td></tr>}
+        {a?.view === 'side' && <tr className={trunkHot && a.trunkLean !== null ? 'warn' : undefined}><th scope="row">上身前傾</th><td colSpan={sides.length}>{value(a.trunkLean)}</td></tr>}
         {(a?.view === 'side' || a?.view === 'oblique') && <tr className={a.view === 'oblique' && a.shankLean ? 'caution' : undefined}>
           <th scope="row">小腿前傾{a.shankLean && <span className="metric-note">{a.view === 'oblique' ? `${OBLIQUE_NOTE}（${SIDE_NAME[a.shankLean.side]}腳）` : `${SIDE_NAME[a.shankLean.side]}腳`}</span>}</th>
           <td colSpan={sides.length}>{value(a.shankLean?.deg)}</td></tr>}

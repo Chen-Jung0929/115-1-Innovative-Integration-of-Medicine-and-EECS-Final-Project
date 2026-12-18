@@ -109,6 +109,8 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
       if (sure && side.kneePast !== null && typeof k !== 'string') words.push({ text: side.kneePast > 0 ? `膝超過腳尖 ${Math.round(side.kneePast * 100)}%` : '膝在腳尖後方', at: { x: k.x + f * gap * 5, y: k.y }, part: k, align: ahead, level: 'name', color: REF, value: true });
     }
   }
+  /** Joint dots of the live page, as on the upload page. */
+  const dots = (ps: readonly (Point | string)[], r = gap * 1.6) => { for (const p of ps) if (live && typeof p !== 'string') { ctx.fillStyle = BODY; ctx.strokeStyle = '#101b1e'; ctx.lineWidth = gap * 0.5; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); } };
   if (view === 'side') {
     const [shoulder, hip, knee, ankle, heel, toe] = LATERAL_INDICES[nearSide(sample.landmarks)];
     const s = point(shoulder), h = point(hip);
@@ -125,13 +127,21 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
         const mid = midpoint(a, k);
         name('小腿', { x: mid.x - front * gap * 5, y: mid.y }, mid, front > 0 ? 'right' : 'left', along(a, k));
       }
+      dots([s, h, k, a]);
     }
   } else {
     const ls = point(11), rs = point(12), lh = point(23), rh = point(24);
-    stroke(ls, rs, BODY);
-    stroke(lh, rh, BODY);
-    for (const [a, b, text] of [[ls, rs, '肩線'], [lh, rh, '髖關節連線']] as const) {
-      if (typeof a !== 'string' && typeof b !== 'string') { const end = a.x > b.x ? a : b; name(text, { x: end.x + gap * 5, y: end.y }, end, 'left', text === '肩線' ? { ends: [a, b] } : {}); }
+    // On the live page they run past the joints as on the upload page, as far as the standing slope they are compared with.
+    const longer = (a: Point | string, b: Point | string): [Point | string, Point | string] => {
+      if (!live || view !== 'frontal' || typeof a === 'string' || typeof b === 'string') return [a, b];
+      const dx = (a.x - b.x) * 0.3, dy = (a.y - b.y) * 0.3;
+      return [{ x: a.x + dx, y: a.y + dy }, { x: b.x - dx, y: b.y - dy }];
+    };
+    const shoulders = longer(ls, rs), hips = longer(lh, rh);
+    stroke(...shoulders, BODY);
+    stroke(...hips, BODY);
+    for (const [[a, b], text] of [[shoulders, '肩線'], [hips, '髖關節連線']] as const) {
+      if (typeof a !== 'string' && typeof b !== 'string') { const end = a.x > b.x ? a : b; name(text, { x: end.x + gap * (live ? 2 : 5), y: end.y }, end, 'left', text === '肩線' ? { ends: [a, b] } : {}); }
     }
     if (typeof ls !== 'string' && typeof rs !== 'string' && typeof lh !== 'string' && typeof rh !== 'string') {
       const top = midpoint(ls, rs), low = midpoint(lh, rh), part = { x: top.x + (low.x - top.x) * 0.4, y: top.y + (low.y - top.y) * 0.4 };
@@ -139,6 +149,7 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
       // The other side from 肩線 and 髖關節連線, where there is room between them.
       name('身體中線', { x: part.x - gap * 4, y: part.y }, part, 'right', along(top, low));
     }
+    dots([ls, rs, lh, rh, point(25), point(26)], gap * 2);
   }
   return words;
 }
@@ -151,7 +162,9 @@ export function BodyReferenceOverlay({ sample, shown, lines, references = true, 
     ctx.clearRect(0, 0, width, height);
     const words = drawBodyReferences(ctx, sample, width, height, shown, lines, references);
     // CSS mirrors the lines; the words sit on their own layer, so only their places are flipped.
-    board.set('body', { marks: [], words: !names ? [] : !mirrored ? words : words.map(w => ({ ...w, at: { x: width - w.at.x, y: w.at.y }, ...(w.part && { part: { x: width - w.part.x, y: w.part.y } }), ...(w.ends && { ends: w.ends.map(p => ({ x: width - p.x, y: p.y })) }), ...(w.slope === undefined ? {} : { slope: -w.slope }), align: w.align === 'left' ? 'right' : 'left' })) });
+    // The knee dots of the live page: no word on top of them.
+    const knees = !sample || !lines ? [] : [25, 26].flatMap(i => { const p = sourcePoint(sample.landmarks, i, width, height); return typeof p === 'string' ? [] : [mirrored ? { x: width - p.x, y: p.y } : p]; });
+    board.set('body', { marks: knees, words: !names ? [] : !mirrored ? words : words.map(w => ({ ...w, at: { x: width - w.at.x, y: w.at.y }, ...(w.part && { part: { x: width - w.part.x, y: w.part.y } }), ...(w.ends && { ends: w.ends.map(p => ({ x: width - p.x, y: p.y })) }), ...(w.slope === undefined ? {} : { slope: -w.slope }), align: w.align === 'left' ? 'right' : 'left' })) });
     return () => { board.delete('body'); };
   }, [sample, shown, lines, references, width, height, board, mirrored, names]);
   return <canvas ref={ref} width={width} height={height} className="reference-layer body-reference-layer" aria-label="肩線、髖關節連線、軀幹與參考線" />;

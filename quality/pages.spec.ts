@@ -203,7 +203,7 @@ test('@smoke desktop video uses Full and draws team markers independently of pel
   await select.selectOption('push-up');
   await expect(marker).toHaveCount(0);
   await expectPainted(basic);
-  await page.getByRole('switch', { name: '參考線', exact: true }).uncheck();
+  await page.getByRole('switch', { name: '顯示標線', exact: true }).uncheck();
   await expect(basic).toHaveCount(0);
 
   const session: Session = JSON.parse(await downloadText(page, /下載研究 JSON/));
@@ -223,7 +223,7 @@ test('@smoke desktop oblique sit-to-stand draws team markers in both review size
   await expect(page.getByRole('complementary', { name: '分析完成摘要' })).toBeVisible();
   const marker = 'canvas.pelvis-layer[data-model-source="student"]';
   await expectPainted(page.locator(marker));
-  await expect(page.getByRole('switch', { name: '姿勢檢查線' })).toHaveCount(0);
+  await expect(page.getByRole('switch', { name: '更多參考線 Beta' })).toHaveCount(0);
   await page.getByRole('button', { name: '放大檢查（含疊圖）' }).click();
   await expectPainted(page.getByRole('dialog', { name: '放大影片檢查' }).locator(marker));
 });
@@ -254,7 +254,7 @@ test('@smoke desktop live Full draws team markers with a mirrorable reference ov
   await expect.poll(blue).toBe(0);
   await expectPainted(stage.locator('canvas.body-reference-layer'));
   await openFold(page, '更多設定');
-  await page.getByRole('switch', { name: '參考線', exact: true }).uncheck();
+  await page.getByRole('switch', { name: '顯示標線', exact: true }).uncheck();
   await expect(stage.locator('canvas.reference-layer')).toHaveCount(0);
   await page.getByRole('button', { name: '停止', exact: true }).click();
   const session: Session = JSON.parse(await downloadText(page, /下載研究 JSON/));
@@ -288,7 +288,7 @@ test('@smoke oblique Full camera retries team markers and keeps them in the anno
   // ADR-140/142: Cam1 is a front-oblique view (face toward the camera), so only both ASIS are drawn, no PSIS or C7.
   await page.getByLabel('標線說明').click();
   await expect(page.getByText(/^兩側 ASIS：團隊模型估計的標記點/)).toBeVisible();
-  const lines = page.getByRole('switch', { name: '參考線', exact: true });
+  const lines = page.getByRole('switch', { name: '顯示標線', exact: true });
   await openFold(page, '更多設定');
   await lines.uncheck();
   await expect(stage.locator('canvas.reference-layer')).toHaveCount(0);
@@ -379,7 +379,7 @@ test('@smoke a camera recording keeps team markers on review until an exercise i
   await expect(cues).toHaveCount(0);
 
   // The next handoff must not carry over a hidden overlay or a different upload's research profile.
-  await page.getByRole('switch', { name: '參考線', exact: true }).uncheck();
+  await page.getByRole('switch', { name: '顯示標線', exact: true }).uncheck();
   await expect(markers).toHaveCount(0);
   await model.selectOption('heavy');
   await button('即時鏡頭').click();
@@ -437,7 +437,7 @@ for (const { activity, label, pose } of [
       canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data.some((value, index) =>
         index % 4 === 3 && value > 0))).toBe(true);
     const posture = page.getByRole('heading', { name: /深蹲姿勢/ });
-    const lines = page.getByRole('switch', { name: '姿勢檢查線' });
+    const lines = page.getByRole('switch', { name: '顯示標線' });
     const chart = page.getByLabel('曲線指標');
     const expectBasicReview = async () => {
       await expect(posture).toHaveCount(0);
@@ -950,7 +950,7 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
   await page.setViewportSize({width:1440,height:950});
   await expect(page.getByRole('region',{name:'這兩次差在哪裡'})).toContainText('後測多');
   if (process.env.UI_PREVIEW_PATH) await page.screenshot({path:process.env.UI_PREVIEW_PATH,fullPage:true});
-  const lines = page.getByRole('checkbox',{name:'顯示姿勢標線'});
+  const lines = page.getByRole('checkbox',{name:'顯示標線'});
   await lines.uncheck();
   await expect(stage.locator('canvas.frontal-layer')).toHaveCount(0);
   await expect(stage.locator('canvas.overlay')).toBeVisible();

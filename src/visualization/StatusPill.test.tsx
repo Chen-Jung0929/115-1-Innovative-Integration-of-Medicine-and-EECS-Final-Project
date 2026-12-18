@@ -62,6 +62,11 @@ it('an uploaded oblique or unclear clip is neutral: where the angles come from, 
   expect(renderToStaticMarkup(<StatusPill pill={livePill('oblique')} />)).toContain('status-pill wait');
   expect(renderToStaticMarkup(<StatusPill pill={null} />)).toBe('');
 });
+it('live: says when a side squat is deep enough, next to a prompt too, and never from another angle', () => {
+  expect(livePill('side', [], null, '2d', true)).toEqual({ tone: 'wait', text: '側面拍攝', detail: '蹲得夠深' });
+  expect(livePill('side', [cue('上身前傾太多')], null, '2d', true)!.detail).toBe('側面拍攝・蹲得夠深');
+  expect(livePill('frontal', [], null, 'model', true)!.detail).toBeUndefined();
+});
 it('live: shows and switches a view only after it holds 600 ms', () => {
   const hold = createViewHold(), at = (...steps: [number, Parameters<typeof hold.update>[1]][]) => steps.map(([t, v]) => hold.update(t, v));
   expect(at([0, 'oblique'], [300, 'side'], [800, 'side'], [900, 'side'])).toEqual([null, null, null, 'side']);

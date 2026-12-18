@@ -127,6 +127,9 @@ export function mergeSideCues(cues: readonly Cue[]): Cue[] {
   return out;
 }
 
+/** The trunk lean number turns red together with these prompts, on every page that shows it. */
+export const trunkLeanFlagged = (cues: readonly Pick<Cue, 'id'>[] | undefined): boolean => !!cues?.some(c => c.id === 'trunk-forward' || c.id === 'trunk-tibia');
+
 /** ADR-098: full squat depth (hip lower than the knee) in a side view; information only, never a warning. */
 export function deepEnough(m: LateralMetrics | null, p: typeof CUE_POLICY = CUE_POLICY): boolean {
   return !!m && m.hipDepth.valid && m.hipDepth.value > p.hipBelowKneeShank;

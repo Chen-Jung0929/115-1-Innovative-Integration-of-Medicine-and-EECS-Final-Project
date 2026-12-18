@@ -49,7 +49,7 @@ import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
 import { GuideOverlay, heldGuides } from '../visualization/GuideOverlay';
 import { LineLegend } from '../visualization/LineLegend';
-import { CUE_POLICY } from '../motion/frontalCues';
+import { CUE_POLICY, trunkLeanFlagged } from '../motion/frontalCues';
 import { createLiveKeep, LivePanel } from './LivePanel';
 import { FullPreload, PreparationHelp } from './FullPreload';
 import { VideoReview } from './VideoReview';
@@ -466,7 +466,7 @@ export function App() {
       <div className="card-head"><h2 id="review-title">動作檢查</h2>
         <div className="toolbar">
           {fromRecording && activitySelector}
-          {info && <label className="switch"><input type="checkbox" role="switch" checked={frontalView} onChange={e=>setFrontalView(e.target.checked)} /><span>{squatChecks ? '姿勢檢查線' : '參考線'}</span></label>}
+          {info && <label className="switch"><input type="checkbox" role="switch" checked={frontalView} onChange={e=>setFrontalView(e.target.checked)} /><span>顯示標線</span></label>}
           {info && showSquatLines && <label className="switch"><input type="checkbox" role="switch" checked={moreGuides} onChange={e=>setMoreGuides(e.target.checked)} /><span>更多參考線 Beta</span></label>}
           <label className="compact">顯示側別<select value={side} onChange={e => setSide(e.target.value as typeof side)}><option value="both">左右都看</option><option value="left">只看左邊</option><option value="right">只看右邊</option></select></label>
         </div>
@@ -484,7 +484,7 @@ export function App() {
             className={playbackStatus.warning ? 'banner warn' : 'banner'}>{playbackStatus.text}</aside>}
           samples={session && session.samples.length > 0 ? expanded => {
             const last = session.samples.length - 1;
-            const index = expanded ? sample?.sampleIndex ?? sampleIndex : sampleIndex;
+            const index = sample?.sampleIndex ?? sampleIndex;
             return <>
               <label className="scrub">逐格檢查<input aria-label="已分析取樣" type="range" min={0} max={last} disabled={selecting} value={index} onChange={e => jump(Number(e.target.value))} /><span className="muted">#{index} / {last}</span></label>
               {expanded && <div className="review-steps">
@@ -557,15 +557,16 @@ export function App() {
             <p>模型估計（和站直比）{m === null ? 'N/A' : signedDeg(m)}，3D 估計 {w === null ? 'N/A' : `${w.toFixed(1)}°`}。</p></Metric>;
         })}
         {frameSide && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} oblique={frameOblique} />}
-        {session && <Metric name="小腿前傾" caution={frameOblique && !!shank?.tibiaLean.valid}
+        {session && clipView !== 'frontal' && <Metric name="小腿前傾" caution={frameOblique && !!shank?.tibiaLean.valid}
           value={shank?.tibiaLean.valid ? showDegrees(shank.tibiaLean.value) : 'N/A'}
           note={shank?.tibiaLean.valid ? frameOblique ? `${OBLIQUE_NOTE}（${sideName(shank.side)}腳）` : `靠鏡頭側：${sideName(shank.side)}腳；0° = 小腿垂直` : !sample || shank ? '這一格看不清楚腳的方向' : '只在側面和斜角拍攝時顯示'}>
           <p>取靠近鏡頭的腳，在畫面上量腳踝到膝蓋的連線與垂直線的角度。膝蓋往腳尖方向為正；相機需擺正。這是 2D 姿勢估計，不是踝關節背屈角度。前後測比較不含這一項。</p>
           <p>斜拍時畫面上的角度不等於真正的小腿角度：和動作捕捉比對（9 人深蹲），約 40–55° 的鏡頭平均誤差約 4–5°，越接近正面誤差越大。</p>
         </Metric>}
-        <Metric name="上身前傾" value={trunkLeanShown(clipView) && sample?.posture?.final.trunkLean.valid ? showDegrees(sample.posture.final.trunkLean.rawAngleDeg) : 'N/A'} note={!trunkLeanShown(clipView) ? clipView ? '只在側面拍攝時顯示' : '看不出拍攝方向，不顯示' : sample?.posture?.final.trunkLean.valid ? '0° = 上身直立' : plainReason(sample?.posture?.final.trunkLean, !!sample, trackNotice)}>
-          <p>兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。從正面或斜前方拍時，畫面上看到的前傾比實際小，所以不顯示。</p><p>{qcStatus(sample?.posture?.final.trunkLean, !!sample)}</p></Metric>
-        {sides.map(s => {
+        {(clipView === 'side' || !clipView) && <Metric name="上身前傾" warn={frontalFrame?.view === 'side' && trunkLeanFlagged(frontalFrame.cues)} value={trunkLeanShown(clipView) && sample?.posture?.final.trunkLean.valid ? showDegrees(sample.posture.final.trunkLean.rawAngleDeg) : 'N/A'} note={!trunkLeanShown(clipView) ? clipView ? '只在側面拍攝時顯示' : '看不出拍攝方向，不顯示' : sample?.posture?.final.trunkLean.valid ? '0° = 上身直立' : plainReason(sample?.posture?.final.trunkLean, !!sample, trackNotice)}>
+          <p>兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。從正面或斜前方拍時，畫面上看到的前傾比實際小，所以不顯示。</p><p>{qcStatus(sample?.posture?.final.trunkLean, !!sample)}</p></Metric>}
+        {/* As on the live page, a number that does not suit the camera angle is left out (ADR-169). */}
+        {(clipView === 'frontal' || !clipView || kneeToeView(frontalFrame) === 'frontal') && sides.map(s => {
           const view = kneeToeView(frontalFrame);
           const saved = sample?.posture?.final.kneeToe[s], v: typeof saved = saved?.valid && view !== 'frontal' ? { valid: false, value: null, invalidReasons: ['unsupported-view'] } : saved;
           return <Metric key={`toe-${s}`} name={`${sideName(s)}膝對腳尖線`} value={kneeToeValue(v)} warn={!!frontalFrame?.cues.some(c => c.id === `knee-${s}`)} note={v?.valid && v.value > CUE_POLICY.kneeToeHipWidths && !(((k => k ? flexionProxy(k) : null)(knee(s)) ?? 0) >= CUE_POLICY.kneeMinFlexionDeg) ? '站直時不判斷，蹲下才檢查' : kneeToeNote(v, view, !!sample, trackNotice)}>

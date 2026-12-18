@@ -11,7 +11,7 @@ import { ALERT, BODY, REF, REF_OLD, kneeWedge, overlayUnit } from './overlayStyl
 import type { Word, WordBoard } from './OverlayWords';
 
 /** Locked baseline the feet have left (ADR-102): kept only as a faded old position until a new standing lock. */
-const OLD_LABEL = '舊基準線，等重新站直', WHOLE_VIDEO_AWAY = '腳不在基準線上';
+const OLD_LABEL = '舊基準線，腳已移動', WHOLE_VIDEO_AWAY = '腳不在基準線上';
 
 /**
  * Draws the handout p.5 landmarks, the locked heel-midpoint baseline and the frontal check lines on
@@ -131,8 +131,8 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
       line(p1, p2, hot.has('pelvis') ? ALERT : BODY, wide('pelvis'));
       line(f.hipMid, f.shoulderMid, hot.has('trunk') ? ALERT : BODY, wide('trunk'));
       const rightEnd = (a: Point, c: Point) => a.x > c.x ? a : c, sEnd = rightEnd(s1, s2), hEnd = rightEnd(p1, p2);
-      say(hot.has('shoulder') ? '兩肩不平' : undefined, '肩線', { x: sEnd.x + unit * 2, y: sEnd.y }, 'left', sEnd, { ends: [s1, s2] });
-      say(cue('pelvis') ? '兩側髖不等高' : undefined, '髖關節連線', { x: hEnd.x + unit * 2, y: hEnd.y }, 'left', hEnd);
+      say(hot.has('shoulder') ? frame.cues.find(c => c.id === 'shoulder')?.text.replace(/（.*）$/, '') ?? '兩肩不平' : undefined, '肩線', { x: sEnd.x + unit * 2, y: sEnd.y }, 'left', sEnd, { ends: [s1, s2] });
+      say(cue('pelvis') ? '兩邊髖部不一樣高' : undefined, '髖關節連線', { x: hEnd.x + unit * 2, y: hEnd.y }, 'left', hEnd);
       const middle = { x: f.shoulderMid.x + (f.hipMid.x - f.shoulderMid.x) * 0.4, y: f.shoulderMid.y + (f.hipMid.y - f.shoulderMid.y) * 0.4 };
       say(cue('trunk') ? '上身側傾' : cue('shift') ? '骨盆偏一邊' : undefined, '身體中線', { x: middle.x - unit * 4, y: middle.y }, 'right', middle, { slope: Math.abs(f.hipMid.y - f.shoulderMid.y) < 1 ? 0 : Math.max(-2, Math.min(2, (f.hipMid.x - f.shoulderMid.x) / (f.hipMid.y - f.shoulderMid.y))), run: Math.abs(f.hipMid.y - f.shoulderMid.y) * 0.35 });
       dot(f.shoulderMid, BODY); // left–right stand-in for 胸骨上緣 (height not verified; ~1–4 cm below sternum markers in mocap)

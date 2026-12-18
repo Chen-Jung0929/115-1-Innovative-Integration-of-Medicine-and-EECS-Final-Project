@@ -438,7 +438,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         <h2 id="pair-title" tabIndex={-1}>比較兩次深蹲</h2>
         {!sessions && !progress && <HeavyPreload/>}
       </div>
-      <p className="muted small">同一人、從同一個方向拍，下蹲前與站回後各留約 1 秒。
+      <p className="muted small">同一人，用同一個位置、方向和站姿拍，腳尖盡量朝前，下蹲前與站回後各留約 1 秒。
         {(clips.before?.recordingId || clips.after?.recordingId) && '原片用 Heavy 重算，有效取樣可能與即時量測不同。'}
       </p>
       {processing && <p role="status" className="small">正在儲存最新錄影…</p>}
@@ -460,7 +460,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
           }}><option value="0.25">0.25× 極慢</option><option value="0.5">0.5× 慢速</option><option value="1">1× 一般</option></select></label>
           {[[0,'開始下蹲'],[50,SQUAT_ALIGNMENT_LABEL],[100,'站回']].map(([p,name])=>
             <button key={p} aria-pressed={shownPhase===p} onClick={()=>{setPlaying(false);setPhase(Number(p));}}>{name}</button>)}
-          <label><input type="checkbox" checked={showLines} onChange={e=>setShowLines(e.currentTarget.checked)}/> 顯示姿勢標線</label>
+          <label><input type="checkbox" checked={showLines} onChange={e=>setShowLines(e.currentTarget.checked)}/> 顯示標線</label>
         </div>
         {seekError && <p role="alert">{seekError}</p>}
         {playbackError && <p role="status">影片暫時播不動，請用進度條或三個動作按鈕對照。</p>}

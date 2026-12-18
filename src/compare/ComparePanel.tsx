@@ -91,8 +91,8 @@ function Results({ report, preview, directionShown = false }: { report: Report; 
   const start = alignment.method === 'source' ? Math.min(report.before.interval.startMs, report.after.interval.startMs) / 1000 : 0;
   const end = percent ? 100 : alignment.method === 'source' ? Math.max(report.before.interval.endMs, report.after.interval.endMs) / 1000
     : Math.max(a.durationMs, b.durationMs) / 1000;
-  const coverage = (c: Report['before']['plannedCoverage']) => c.planned === null ? 'unknown' :
-    `${c.recorded ?? 'unknown'} / ${c.planned}（${c.rate === null ? '—' : (100 * c.rate).toFixed(1) + '%'}）`;
+  const coverage = (c: Report['before']['plannedCoverage']) => c.planned === null ? '不明' :
+    `${c.recorded ?? '不明'} / ${c.planned}（${c.rate === null ? '—' : (100 * c.rate).toFixed(1) + '%'}）`;
   const valid = (s: typeof a) => `${s.valid} / ${s.total}（${s.validRate === null ? '—' : (s.validRate * 100).toFixed(1) + '%'}）`;
   // Bending, as on the other pages: about 0° when straight. Files without 3D points still hold interior angles (about 180°).
   const kind = angleKind(report.before.measurement.definition);
@@ -222,7 +222,7 @@ export const ComparePanel = memo(function ComparePanel({ active, recent, notice,
         <p>暫停時顯示該格的角度，骨架播放時會平滑，匯出用原本的取樣。N/A 代表這一格量不到，不會補值。</p>
       </>}
       <p>整組結果比較各自的中位數。區間統計與匯出以所選動作為準，後測減前測為差值。活動範圍（ROM）為有效角度的最大值減最小值。</p>
-      <p>取樣覆蓋率是有紀錄的時槽占預定時槽的比例。無法確定分母時顯示 unknown。</p>
+      <p>取樣覆蓋率是有紀錄的時槽占預定時槽的比例。無法確定分母時顯示「不明」。</p>
     </details>}
   </div>;
 });
