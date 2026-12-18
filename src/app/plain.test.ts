@@ -137,8 +137,8 @@ describe('framing hints on tracked frames and the knee-to-toe note', () => {
     expect(kneeToeNote(val(0.2), 'frontal', true)).toContain('內側');
     expect(kneeToeNote(val(-0.2), 'frontal', true)).toBe('膝蓋在腳尖線外側');
     const missing = (r: 'unsupported-view' | 'out-of-frame') => ({ valid: false as const, value: null, invalidReasons: [r] as [typeof r] });
-    expect(kneeToeNote(missing('unsupported-view'), 'frontal', true)).toBe('只適用正面拍攝');
-    expect(kneeToeNote(missing('out-of-frame'), 'side', true)).toBe('只適用正面拍攝');
+    expect(kneeToeNote(missing('unsupported-view'), 'frontal', true)).toBe('只在正面拍攝時顯示');
+    expect(kneeToeNote(missing('out-of-frame'), 'side', true)).toBe('只在正面拍攝時顯示');
     expect(kneeToeNote(missing('out-of-frame'), 'frontal', true, { cause: 'feet-cut', blocking: false, locked: false, text: '' })).toBe('腳沒有完整入鏡');
   });
 });

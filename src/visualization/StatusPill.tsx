@@ -17,8 +17,8 @@ const rest = ({ id, text }: Pick<Cue, 'id' | 'text'>) => {
 };
 export interface Pill { tone: 'ok' | 'warn' | 'bad' | 'wait'; text: string; detail?: string }
 
-/** Where the big knee and hip numbers of an oblique or unclear clip come from. In the lab, from cameras placed at ±45°, the angle model is about as good as from the side (ADR-114, 115); the 3D fallback is not. */
-const SOURCE: Record<FlexionSource, string> = { model: '膝、髖角度是估計值', '3d': '膝、髖角度誤差較大，僅供參考', '2d': '膝、髖角度會不準，僅供參考' };
+/** Where the big knee and hip numbers of an oblique or unclear clip come from. In the lab, from cameras placed at ±45°, the angle model is about as good as from the side (ADR-114, 115). The 3D fallback says what it is, in the words of the live page (ADR-170). */
+const SOURCE: Record<FlexionSource, string> = { model: '膝、髖角度是估計值', '3d': '膝、髖角度是 3D 估計', '2d': '膝、髖角度僅供參考' };
 
 /**
  * Live camera: only some checks run there (ADR-168), so red names what they found and nothing is ever green. Otherwise
@@ -48,7 +48,7 @@ export function uploadPill({ view, frame, notice, checks, flexion }: { view: Vie
   if (notice?.blocking) return { tone: 'wait', text: TRACKING_TEXT[notice.cause].problem, detail: '這一格暫不判斷' };
   if (!frame.tracked) return { tone: 'wait', text: '這一格看不清楚', detail: '暫不判斷' };
   // Neutral: the angles can be read, but the posture limits were not made for this view.
-  if (view !== 'side' && view !== 'frontal') return { tone: 'wait', text: view ? NAMES[view] : '看不出拍攝角度', detail: SOURCE[flexion] };
+  if (view !== 'side' && view !== 'frontal') return { tone: 'wait', text: view ? NAMES[view] : '看不出拍攝方向', detail: SOURCE[flexion] };
   const name = `${NAMES[view]}${checks && frame.manual ? '（手動）' : ''}`;
   if (!checks) return { tone: 'wait', text: name };
   if (frame.manual && frame.approximate) return { tone: 'warn', text: `⚠ ${NAMES[view]}・檢查方式不符`, detail: '請把「檢查方式」改成自動判斷' };

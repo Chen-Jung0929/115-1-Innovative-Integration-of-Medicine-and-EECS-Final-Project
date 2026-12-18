@@ -47,9 +47,9 @@ it('names the first problem in plain words, then everything else that was found'
   expect(pill({ frame: { ...frame, cues: [cue('頭偏離中線（往左）'), { ...cue('髖關節連線往左傾（兩側髖關節不等高）'), id: 'pelvis' }] } })!.detail).toContain('還有：兩邊髖部不一樣高，左邊比較低');
 });
 it('an uploaded oblique or unclear clip is neutral: where the angles come from, no posture result', () => {
-  for (const view of ['oblique', null] as const) for (const cues of [[], [cue('上身前傾太多')]]) for (const [flexion, says] of [['model', '是估計值'], ['3d', '誤差較大，僅供參考'], ['2d', '會不準，僅供參考']] as const) {
+  for (const view of ['oblique', null] as const) for (const cues of [[], [cue('上身前傾太多')]]) for (const [flexion, says] of [['model', '是估計值'], ['3d', '3D 估計'], ['2d', '僅供參考']] as const) {
     const p = pill({ view, flexion, frame: { ...frame, cues } })!;
-    expect(p).toMatchObject({ tone: 'wait', text: view ? '斜角拍攝' : '看不出拍攝角度' });
+    expect(p).toMatchObject({ tone: 'wait', text: view ? '斜角拍攝' : '看不出拍攝方向' });
     expect(p.detail).toContain(says);
     expect(p.detail).not.toContain('上身前傾');
   }

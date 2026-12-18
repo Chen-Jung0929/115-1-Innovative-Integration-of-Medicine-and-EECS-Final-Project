@@ -25,7 +25,9 @@ import { GuideOverlay, liveGuideFrame, useHeldGuides } from '../visualization/Gu
 import { LineLegend } from '../visualization/LineLegend';
 import { PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
 import { CueCircles } from '../visualization/CueCircles';
-import { angleModelVariant } from './studentAsset';
+import { angleModelVariant, loadAngleStudent } from './studentAsset';
+import { SOURCE_SUFFIX } from './flexionDisplay';
+import type { AngleStudentModel } from '../biomechanics/angleStudent';
 import { createCueShow, createLiveChecks } from '../motion/liveChecks';
 import { POSITION_POLICY, createStartTimer, positionHint, type PositionHint, type PositionKind } from '../motion/livePosition';
 import type { Cue } from '../motion/frontalCues';
@@ -39,7 +41,7 @@ import { createNoticeHold, noticeText, showAngle, showDegrees, trackingCause, TR
 import { createPitchRecorder, pitchFromOrientation, pitchLabel, requestOrientationPermission } from '../motion/devicePitch';
 import { calibrationNote, liftSession, nearLegLength } from '../motion/world3d';
 import { Skeleton3D } from '../visualization/Skeleton3D';
-import { OFFLINE_CALIBRATION, occludedSide, wholeVideoView } from '../motion/frontalTimeline';
+import { OFFLINE_CALIBRATION, occludedSide, wholeClipView } from '../motion/frontalTimeline';
 import { defaultChartMetric } from '../motion/primaryAngle';
 import { LIVE_TIP_IDS, ShootingTips } from './shootingTips';
 import { FullPreload, PreparationHelp } from './FullPreload';
@@ -121,7 +123,9 @@ export type CameraRecording = { id: string; startedAt: number; endedAt: number |
   /** What was recorded and whether the page stalled while recording (field report 2026-12-14). */
   format?: string; health?: RecordingHealth; skeletonWanted?: boolean };
 /** Where a saved segment starts inside its camera recording. */
-export type SegmentLink = { recordingId: string; offsetMs: number };
+export type SegmentLink = { recordingId: string; offsetMs: number;
+  /** The live page read this segment with the angle model, so 單片分析 does too, whatever the recogniser makes of the clip. */
+  usedModel?: boolean };
 /** Saved live results kept by the parent while the camera page is closed (ADR-092). Mutated in place. */
 export type LiveKeep = {
   preferences: { facing: Facing; mirrored: boolean; record: boolean; referenceLines: boolean; moreGuides: boolean };
@@ -147,7 +151,7 @@ interface RecordingActions {
   clips?: VideoSources['clips'] | undefined;
   captureRole?: Role | null | undefined;
   onCompare?: VideoSources['assign'] | undefined;
-  onFullAnalysis?: ((file: File) => void) | undefined;
+  onFullAnalysis?: ((file: File, usedModel: boolean) => void) | undefined;
 }
 
 interface LivePanelProps extends RecordingActions {
@@ -202,6 +206,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const gate = useRef<ReturnType<typeof createReadyGate> | null>(null);
   const liveAngles = useRef<ReturnType<typeof createLiveAngles> | null>(null);
+  // ADR-171: weights for this camera run's pose model. Squats only, as on the upload page; a failed load leaves the 3D estimate.
+  const angleWeights = useRef<AngleStudentModel | null>(null);
+  const newLiveAngles = (width: number, height: number) => createLiveAngles(width, height, () => squatRef.current ? angleWeights.current : null);
   const perf = useRef<ReturnType<typeof createPerformanceRecorder> | null>(null);
   const clockOffset = useRef(0);
   const warmUpMs = useRef(0);
@@ -317,7 +324,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       const gaps = gapLog.current.finish(a.samples);
       if (gaps.length) session.liveFrameGaps = gaps;
       onSaveSession?.(session);
-      if (link) store.links = { ...store.links, [session.metadata.sessionId]: link };
+      if (link) store.links = { ...store.links, [session.metadata.sessionId]: { ...link, usedModel: session.samples.some(s => s.liveAngles?.source === 'model') } };
       if (unmounting) store.results = [session, ...store.results].slice(0, MAX_KEPT_SEGMENTS); // State setters do nothing after unmount.
       else { setResults(previous => [session, ...previous].slice(0, MAX_KEPT_SEGMENTS)); setShown(0); }
     }
@@ -378,7 +385,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     const s = current.sample;
     target.annotate(ctx, current, recordingStyle.current);
     const k = s.liveAngles?.knee;
-    const text = `左膝彎曲 ${showDegrees(k?.left)}　右膝彎曲 ${showDegrees(k?.right)}${s.liveAngles?.source === '3d' ? '（3D 估計）' : ''}　${(s.sourceTimeMs / 1000).toFixed(1)} 秒`;
+    const text = `左膝彎曲 ${showDegrees(k?.left)}　右膝彎曲 ${showDegrees(k?.right)}${s.liveAngles ? SOURCE_SUFFIX[s.liveAngles.source] : ''}　${(s.sourceTimeMs / 1000).toFixed(1)} 秒`;
     drawCaption(ctx, text);
   }
 
@@ -462,7 +469,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     let current = a;
     if (!current) {
       const r = gate.current?.observe(candidates, t) ?? null;
-      liveAngles.current ??= createLiveAngles(c.width, c.height);
+      liveAngles.current ??= newLiveAngles(c.width, c.height);
       liveAngles.current.warmUp(person, t, !!r && r.heldMs > 0);
       // ADR-168: one hint at a time; it must last 0.4 s before it replaces the one on the picture.
       const next = r && positionHint(candidates, r, c.width, c.height, squatRef.current && !!bent);
@@ -494,7 +501,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     const basis = meta.captureTime !== undefined ? 'capture-time' : 'presentation-callback';
     perf.current?.sample(next.sampleIndex, inferenceMs, performance.now() - (meta.captureTime ?? meta.presentationTime), basis);
     if (next.sampleIndex % LIVE_SAMPLING_HZ === 0) setLivePerf(perf.current?.summary() ?? null);
-    next.liveAngles = (liveAngles.current ??= createLiveAngles(c.width, c.height)).read(next, t, shownView.current);
+    next.liveAngles = (liveAngles.current ??= newLiveAngles(c.width, c.height)).read(next, t, shownView.current);
     latest.current = overlayFrames.current!(next);
     setFrame(latest.current); setLiveNotice(held);
     setCues(squatRef.current ? cueShow.current(next.sourceTimeMs, liveChecks.current?.(next, shownView.current) ?? []) : []);
@@ -533,6 +540,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       const asset = await modelBytes(model, controller.signal, true, 'full', message => setPreparing(message));
       controller.signal.throwIfAborted();
       const modelPreparationMs = performance.now() - prepareStart;
+      const variant = angleModelVariant({ assetId: asset.id, assetSha256: asset.hash });
+      angleWeights.current = null;
+      if (variant) void loadAngleStudent(variant).then(m => { if (!controller.signal.aborted) angleWeights.current = m; }, () => undefined);
       // The WASM runtime can take time to load. Keep the camera off until it is ready.
       setPreparing('準備辨識程式…');
       const files = await runtime;
@@ -680,9 +690,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     // Never during live measurement: the whole-clip pass would compete with the camera loop.
     if (!result || live || !pelvicWeights || pelvicWeights === 'error') return;
     const W = result.metadata.sourceWidthPx, H = result.metadata.sourceHeightPx;
-    // Saved segment: fixed camera, so use the majority view of the segment (like an uploaded clip).
-    const views = result.samples.map(x => classifyView(x.landmarks, W, H)).filter(v => v !== null);
-    if (!views.length || views.filter(v => v === 'side').length < 0.6 * views.length) return;
+    // Saved segment: fixed camera, so use the whole-clip view (like an uploaded clip). Oblique is kept as reference only.
+    const view = wholeClipView(result.samples, W, H);
+    if (view !== 'side' && view !== 'oblique') return;
     const ctl = new AbortController();
     void sessionPelvicTiltAsync(result.samples, pelvicWeights, body, () => true, ctl.signal).then(m => { if (m) setResultPelvic(m); });
     return () => ctl.abort();
@@ -692,12 +702,13 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
 
   const resultLift = useMemo(() => result ? liftSession(result.samples, result.metadata.sourceWidthPx, result.metadata.sourceHeightPx, result.cameraPitch?.deg) : null, [result]);
   // ADR-113: a saved segment filmed from the front or obliquely shows the 3D-skeleton knee curve (same rule as uploads).
-  const resultView = useMemo(() => result ? wholeVideoView(result.samples, result.metadata.sourceWidthPx, result.metadata.sourceHeightPx) : null, [result]);
+  const resultView = useMemo(() => result ? wholeClipView(result.samples, result.metadata.sourceWidthPx, result.metadata.sourceHeightPx) : null, [result]);
   const resultFar = useMemo(() => result ? occludedSide(result.samples, resultView) : null, [result, resultView]);
   const resultFarLen = useMemo(() => nearLegLength(resultLift?.poses, resultFar), [resultLift, resultFar]);
   // ADR-169: the saved curve is what the live page showed; older kept segments fall back to the whole-clip rule.
   const resultShown = useMemo(() => result?.samples.some(s => s.liveAngles) ?? false, [result]);
-  const resultHas3d = useMemo(() => result?.samples.some(s => s.liveAngles?.source === '3d') ?? false, [result]);
+  const resultSources = useMemo(() => new Set(result?.samples.map(s => s.liveAngles?.source)), [result]);
+  const resultEstimate = resultSources.has('model') ? '模型估計，和站直比' : resultSources.has('3d') ? '3D 估計' : null;
   const resultMetric = resultShown ? 'kneeLive' : defaultChartMetric(resultView, !!resultLift && resultLift.poses.size > 0);
   // Playback of a saved segment's video inside the page (ADR-092): the chart cursor and 3D skeleton follow the video time.
   const [playKind, setPlayKind] = useState<'skeleton' | 'raw'>('skeleton');
@@ -806,7 +817,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       </div><div className="readout" data-sample-index={sample?.sampleIndex} data-source-time-ms={sample?.sourceTimeMs}>
         <div className="group"><h3 className="group-title">{liveAnglesTitle(sample?.liveAngles)}</h3>
         <LiveAnglesTable sample={sample} side={side} notice={liveNotice} stalled={frameStalled}>
-          <p>膝彎曲是大腿和小腿之間的彎曲，髖彎曲是上身和大腿之間的彎曲，站直約 0°。側面用畫面上的 2D 角度，看得出方向時，往後伸展是負值；正面和斜前方用 3D 估計，由模型推估的立體位置計算，並用站直時的姿勢校正。</p>
+          <p>膝彎曲是大腿和小腿之間的彎曲，髖彎曲是上身和大腿之間的彎曲，站直約 0°。側面用畫面上的 2D 角度，看得出方向時，往後伸展是負值；正面和斜前方用團隊模型估計，顯示和開始前站好時比彎了多少。模型還沒載入，或「深蹲提示」關閉後的下一段，改用 3D 估計，站直時不一定是 0°。</p>
           <p>上身前傾、小腿前傾是和畫面垂直線的夾角，0° = 直立，手機要擺正。上身前傾只在側面顯示；小腿前傾取靠近鏡頭的腳，斜拍僅供參考，正面不顯示。</p>
           {(['left', 'right'] as const).filter(s => side === 'both' || side === s).map(s => <p key={s}>{s === 'left' ? '左' : '右'}膝 2D 內角（髖–膝–踝）{showAngle(sample?.[s])}，暫定屈曲 proxy {sample?.[s].valid ? `${flexionProxy(sample[s])!.toFixed(1)}°` : 'N/A'}，本段有效比例 {pct(s)}。</p>)}
         </LiveAnglesTable>
@@ -820,6 +831,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       </div>
       {recordings.map((r, i) => <RecordingRow key={r.id} r={r} latest={i === 0} live={state !== 'off'}
         measured={Object.values(store.links).some(link => link.recordingId === r.id)}
+        usedModel={Object.values(store.links).some(link => link.recordingId === r.id && !!link.usedModel)}
         clips={clips} captureRole={captureRole} onCompare={onCompare} onFullAnalysis={onFullAnalysis} />)}
     </section>}
     {result && <section className="card" aria-labelledby="live-saved-title"><div className="card-head"><h2 id="live-saved-title">已保存的量測段與匯出</h2>
@@ -827,7 +839,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       <div className="segment-summary">
         <p>這一段共 {result.samples.length} 格、{(result.durationMs / 1000).toFixed(1)} 秒。</p>
         <div className="actions">
-          <button className="secondary" onClick={() => downloadFile(`knee-live-${result.metadata.sessionId}.csv`, toCsv(result, resultPelvic ? { pelvic: resultPelvic, body } : undefined), 'text/csv;charset=utf-8')}>下載 CSV</button>
+          <button className="secondary" onClick={() => downloadFile(`knee-live-${result.metadata.sessionId}.csv`, toCsv(result, resultPelvic ? { pelvic: resultPelvic, body, ...(resultView === 'oblique' && { oblique: new Set(result.samples.map(s => s.sampleIndex)) }) } : undefined), 'text/csv;charset=utf-8')}>下載 CSV</button>
           <button className="secondary" onClick={() => downloadFile(`research-live-${result.metadata.sessionId}.json`, JSON.stringify(result, null, 2), 'application/json')}>下載研究 JSON</button>
         {live && <p className="muted small">停止鏡頭後才會計算骨盆前傾變化。</p>}</div>
       </div>
@@ -858,10 +870,10 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           {outside && <p className="muted small">目前在量測段外。</p>}
           <p className="muted small">已跳到這一段開始的位置（第 {offsetS.toFixed(1)} 秒）。</p>
         </div>}
-        {resultMetric === 'kneeLive' && <p className="muted small">膝彎曲曲線是量測當時畫面上的數字{resultHas3d ? '，正面和斜前方的部分是 3D 估計' : '（2D）'}。</p>}
-        {resultMetric === 'knee3d' && <p className="muted small">{resultView === 'frontal' ? '正面' : '斜角'}錄影 · 曲線顯示 3D 估計膝彎曲</p>}
+        {resultMetric === 'kneeLive' && <p className="muted small">膝彎曲曲線是量測當時畫面上的數字{resultEstimate ? `，不是側面的部分是${resultEstimate === '3D 估計' ? ' ' : ''}${resultEstimate}` : '（2D）'}。</p>}
+        {resultMetric === 'knee3d' && <p className="muted small">{resultView === 'frontal' ? '正面拍攝' : resultView === 'oblique' ? '斜角拍攝' : '看不出拍攝方向'} · 膝彎曲曲線是 3D 估計</p>}
         <AngleChart samples={result.samples} side={side} metric={resultMetric} poses={resultLift?.poses ?? null} size={{ width: result.metadata.sourceWidthPx, height: result.metadata.sourceHeightPx }} timeMs={cursorMs} gaps={gaps} />
-        {resultLift && resultLast && <Skeleton3D sample={resultLast} points={resultLift.poses.get(resultLast.sampleIndex)} note={calibrationNote(resultLift.context)} pitchText={pitchLabel(result.cameraPitch)} uprightDeg={resultLift.uprightDeg} supportDeg={resultLift.supportDeg ?? null} farSide={resultFar} farLegLength={resultFarLen} />}
+        {resultLift && resultLast && <Skeleton3D sample={resultLast} points={resultLift.poses.get(resultLast.sampleIndex)} note={calibrationNote(resultLift.context)} pitchText={pitchLabel(result.cameraPitch)} uprightDeg={resultLift.uprightDeg} supportDeg={resultLift.supportDeg ?? null} farSide={resultFar} farLegLength={resultFarLen} kneeLabels={resultLast.liveAngles && { left: showDegrees(resultLast.liveAngles.knee.left), right: showDegrees(resultLast.liveAngles.knee.right) }} />}
         {resultLink && !resultRec && <p className="muted small">原片已釋放，角度仍可下載。</p>}
         {resultRec?.status === 'recording' && <p className="muted small">鏡頭還在錄影，按「停止」關閉鏡頭後就能播放這一段。</p>}
         {resultRec?.status === 'processing' && <p className="muted small">影片處理中…</p>}
@@ -873,7 +885,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       <p>全身入鏡，站穩 {(READY_POLICY.holdMs / 1000).toFixed(1)} 秒後自動量測。找不到人時，請看畫面上的提示。一段結束後，重新站好就會開始下一段。</p>
       <p>錄影從開啟到關閉鏡頭。按「停止」後，在原片旁按「設為前測」或「設為後測」。同一分頁也可直接選「本頁錄影」。比較限 {MAX_DURATION_SECONDS / 60} 分鐘、500 MB 以內的原片。</p>
       <p>影像只在本機處理，不會上傳。分頁暫存最近 {MAX_KEPT_SEGMENTS} 段量測與 {MAX_RECORDINGS} 次錄影。每次最多錄 {MAX_RECORDING_MS / 60000} 分鐘，超過約 {RECORDING_BUDGET_BYTES / 1024 / 1024} MB 會先釋放舊錄影。請在關閉或重整前下載。</p>
-      <p>膝、髖彎曲在側面顯示 2D 角度，正面和斜前方顯示 3D 估計。上身前傾只在側面顯示，小腿前傾在側面和斜角顯示，斜角僅供參考。目標每秒 {LIVE_SAMPLING_HZ} 次。側面可辨別方向時，過伸顯示負值。3D 估計在站直時不一定是 0°，也不顯示負值。左右依個案身體，鏡像只改變畫面。N/A 代表無有效量測，曲線斷開。</p>
+      <p>膝、髖彎曲在側面顯示 2D 角度，正面和斜前方顯示模型估計，和上傳影片、前後測比較用同一種算法。上身前傾只在側面顯示，小腿前傾在側面和斜角顯示，斜角僅供參考。目標每秒 {LIVE_SAMPLING_HZ} 次。側面可辨別方向時，過伸顯示負值。模型估計以開始前站好的姿勢為 0°，所以要先站直。關閉「深蹲提示」時改用 3D 估計，站直時不一定是 0°。左右依個案身體，鏡像只改變畫面。N/A 代表無有效量測，曲線斷開。</p>
       <p>量測時超過 {STALL_THRESHOLD_MS / 1000} 秒沒有新影格，暫停顯示角度和標線。影格接回後，各膝分別判定。停止後可展開「查看卡住的時間」核對接回的首筆取樣。</p>
       <p>開啟「參考線」後，量測時會以紫色標出團隊模型估計的 C7、ASIS、PSIS 和骨盆線；正面或斜前方拍時看不到背後，只標兩側 ASIS。追蹤中斷時暫停顯示。骨盆前傾變化在側面和斜角估計，斜角僅供參考。</p>
       <p>開鏡前勾選「錄下整段影片」，在「更多設定」開啟「參考線」和「同時錄含骨架影片」。停止後按「看含骨架」或「下載含骨架」。錄影保留鏡頭原方向，前後測使用無標線的原片。</p>
@@ -892,8 +904,8 @@ function PerformanceDetails({ perf }: { perf: LivePerformance }) {
   </details>;
 }
 
-function RecordingRow({ r, latest, live, measured, clips, captureRole, onCompare, onFullAnalysis }:
-  RecordingActions & { r: CameraRecording; latest: boolean; live: boolean; measured: boolean }) {
+function RecordingRow({ r, latest, live, measured, usedModel, clips, captureRole, onCompare, onFullAnalysis }:
+  RecordingActions & { r: CameraRecording; latest: boolean; live: boolean; measured: boolean; usedModel: boolean }) {
   const ready = availableForComparison(r);
   const assigned = clips?.before?.recordingId === r.id ? 'before' : clips?.after?.recordingId === r.id ? 'after' : null;
   const suggested = captureRole ?? (!clips?.before ? 'before' : !clips.after ? 'after' : null);
@@ -917,7 +929,7 @@ function RecordingRow({ r, latest, live, measured, clips, captureRole, onCompare
         </button>)}
     </div>}
     {ready && onFullAnalysis && <button className="secondary" disabled={live} title="用完整分析畫面看整段"
-      onClick={() => onFullAnalysis(recordingFile(r.raw, r.startedAt))}>單片分析</button>}
+      onClick={() => onFullAnalysis(recordingFile(r.raw, r.startedAt), usedModel)}>單片分析</button>}
     <div className="recording-downloads">
       {r.raw && <button title="下載整段影片（原始畫面）" onClick={() => downloadBlob(recordingFilename(r.startedAt, r.raw!.type), r.raw!)}>下載原片</button>}
       {r.skeleton && <button title="下載整段影片（含骨架）" onClick={() => downloadBlob(recordingFilename(r.startedAt, r.skeleton!.type, true), r.skeleton!)}>下載含骨架</button>}

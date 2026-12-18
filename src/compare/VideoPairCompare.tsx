@@ -22,12 +22,16 @@ import { FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
 import { LineLegend } from '../visualization/LineLegend';
 import { frontalTimeline } from '../motion/frontalTimeline';
 import { sampleWithFootHold } from '../motion/footHold';
-import { angleModelVariant } from '../app/studentAsset';
+import { angleModelVariant, loadAngleStudent } from '../app/studentAsset';
+import { SOURCE_SUFFIX } from '../app/flexionDisplay';
+import { showDegrees } from '../app/plain';
+import type { AngleStudentModel } from '../biomechanics/angleStudent';
 import { phaseClock, playbackPose, playbackRoles as roles, reviewRateFactor, type ReviewSpeed } from './pairPlayback';
 import { Overlay } from '../visualization/Overlay';
 import { AlignmentError, type Role } from './alignment';
 import { describeExclusions } from './autoSquat';
 import { compareSquatSeries, extent, incompleteText, SQUAT_ALIGNMENT_LABEL, type Report } from './report';
+import { comparedSource, VIEW_NAME, viewWarning } from './flexion';
 import { adaptSession, metricKey } from './session';
 
 const label = { before: '前測', after: '後測' };
@@ -73,6 +77,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   const focusReview = useRef(false);
   const running = useRef<AbortController | null>(null), seeking = useRef<AbortController | null>(null);
   const [sessions, setSessions] = useState<Pair<Session> | null>(null);
+  const [angleModel, setAngleModel] = useState<AngleStudentModel | null>(null);
   const cache = useRef<PairCache>({});
   const [reused, setReused] = useState<Role | null>(null);
   const [viewed, setViewed] = useState<Pair<ViewedFrame> | null>(null);
@@ -157,6 +162,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       };
       await joinHeavyPreload(signal, showDownload);
       if (heavyCapacity()) void preparePoseRuntime(signal);
+      // A small same-origin file. Without it the pair falls back to the 3D estimate, as on the upload page.
+      const weights = loadAngleStudent('heavy').catch(() => null);
       // Both analyses use exactly the same downloaded/local built-in model bytes.
       const asset = await modelBytes(null, signal, true, 'heavy', showDownload);
       signal.throwIfAborted();
@@ -190,6 +197,9 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       };
       const {before:a, after:b} = await runPair(run, parallel, signal, reuse);
       signal.throwIfAborted();
+      const fitting = await Promise.race([weights, new Promise<null>(done => setTimeout(done, 5000, null))]);
+      signal.throwIfAborted();
+      setAngleModel(fitting);
       cache.current = {before:{file:before.file,session:a},after:{file:after.file,session:b}};
       setReused(reuse.before ? 'before' : reuse.after ? 'after' : null);
       setSessions({ before:a, after:b });
@@ -201,7 +211,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   const result = useMemo(() => {
     if (!sessions) return { series: null, error: '', details: [] as readonly string[], otherSide: null };
     const selection = (session: Session) => {
-      const data = adaptSession(session);
+      const data = { ...adaptSession(session), angleModel: angleModelVariant(session.metadata.model) === 'heavy' ? angleModel : null };
       return { data, interval:extent(data), origin:'本機影片分析' };
     };
     const before = selection(sessions.before), after = selection(sessions.after);
@@ -220,7 +230,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       catch { return { series: null, error: message(e), details, failedRole, failedGaps, otherSide: null }; }
       return { series: null, error: message(e), details, failedRole, failedGaps, otherSide };
     }
-  },[sessions,side]);
+  },[sessions,side,angleModel]);
 
   const report = useMemo(() => result.series?.reportFor(reps.before,reps.after) ?? null,[result.series,reps]);
   const { otherSide, failedRole } = result;
@@ -234,6 +244,14 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
     scrubControls.current?.focus();
   }, [report, visible]);
   const set = report?.squatSet;
+  // The same readings as the curve, table and exports, by source time.
+  const readings = useMemo(() => report && {
+    before:new Map(report.before.samples.map(s=>[s.sourceTimeMs,s.valueDeg])),
+    after:new Map(report.after.samples.map(s=>[s.sourceTimeMs,s.valueDeg])),
+  },[report]);
+  const source = report ? comparedSource(report.before.measurement) : null;
+  const viewOf = (role: Role) => { const view = report?.[role].view; return view === 'unknown' ? null : view ?? null; };
+  const direction = report ? viewWarning(viewOf('before'),viewOf('after'),source) : null;
   const observations = useMemo(() => sessions ? {
     before:new Map(sessions.before.samples.map(s=>[s.sourceTimeMs,s])),
     after:new Map(sessions.after.samples.map(s=>[s.sourceTimeMs,s])),
@@ -417,7 +435,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         <h2 id="pair-title" tabIndex={-1}>比較兩次深蹲</h2>
         {!sessions && !progress && <HeavyPreload/>}
       </div>
-      <p className="muted small">同一人、同側面，下蹲前與站回後各留約 1 秒。
+      <p className="muted small">同一人、從同一個方向拍，下蹲前與站回後各留約 1 秒。
         {(clips.before?.recordingId || clips.after?.recordingId) && '原片用 Heavy 重算，有效取樣可能與即時量測不同。'}
       </p>
       {processing && <p role="status" className="small">正在儲存最新錄影…</p>}
@@ -448,7 +466,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         const clip = clips[role], session = sessions?.[role], frame = report ? shownFrames?.[role] : undefined;
         // Drawn poses may be smoothed for playback. A displayed measurement always comes from the saved sample.
         const reviewedSample = playing ? undefined : frame?.sample;
-        const knee = reviewedSample?.[side];
+        const bend = reviewedSample ? readings?.[role].get(reviewedSample.sourceTimeMs) ?? null : null;
+        const view = viewOf(role);
         const posture = postureFor(role);
         const width = session?.metadata.sourceWidthPx ?? 640, height = session?.metadata.sourceHeightPx ?? 360;
         const aspect = session ? width/height : clip?.aspect ?? 16/9;
@@ -468,10 +487,11 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
             {session && frame && showLines && <FrontalOverlay sample={sampleWithFootHold(frame.drawn ?? frame.sample, posture?.footHold)} frame={posture} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
             {session && frame && showLines && <OverlayWords board={wordBoards[role]} width={width} height={height}/>}
           </div>
-          {report && <p className="pair-frame-reading small"><span>{sideLabel[side]} 2D 內角</span>
+          {report && <p className="pair-frame-reading small"><span>{sideLabel[side]}彎曲{source && SOURCE_SUFFIX[source]}</span>
             <output aria-label={label[role]+'目前取樣角度'} title={reviewedSample ? `來源取樣 ${(reviewedSample.sourceTimeMs / 1000).toFixed(3)} 秒` : undefined}>
-              {playing ? '暫停查看' : !frame ? '—' : knee?.valid ? `${knee.rawAngleDeg.toFixed(1)}°` : '停判'}
+              {playing ? '暫停查看' : !frame ? '—' : bend !== null ? showDegrees(bend) : 'N/A'}
             </output>
+            <span className="muted">{view ? VIEW_NAME[view] : '看不出拍攝方向'}</span>
           </p>}
           <div className="pair-sources">
             <label>本頁錄影<select aria-label={label[role]+'本頁錄影'} value={clip?.recordingId ?? ''}
@@ -544,6 +564,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
     {report && set && <><section className="pair-summary" aria-label="這兩次差在哪裡">
       <h2>整組深蹲差在哪裡？</h2>
       <p>前測 {set.before.repetitions.length} 次 · 後測 {set.after.repetitions.length} 次可比較</p>
+      {direction && <p className="compare-warning">{direction}</p>}
       <dl><div><dt>膝蓋最彎時（中位數）</dt><dd>{changeText(set.medianPeakFlexionChangeDeg)}</dd></div>
         <div><dt>膝蓋活動範圍（中位數）</dt><dd>{changeText(set.medianRomChangeDeg)}</dd></div></dl>
       {set.before.repetitions.length !== set.after.repetitions.length &&
@@ -556,7 +577,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         <ul>{roles.flatMap(role => describeExclusions(set[role].excluded).map(line =>
           <li key={role + line}>{label[role]} {line}</li>))}</ul>
       </details>}
-      <p className="small muted">下方顯示前測第 {set.selected.before} 次、後測第 {set.selected.after} 次。2D 差異不代表療效。</p>
+      <p className="small muted">下方顯示前測第 {set.selected.before} 次、後測第 {set.selected.after} 次。{source === 'model' ? '膝彎曲兩支都用模型估計，顯示和站直比彎了多少。'
+        : source === '3d' ? '膝彎曲兩支都用 3D 估計，站直時不一定是 0°。' : '膝彎曲兩支都用畫面上的 2D 角度，站直約 0°。'}角度差異不代表療效。</p>
     </section>{renderedResults}</>}
   </>;
 }

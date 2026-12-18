@@ -229,6 +229,6 @@ export function kneeToeValue(v: ScalarValue | undefined): string {
 /** Note under 膝對腳尖線: direction with a dead band, or the real reason it is missing. */
 export function kneeToeNote(v: ScalarValue | undefined, view: string | null | undefined, hasSample: boolean, notice?: TrackingNotice | null): string {
   if (v?.valid) return Math.abs(v.value) < KNEE_TOE_ON_LINE ? '膝蓋在腳尖線上' : v.value > 0 ? '膝蓋偏向內側（膝蓋內夾方向）' : '膝蓋在腳尖線外側';
-  if (v && (v.invalidReasons[0] === 'unsupported-view' || view === 'side' || view === 'oblique')) return '只適用正面拍攝';
+  if (v && (v.invalidReasons[0] === 'unsupported-view' || view === 'side' || view === 'oblique')) return '只在正面拍攝時顯示';
   return plainReason(v, hasSample, notice);
 }

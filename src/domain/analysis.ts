@@ -11,8 +11,8 @@ export interface Landmark {
 }
 export interface SearchObservation {roi:Roi;candidates:Landmark[][];status:string;suggestedRoi:Roi|null;numPoses:number;error?:string}
 interface LeftRight { left: number | null; right: number | null }
-/** What the live page showed for this sample, in degrees (ADR-169). source is for knee and hip; the leans are always 2D. null = no valid value, or not shown from this view. */
-export interface LiveAngles { view: 'frontal' | 'side' | 'oblique' | null; source: '2d' | '3d'; knee: LeftRight; hip: LeftRight; trunkLean: number | null; shankLean: { deg: number; side: 'left' | 'right' } | null }
+/** What the live page showed for this sample, in degrees (ADR-169). source is for knee and hip ('model' = change from standing, ADR-171); the leans are always 2D. null = no valid value, or not shown from this view. */
+export interface LiveAngles { view: 'frontal' | 'side' | 'oblique' | null; source: '2d' | '3d' | 'model'; knee: LeftRight; hip: LeftRight; trunkLean: number | null; shankLean: { deg: number; side: 'left' | 'right' } | null }
 
 export interface Sample extends RoiProposal {
   subjectDecision?:CandidateSelection;

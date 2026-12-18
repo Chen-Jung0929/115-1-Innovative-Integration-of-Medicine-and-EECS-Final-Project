@@ -24,6 +24,7 @@ describe('live angles table (ADR-169)', () => {
     expect(liveAnglesTitle(undefined)).toBe('角度 · 站直約 0°');
     expect(liveAnglesTitle(base)).toBe('角度 · 站直約 0°');
     expect(liveAnglesTitle({ ...base, view: 'frontal', source: '3d' })).toContain('3D 估計');
+    expect(liveAnglesTitle({ ...base, view: 'oblique', source: 'model' })).toBe('膝、髖是模型估計，站直為 0°');
     expect(liveAnglesTitle({ ...base, view: 'oblique' })).toContain('誤差較大');
     expect(liveAnglesTitle({ ...base, view: null })).toContain('僅供參考');
   });

@@ -2,7 +2,7 @@ import type { ViewKind } from '../biomechanics/lateral';
 
 /**
  * Which knee/hip flexion is the main (big) number on the upload page (ADR-113, view-based-primary-v1, 自訂).
- * The live page uses the same rule frame by frame: see motion/liveAngles.ts (ADR-169).
+ * The live page uses the same rule frame by frame: see motion/liveAngles.ts (ADR-169, 171).
  *
  * Side view: the 2D image-plane angle (unchanged). Frontal and oblique views: the hybrid 3D skeleton angle
  * (lift3d, ADR-071), because the 2D angle cannot see bending toward the camera:
@@ -18,19 +18,19 @@ import type { ViewKind } from '../biomechanics/lateral';
 export const PRIMARY_ANGLE_DEFINITION = 'view-based-primary-2d-side-3d-else-v1';
 export type PrimarySource = '2d' | '3d';
 
-/** '3d' only for frontal/oblique clips that have a 3D value for this sample; side, unknown view or no 3D → '2d'. */
+/** 2D is for the side view. Any other view, also an unknown one (ADR-171), uses 3D when this sample has it: from the front 2D misses most of the bend, from the side 3D is about as good. */
 export function primarySource(view: ViewKind | null | undefined, value3d: number | null | undefined): PrimarySource {
-  return (view === 'frontal' || view === 'oblique') && typeof value3d === 'number' && Number.isFinite(value3d) ? '3d' : '2d';
+  return view !== 'side' && typeof value3d === 'number' && Number.isFinite(value3d) ? '3d' : '2d';
 }
 
 /**
  * Default chart metric for a clip: the same source as the big number. ADR-119: when the angle model gives values for this
  * clip and the view is not side (`flexionSource` = 'model'), the model's change-from-standing curve; otherwise ADR-113
- * (3D curves for frontal/oblique clips with 3D points, else 2D).
+ * (3D curves for clips with 3D points that are not side views, else 2D).
  */
 export function defaultChartMetric(view: ViewKind | null | undefined, has3d: boolean, modelForClip = false): 'knee' | 'knee3d' | 'kneeModel' {
   if (modelForClip && view !== 'side') return 'kneeModel';
-  return has3d && (view === 'frontal' || view === 'oblique') ? 'knee3d' : 'knee';
+  return has3d && view !== 'side' ? 'knee3d' : 'knee';
 }
 
 export type FlexionSource = '2d' | '3d' | 'model';

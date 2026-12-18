@@ -195,3 +195,13 @@ export function recogniseSegments(frames: readonly PoseFrame[], w: number, h: nu
 export function segmentAt(segments: readonly ActivitySegment[], timeMs: number): ActivitySegment | null {
   return segments.find(s => timeMs >= s.startMs && timeMs < s.endMs) ?? (segments.length ? (timeMs < segments[0]!.startMs ? segments[0]! : segments[segments.length - 1]!) : null);
 }
+
+/**
+ * Whether a moment of a clip reads knee and hip by the squat rule (ADR-171). A stretch the recogniser could not name
+ * (usually standing still) belongs to the squats of the same clip, so the angle source does not switch between them.
+ * `usedLive`: the camera page already read this recording as a squat, even when the clip is too short or still to recognise.
+ */
+export function squatRuleAt(segments: readonly ActivitySegment[], timeMs: number, usedLive = false): boolean {
+  const named = segmentAt(segments, timeMs)?.activity ?? null;
+  return named === 'squat' || (named === null && (usedLive || segments.some(s => s.activity === 'squat')));
+}

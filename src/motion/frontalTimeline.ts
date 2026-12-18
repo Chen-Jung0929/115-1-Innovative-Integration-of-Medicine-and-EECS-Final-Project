@@ -142,8 +142,7 @@ export function frontalTimeline(samples: readonly Sample[], width: number, heigh
   const shankTrust = createShankTrust(width, height);
   const offlineSide = offlineSideCalibration(samples, width, height, choice === 'side');
   let sideLiveOnly = false;
-  // ADR-166: a clip the plain ratio rule calls side, but whose shoulder turn does not agree on enough frames, is oblique.
-  const clipView = wholeVideoView(samples, width, height, classifyCheckView) ?? (wholeVideoView(samples, width, height) === 'side' ? 'oblique' : null);
+  const clipView = wholeClipView(samples, width, height);
   const clipRatio = clipView === 'oblique' ? uprightMedianRatio(samples, width, height) : null;
   let stableView: ViewKind | null = null;
   let pendingView: { view: ViewKind; since: number } | null = null;
@@ -349,6 +348,14 @@ export function wholeVideoView(samples: readonly Sample[], width: number, height
   for (const { v } of pool) counts.set(v, (counts.get(v) ?? 0) + 1);
   for (const [v, n] of counts) if (total > 0 && n / total >= WHOLE_VIDEO_VIEW_MIN_SHARE) return v;
   return null;
+}
+
+/**
+ * The one whole-clip camera view behind the label, the checks and the choice of 2D or 3D angles on every page (ADR-170).
+ * ADR-166: a clip the plain ratio rule calls side, but whose shoulder turn does not agree on enough frames, is oblique.
+ */
+export function wholeClipView(samples: readonly Sample[], width: number, height: number): ViewKind | null {
+  return wholeVideoView(samples, width, height, classifyCheckView) ?? (wholeVideoView(samples, width, height) === 'side' ? 'oblique' : null);
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activityFeatures, classifyFeatures, FEATURE_NAMES, plausible, recogniseActivity, recogniseSegments, segmentAt, type ActivityModel } from './activityModel';
+import { activityFeatures, classifyFeatures, FEATURE_NAMES, plausible, recogniseActivity, recogniseSegments, segmentAt, squatRuleAt, type ActivityModel } from './activityModel';
 import { ACTIVITY_MODEL } from './activityWeights';
 
 describe('exercise recognition model', () => {
@@ -89,6 +89,15 @@ describe('segments', () => {
     expect(segmentAt(segs, 5000)!.activity).toBe('bicep-curl');
     expect(segmentAt(segs, 35000)!.activity).toBe('push-up');
     expect(segmentAt(segs, 99999)!.activity).toBe('push-up');
+  });
+  it('reads unnamed standing by the squat rule when the clip has squats, and keeps other exercises apart', () => {
+    const seg = (startMs: number, activity: 'squat' | 'bicep-curl' | null) => ({ startMs, endMs: startMs + 10000, activity, probability: 1 });
+    const at = (parts: Parameters<typeof seg>[1][], usedLive = false) => parts.map((_, i) => squatRuleAt(parts.map((a, k) => seg(k * 10000, a)), i * 10000 + 1, usedLive));
+    expect(at([null, 'squat', 'bicep-curl'])).toEqual([true, true, false]);
+    expect(at([null, 'bicep-curl'])).toEqual([false, false]);
+    expect(at([null, 'bicep-curl'], true)).toEqual([true, false]);
+    expect(squatRuleAt([], 0)).toBe(false);
+    expect(squatRuleAt([], 0, true)).toBe(true);
   });
   it('no body, no segments', () => {
     expect(recogniseSegments([], 100, 100, model)).toEqual([]);

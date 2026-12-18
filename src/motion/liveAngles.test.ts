@@ -1,28 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { Landmark } from '../domain/analysis';
 import { sideViewPose } from '../test/fixtures';
+import { angleModel, blendedPose, facingPose, squatClip } from '../test/squatClip';
 import type { ViewKind } from '../biomechanics/lateral';
 import { toCsv } from '../export/csv';
 import { fullFrameSelection } from '../input/singleSubject';
 import { createLiveAnalyzer, liveSession } from './live';
 import { createLiveAngles, LIVE_ANGLES_POLICY } from './liveAngles';
+import { sessionModelFlexion } from './modelAngles';
 
-const W = 720, H = 1280, PX = 300;
-/** Synthetic person facing the camera: thigh and shank bend in depth only, so the image hardly shows the bend. */
-function facing(flex: number, kneeDepthError = 0, world = true): Landmark[] {
-  const a = 0.4 * flex * Math.PI / 180, b = 0.6 * flex * Math.PI / 180;
-  const P: [number, number, number][] = Array.from({ length: 33 }, () => [0, -1.4, 0]);
-  for (const [s, x] of [[0, 0.1], [1, -0.1]] as const) {
-    P[27 + s] = [x, -0.08, 0]; P[25 + s] = [x, -0.08 - 0.42 * Math.cos(a), -0.42 * Math.sin(a)];
-    const k = P[25 + s]!, hip: [number, number, number] = [x, k[1] - 0.42 * Math.cos(b), k[2] + 0.42 * Math.sin(b)];
-    P[23 + s] = hip; P[29 + s] = [x, 0, 0.05]; P[31 + s] = [x, 0, -0.15]; P[11 + s] = [x * 1.6, hip[1] - 0.5, hip[2]];
-    for (const i of [13, 15, 17, 19, 21]) P[i + s] = [x * 2, hip[1] - 0.2, hip[2] - 0.1];
-  }
-  P[0] = [0, P[11]![1] - 0.25, P[11]![2]];
-  const h = P[23]!;
-  return P.map((p, i) => ({ x: 0.5 + p[0] * PX / W, y: 0.85 + p[1] * PX / H, visibility: 1, presence: 1,
-    ...(world && { world: [p[0], p[1] - h[1], p[2] - h[2] - (i === 25 || i === 26 ? kneeDepthError : 0)] as [number, number, number] }) }));
-}
+const W = 720, H = 1280, facing = facingPose;
 const DEEP = 90;
 /** 1.5 s standing hold, then the given poses at 10 Hz, as the live page does it. */
 function run(frames: { flex: number; view: ViewKind | null }[], opts: { warm?: boolean; world?: boolean; depthError?: number } = {}) {
@@ -93,6 +79,39 @@ describe('live angles (ADR-169)', () => {
     expect(knee.read({ ...bad, tracking: { ...bad.tracking, accepted: false }, right: bad.left }, 100, 'frontal')).toMatchObject({ source: '3d', knee: { left: null, right: null } }); // a lost person does not turn the label into a 2D warning
   });
 
+  describe('team angle model off the side view (ADR-171)', () => {
+    const { pose, width, height } = blendedPose('squats1 Cam2'), clip = squatClip('live', pose, 100, width, height);
+    const play = (view: ViewKind | null, { weights = () => angleModel as typeof angleModel | null, holdFlex = 0, hold = 15 } = {}) => {
+      const live = createLiveAngles(width, height, weights);
+      for (let i = 0; i < hold; i++) live.warmUp(pose(holdFlex), i * 100, i > 0);
+      return clip.samples.map(s => live.read(s, hold * 100 + s.sourceTimeMs, view));
+    };
+    it.each(['frontal', 'oblique'] as const)('%s: the same numbers as the upload and compare pages, for knee and hip', view => {
+      const page = sessionModelFlexion(angleModel, clip.samples, width, height), shown = play(view);
+      shown.forEach((a, i) => {
+        const m = page.get(clip.samples[i]!.sampleIndex)!;
+        expect(a.source).toBe('model');
+        for (const [v, want] of [[a.knee.left, m.knee_L], [a.knee.right, m.knee_R], [a.hip.left, m.hip_L], [a.hip.right, m.hip_R]] as const) expect(v).toBeCloseTo(want, 6);
+      });
+      expect(Math.max(...shown.map(a => a.knee.left!))).toBeGreaterThan(60); expect(shown[0]!.knee.left).toBeCloseTo(0, 6);
+    });
+    it('only the side view stays 2D; a view that is not known yet follows the rule for the others', () => {
+      expect(new Set(play('side').map(a => a.source))).toEqual(new Set(['2d'])); expect(new Set(play(null).map(a => a.source))).toEqual(new Set(['model']));
+    });
+    it('3D without weights, without a hold, or when the hold was a squat', () => {
+      for (const o of [{ weights: () => null }, { hold: 0 }, { holdFlex: 80 }]) expect(new Set(play('frontal', o).map(a => a.source)), JSON.stringify(o)).toEqual(new Set(['3d']));
+    });
+    it('weights that arrive in the middle of a segment do not switch the source', () => {
+      let n = 0; expect(new Set(play('frontal', { weights: () => n++ ? angleModel : null }).map(a => a.source))).toEqual(new Set(['3d']));
+    });
+    it('a lost person shows nothing and keeps the label; CSV says model', () => {
+      const live = createLiveAngles(width, height, () => angleModel); for (let i = 0; i < 15; i++) live.warmUp(pose(0), i * 100, i > 0);
+      const samples = clip.samples.map(s => ({ ...s, liveAngles: live.read(s, 1500 + s.sourceTimeMs, 'frontal') })), s = samples[20]!;
+      expect(live.read({ ...s, tracking: { ...s.tracking, accepted: false } }, 99_000, 'frontal')).toMatchObject({ source: 'model', knee: { left: null, right: null }, hip: { left: null, right: null } });
+      const csv = toCsv({ ...clip, samples }); expect(csv).toContain('"model","frontal","live-angles-2d-side-model-or-3d-else-v2"');
+    });
+  });
+
   it('CSV has the shank lean the page showed, marked when filmed obliquely', () => {
     const make = (view: ViewKind) => {
       const selection = fullFrameSelection(1000, 1000), analyzer = createLiveAnalyzer(1000, 1000, selection), angles = createLiveAngles(1000, 1000);
@@ -105,8 +124,8 @@ describe('live angles (ADR-169)', () => {
     };
     const side = make('side'), oblique = make('oblique');
     expect(side.shank).toHaveLength(5);
-    expect(Number(side.shank.at(-1)!.live_shown_deg)).toBeCloseTo(side.shown!.deg, 6);
-    expect(side.shank.at(-1)).toMatchObject({ side: 'left', metric_unit: 'deg', live_shown_source: '2d', live_shown_view: 'side' });
+    expect(Number(side.shank.at(-1)!.shown_deg)).toBeCloseTo(side.shown!.deg, 6);
+    expect(side.shank.at(-1)).toMatchObject({ side: 'left', metric_unit: 'deg', shown_source: '2d', shown_view: 'side' });
     expect(side.shank.at(-1)!.angle_definition_version).not.toContain('reference_only');
     expect(oblique.shank.at(-1)!.angle_definition_version).toContain('view=oblique;reference_only');
     expect(make('frontal').shank).toEqual([]);
@@ -118,13 +137,13 @@ describe('live angles (ADR-169)', () => {
     const [header, ...rows] = parse(toCsv(session)), col = (n: string) => header!.indexOf(n);
     rows.forEach(r => expect(r).toHaveLength(header!.length));
     const left = rows.filter(r => r[col('joint')] === 'knee' && r[col('side')] === 'left').at(-1)!;
-    expect(Number(left[col('live_shown_deg')])).toBeCloseTo(session.samples.at(-1)!.liveAngles!.knee.left!, 6);
-    expect(left[col('live_shown_source')]).toBe('3d');
+    expect(Number(left[col('shown_deg')])).toBeCloseTo(session.samples.at(-1)!.liveAngles!.knee.left!, 6);
+    expect(left[col('shown_source')]).toBe('3d');
     expect(Number(left[col('clinical_flexion_deg')])).toBeLessThan(20);
     const hip = rows.filter(r => r[col('joint')] === 'hip' && r[col('side')] === 'left').at(-1)!;
-    expect(Number(hip[col('live_shown_deg')])).toBeCloseTo(session.samples.at(-1)!.liveAngles!.hip.left!, 6);
+    expect(Number(hip[col('shown_deg')])).toBeCloseTo(session.samples.at(-1)!.liveAngles!.hip.left!, 6);
     const trunk = rows.filter(r => r[col('joint')] === 'trunk_lean').at(-1)!; // measured, but not shown from the front
-    expect([trunk[col('live_shown_deg')], trunk[col('live_shown_source')], trunk[col('live_shown_view')]]).toEqual(['', '', 'frontal']);
+    expect([trunk[col('shown_deg')], trunk[col('shown_source')], trunk[col('shown_view')]]).toEqual(['', '', 'frontal']);
     for (const s of session.samples) delete s.liveAngles;
     expect(parse(toCsv(session))[0]).toEqual(header!.slice(0, -4)); // uploads and older sessions are unchanged
   });

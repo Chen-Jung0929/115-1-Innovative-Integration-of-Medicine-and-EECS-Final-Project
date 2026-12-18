@@ -24,7 +24,7 @@ export const showTiltChange = (v: number | null | undefined): string => {
 };
 
 const REASON: Record<NonNullable<PelvicPoint['reason']> | 'loading' | 'error', string> = {
-  'not-side': '從正側面或斜側面拍攝時才顯示',
+  'not-side': '只在側面和斜角拍攝時顯示',
   'not-tracked': '這一格找不到個案',
   'missing-landmark': '這一格身體點看不清楚',
   'baseline-pending': '還沒有站直的畫面當基準：請先站直約 1 秒再蹲',

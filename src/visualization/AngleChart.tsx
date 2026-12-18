@@ -14,15 +14,15 @@ const FLEX_MAX = (dataMax: number): number => Math.max(90, Math.ceil(dataMax / 3
 export const FLEX_MIN = (dataMin: number): number => Number.isFinite(dataMin) && dataMin < 0 ? Math.floor(dataMin / 10) * 10 : 0;
 export const CHART_METRICS: Record<ChartMetric, { label: string; aria: string; axis: string; domain: [number | 'auto' | ((dataMin: number) => number), number | 'auto' | ((dataMax: number) => number)]; bilateral: boolean }> = {
   knee: { label: '膝彎曲', aria: '左右膝影像平面彎曲角時間曲線（站直 0°；側面拍攝時過伸為負值）；無效取樣為斷點', axis: '彎曲（°，過伸為負）', domain: [FLEX_MIN, FLEX_MAX], bilateral: true },
-  kneeLive: { label: '膝彎曲', aria: '左右膝彎曲角時間曲線（側面為影像平面 2D，正面和斜前方為 3D 估計）；無效取樣為斷點', axis: '彎曲（°）', domain: [FLEX_MIN, FLEX_MAX], bilateral: true },
+  kneeLive: { label: '膝彎曲', aria: '左右膝彎曲角時間曲線（側面為影像平面 2D，正面和斜前方為模型估計或 3D 估計）；無效取樣為斷點', axis: '彎曲（°）', domain: [FLEX_MIN, FLEX_MAX], bilateral: true },
   kneeModel: { label: '膝彎曲（模型估計，和站直比）', aria: '左右膝彎曲角時間曲線（團隊角度模型估計，和這支影片站直時比；試驗）；沒有模型值的取樣為斷點', axis: '和站直比（°）', domain: [FLEX_MIN, FLEX_MAX], bilateral: true },
-  knee3d: { label: '膝彎曲（3D 骨架，試驗）', aria: '左右膝 3D 骨架彎曲角時間曲線（試驗）；無效取樣為斷點', axis: '彎曲（°，3D 骨架）', domain: [0, FLEX_MAX], bilateral: true },
+  knee3d: { label: '膝彎曲（3D 估計）', aria: '左右膝 3D 估計彎曲角時間曲線；無效取樣為斷點', axis: '彎曲（°，3D 估計）', domain: [0, FLEX_MAX], bilateral: true },
   hip: { label: '髖彎曲', aria: '左右髖影像平面彎曲角時間曲線（站直 0°；側面拍攝時伸展為負值）；無效取樣為斷點', axis: '彎曲（°，伸展為負）', domain: [FLEX_MIN, FLEX_MAX], bilateral: true },
   hipModel: { label: '髖彎曲（模型估計，和站直比）', aria: '左右髖彎曲角時間曲線（團隊角度模型估計，和這支影片站直時比；試驗）；沒有模型值的取樣為斷點', axis: '和站直比（°）', domain: [FLEX_MIN, FLEX_MAX], bilateral: true },
-  hip3d: { label: '髖彎曲（3D 骨架，試驗）', aria: '左右髖 3D 骨架彎曲角時間曲線（試驗）；無效取樣為斷點', axis: '彎曲（°，3D 骨架）', domain: [0, FLEX_MAX], bilateral: true },
-  trunkLean: { label: '上身（軀幹）前傾', aria: '上身（軀幹）前傾角時間曲線；無效取樣為斷點', axis: '與垂直線夾角（°）', domain: [0, 90], bilateral: false },
-  pelvicTilt: { label: '骨盆前傾變化（相對站直，試驗）', aria: '骨盆前傾相對站直時的變化時間曲線（試驗，正側面或斜側面拍攝）；+ = 更往前傾，− = 往後捲；無效取樣為斷點', axis: '相對站直（°，+ 前傾）', domain: ['auto', 'auto'], bilateral: false },
-  kneeToe: { label: '膝蓋對腳尖線（膝蓋內夾）', aria: '左右膝相對腳尖鉛垂線位置時間曲線；無效取樣為斷點', axis: '髖寬（+ = 膝在內側）', domain: ['auto', 'auto'], bilateral: true },
+  hip3d: { label: '髖彎曲（3D 估計）', aria: '左右髖 3D 估計彎曲角時間曲線；無效取樣為斷點', axis: '彎曲（°，3D 估計）', domain: [0, FLEX_MAX], bilateral: true },
+  trunkLean: { label: '上身前傾', aria: '上身前傾角時間曲線；無效取樣為斷點', axis: '與垂直線夾角（°）', domain: [0, 90], bilateral: false },
+  pelvicTilt: { label: '骨盆前傾變化（相對站直，試驗）', aria: '骨盆前傾相對站直時的變化時間曲線（試驗，側面或斜角拍攝）；+ = 更往前傾，− = 往後捲；無效取樣為斷點', axis: '相對站直（°，+ 前傾）', domain: ['auto', 'auto'], bilateral: false },
+  kneeToe: { label: '膝對腳尖線', aria: '左右膝相對腳尖鉛垂線位置時間曲線；無效取樣為斷點', axis: '髖寬（+ = 膝在內側）', domain: ['auto', 'auto'], bilateral: true },
 };
 /** Source frame size for the signed flexion (aspect-corrected pixels). */
 export interface SourceSize { width: number; height: number }

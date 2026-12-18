@@ -73,14 +73,14 @@ test('@smoke shank lean uses reliable side-view landmarks only', async ({ page }
   side[29] = { ...side[29]!, x: .37, y: .93 };
   side[31] = { ...side[31]!, x: .52, y: .93 };
   const occluded = side.map((point, i) => i === 27 || i === 28 ? { ...point, visibility: 0 } : point);
-  for (const [pose, expected] of [[side, '24.0°'], [syntheticPose(), 'N/A'], [occluded, 'N/A']] as const) {
+  for (const [pose, expected] of [[side, '24°'], [syntheticPose(), 'N/A'], [occluded, 'N/A']] as const) {
     await page.goto('./');
     await mockInference(page, pose);
     await page.getByLabel('影片檔：').setInputFiles(video);
     await chooseActivity(page, 'squat');
     await page.getByRole('button', { name: '開始分析', exact: true }).click();
     await expect(page.getByText('分析完成；', { exact: false })).toBeVisible({ timeout: 25_000 });
-    const metric = page.locator('.metric').filter({ has: page.getByRole('heading', { name: '小腿前傾（側面估計）' }) });
+    const metric = page.locator('.metric').filter({ has: page.getByRole('heading', { name: '小腿前傾' }) });
     await expect(metric.locator('.angle')).toHaveText(expected);
     const csv = await downloadText(page, /^下載 CSV$/);
     expect(csv.split('\n')[0]).not.toMatch(/tibia|shank/i);
@@ -429,7 +429,7 @@ for (const { activity, label, pose } of [
       await expect(lines).toHaveCount(0);
       await expect(stage.locator('.frontal-layer')).toHaveCount(0);
       await expect(page.locator('.cue-circles, .line-legend')).toHaveCount(0);
-      await expect(chart.locator('option')).toHaveText(['膝彎曲', '膝彎曲（3D 骨架，試驗）']);
+      await expect(chart.locator('option')).toHaveText(['膝彎曲', '膝彎曲（3D 估計）']);
       await expect(chart).toHaveValue('knee');
     };
     await expectBasicReview();
@@ -908,7 +908,7 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
     for (const [role, name] of [['before', '前測'], ['after', '後測']] as const) {
       const sample = atBottom[role].samples.find((s: { alignedTime: number }) => s.alignedTime === phase);
       const output = page.getByLabel(`${name}目前取樣角度`);
-      await expect(output).toHaveText(`${sample.valueDeg.toFixed(1)}°`);
+      await expect(output).toHaveText(`${Math.round(sample.valueDeg)}°`);
       await expect(output).toHaveAttribute('title', `來源取樣 ${(sample.sourceTimeMs / 1000).toFixed(3)} 秒`);
     }
   }

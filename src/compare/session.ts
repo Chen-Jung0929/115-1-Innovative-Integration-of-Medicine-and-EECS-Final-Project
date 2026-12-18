@@ -1,6 +1,12 @@
+import type { Sample } from '../domain/analysis';
 import type { AnatomicalSide } from '../domain/measurement';
+import type { AngleStudentModel } from '../biomechanics/angleStudent';
+import type { ViewKind } from '../biomechanics/lateral';
+import { recogniseSegments } from '../app/activityModel';
+import { ACTIVITY_MODEL } from '../app/activityWeights';
+import { shownFlexion, type ShownFlexion } from './flexion';
 
-export const joints = { knee: '膝關節角度', hip: '髖關節角度', trunkLean: '軀幹前傾角' } as const;
+export const joints = { knee: '膝彎曲', hip: '髖彎曲', trunkLean: '上身前傾' } as const;
 // Frozen wire definitions. Old JSON must keep its meaning when newer formulas ship.
 const definitions = { knee: 'knee-image-interior-v1', hip: 'hip-image-interior-v1', trunkLean: 'trunk-lean-image-vertical-v1' } as const;
 export type Joint = keyof typeof joints;
@@ -51,10 +57,37 @@ export interface ComparisonInput {
   source: ReturnType<typeof source>;
   measures: Partial<Record<Metric, Descriptor>>;
   frames: Frame[];
+  /** Camera view of the whole clip. Missing = the file has no 3D points, so it was not worked out; null = undecided. */
+  view?: ViewKind | null;
+  /** Bending as the other pages show it (ADR-170), worked out only when a pair is compared. */
+  shown?: (angleModel?: AngleStudentModel | null) => ShownFlexion;
+  /** Set by the page for squats: the angle weights that fit this clip's pose model (ADR-115). */
+  angleModel?: AngleStudentModel | null;
+  /** Same automatic recognition as the upload page, which uses the angle model for squats only. */
+  isSquat?: () => boolean;
 }
 
-// Only the final degree-valued fields in these research schemas are decoded. Never
-// rebuild angles from landmarks, raw/automatic estimates, or the display-only 3D lift.
+/** The samples when the file holds everything the 3D skeleton needs, else null: the stored 2D angles are then used as they are. */
+function liftable(samples: readonly unknown[]): readonly Sample[] | null {
+  let has3d = false;
+  const ok = samples.every(entry => {
+    const s = object(entry);
+    if (!Number.isInteger(s.sampleIndex) || !finite(s.requestedTimeMs) || typeof object(s.tracking).accepted !== 'boolean' ||
+        typeof object(s.decode).timeBasis !== 'string' || !Array.isArray(s.landmarks)) return false;
+    return s.landmarks.every((point: unknown) => {
+      const p = object(point), { world } = p;
+      if (world !== undefined) {
+        if (!Array.isArray(world) || world.length !== 3 || !world.every(finite)) return false;
+        has3d = true;
+      }
+      return finite(p.x) && finite(p.y) && finite(p.visibility);
+    });
+  });
+  return ok && has3d ? samples as readonly Sample[] : null;
+}
+
+// Validity and the stored 2D interior angle always come from the final fields in these research schemas, never from
+// raw/automatic estimates. Only the bending shown for a pair is worked out from the landmarks (ADR-170, flexion.ts).
 export function adaptSession(input: unknown): ComparisonInput {
   const session = object(input), m = object(session.metadata);
   if (!['7','8','9','10'].includes(label(m.schemaVersion)) || !Array.isArray(session.samples))
@@ -96,7 +129,16 @@ export function adaptSession(input: unknown): ComparisonInput {
       trackingState: label(tracking.state), trackingReasons: reasons(tracking.reasons), angles };
   });
   if (!Object.keys(measures).length) throw new Error('找不到可讀取的最終角度。');
-  return { source: source(session, m), measures, frames };
+  const samples = liftable(session.samples), width = m.sourceWidthPx, height = m.sourceHeightPx;
+  if (!samples || !finite(width) || !finite(height) || width <= 0 || height <= 0) return { source: source(session, m), measures, frames };
+  const pitch = object(session.cameraPitch).deg;
+  let shown: { by: AngleStudentModel | null; value: ShownFlexion } | undefined, squat: boolean | undefined;
+  return { source: source(session, m), measures, frames,
+    isSquat: () => squat ??= recogniseSegments(samples, width, height, ACTIVITY_MODEL).some(s => s.activity === 'squat'),
+    shown: (angleModel = null) => {
+      if (shown?.by !== angleModel) shown = { by: angleModel, value: shownFlexion({ samples, width, height, cameraPitchDeg: finite(pitch) ? pitch : null, frames, measures }, angleModel) };
+      return shown!.value;
+    } };
 }
 export function importResearch(text: string): ComparisonInput {
   let value: unknown;

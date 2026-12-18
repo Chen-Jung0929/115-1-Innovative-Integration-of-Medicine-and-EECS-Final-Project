@@ -7,6 +7,11 @@ describe('filming tips (ADR-098)', () => {
     const html = renderToStaticMarkup(<ShootingTips />);
     for (const t of ['正側面', '髖部高度', '直角', '從正面拍', '貼身長褲']) expect(html).toContain(t);
   });
+  it('does not send people to one direction for knee and hip bending (ADR-170)', () => {
+    expect(SHOOTING_TIPS.find(t => t.id === 'oblique')!.text).toMatch(/膝、髖彎曲，側面、斜前方約 45°、正面都可以拍/);
+    expect(SHOOTING_TIPS.find(t => t.id === 'side')!.text).not.toMatch(/膝角|髖角|2D/);
+    expect(LIVE_TIP_IDS).toContain('oblique');
+  });
   it('plain words only: no paper, author or handout names on screen', () => {
     const all = SHOOTING_TIPS.map(t => t.text).join('');
     for (const w of ['SOMA', 'Panni', 'Tayko', '文獻', '講義', 'et al', '%']) expect(all).not.toContain(w);

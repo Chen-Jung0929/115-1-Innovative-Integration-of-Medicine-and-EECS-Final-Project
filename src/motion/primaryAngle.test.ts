@@ -9,12 +9,12 @@ describe('primarySource (ADR-113)', () => {
     expect(primarySource('frontal', 105)).toBe('3d');
     expect(primarySource('oblique', 0)).toBe('3d');
   });
-  it('falls back to 2D when there is no 3D value or the view is unknown', () => {
+  it('falls back to 2D when there is no 3D value, and only then for an unknown view (ADR-171)', () => {
     expect(primarySource('frontal', null)).toBe('2d');
     expect(primarySource('oblique', undefined)).toBe('2d');
     expect(primarySource('frontal', Number.NaN)).toBe('2d');
-    expect(primarySource(null, 100)).toBe('2d');
-    expect(primarySource(undefined, 100)).toBe('2d');
+    expect(primarySource(null, 100)).toBe('3d');
+    expect(primarySource(null, null)).toBe('2d');
   });
 });
 
@@ -24,7 +24,7 @@ describe('defaultChartMetric', () => {
     expect(defaultChartMetric('oblique', true)).toBe('knee3d');
     expect(defaultChartMetric('side', true)).toBe('knee');
     expect(defaultChartMetric('frontal', false)).toBe('knee');
-    expect(defaultChartMetric(null, true)).toBe('knee');
+    expect(defaultChartMetric(null, true)).toBe('knee3d');
   });
   it('ADR-119: follows the big number, so model clips default to the model curve except in side view', () => {
     for (const view of ['frontal', 'oblique', null] as const) {
@@ -49,6 +49,6 @@ describe('flexionSource (ADR-114, squat uploads)', () => {
     expect(flexionSource('oblique', false, 50)).toBe('3d');
     expect(flexionSource('frontal', false, 50)).toBe('3d');
     expect(flexionSource('oblique', false, null)).toBe('2d');
-    expect(flexionSource(null, false, 50)).toBe('2d');
+    expect(flexionSource(null, false, 50)).toBe('3d');
   });
 });
