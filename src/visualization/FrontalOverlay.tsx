@@ -134,7 +134,7 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
       say(hot.has('shoulder') ? frame.cues.find(c => c.id === 'shoulder')?.text.replace(/（.*）$/, '') ?? '兩肩不平' : undefined, '肩線', { x: sEnd.x + unit * 2, y: sEnd.y }, 'left', sEnd, { ends: [s1, s2] });
       say(cue('pelvis') ? '兩邊髖部不一樣高' : undefined, '髖關節連線', { x: hEnd.x + unit * 2, y: hEnd.y }, 'left', hEnd);
       const middle = { x: f.shoulderMid.x + (f.hipMid.x - f.shoulderMid.x) * 0.4, y: f.shoulderMid.y + (f.hipMid.y - f.shoulderMid.y) * 0.4 };
-      say(cue('trunk') ? '上身側傾' : cue('shift') ? '骨盆偏一邊' : undefined, '身體中線', { x: middle.x - unit * 4, y: middle.y }, 'right', middle, { slope: Math.abs(f.hipMid.y - f.shoulderMid.y) < 1 ? 0 : Math.max(-2, Math.min(2, (f.hipMid.x - f.shoulderMid.x) / (f.hipMid.y - f.shoulderMid.y))), run: Math.abs(f.hipMid.y - f.shoulderMid.y) * 0.35 });
+      say(frame.cues.find(c => c.id === 'trunk' || c.id === 'shift')?.text.replace(/（.*）$/, ''), '身體中線', { x: middle.x - unit * 4, y: middle.y }, 'right', middle, { slope: Math.abs(f.hipMid.y - f.shoulderMid.y) < 1 ? 0 : Math.max(-2, Math.min(2, (f.hipMid.x - f.shoulderMid.x) / (f.hipMid.y - f.shoulderMid.y))), run: Math.abs(f.hipMid.y - f.shoulderMid.y) * 0.35 });
       dot(f.shoulderMid, BODY); // left–right stand-in for 胸骨上緣 (height not verified; ~1–4 cm below sternum markers in mocap)
       dot(f.hipMid, BODY); // left–right stand-in for 恥骨聯合 (height not verified)
     }

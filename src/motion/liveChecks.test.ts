@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Landmark } from '../domain/analysis';
 import { humanPose, makeSample } from '../test/fixtures';
 import { kneeAngle } from '../biomechanics/knee';
-import { CUE_SHOW_MS, createCueShow, createLiveChecks } from './liveChecks';
+import { CUE_SHOW_MS, createCueShow, createLiveChecks, liveDeep } from './liveChecks';
 import type { Cue } from './frontalCues';
 import { createLiveLines } from './liveLines';
 
@@ -36,6 +36,18 @@ describe('live squat prompts (ADR-168)', () => {
     const p = side(.5, .75, .5); p[23] = v(.5, .5); p[24] = v(.51, .5, .6);
     expect(run(p, 'side')).toEqual([]);
   });
+});
+
+it('「蹲得夠深」 needs a reliable near leg and a person on their feet (ADR-175)', () => {
+  const of = (landmarks: Landmark[]) => makeSample({ landmarks });
+  const low = side(.6, .5, .74), squat = of(low);
+  expect(liveDeep(squat, 'side', 100, 100)).toBe(true);
+  expect(liveDeep(of(side(.6, .5, .6)), 'side', 100, 100)).toBe(false);
+  expect(liveDeep(squat, 'frontal', 100, 100)).toBe(false);
+  const lost = { valid: false, state: 'RECOVERING', reasons: [] };
+  expect(liveDeep({ ...squat, tracking: { ...squat.tracking, joints: { left: lost, right: lost } } } as unknown as typeof squat, 'side', 100, 100)).toBe(false);
+  // Crunch on the floor: knees up, the hip level with the ankles.
+  expect(liveDeep(of(side(.6, .2, .89)), 'side', 100, 100)).toBe(false);
 });
 
 it('a short prompt stays on the picture long enough to be read, then goes', () => {

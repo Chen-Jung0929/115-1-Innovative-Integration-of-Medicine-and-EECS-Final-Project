@@ -2,10 +2,10 @@ import type { Sample } from '../domain/analysis';
 import type { ScalarValue } from '../domain/measurement';
 import { measureFrontal } from '../biomechanics/frontal';
 import { flexionProxy } from '../biomechanics/knee';
-import { measureLateral, nearSide, type ViewKind } from '../biomechanics/lateral';
+import { measureLateral, nearSide, sideAnchor, type ViewKind } from '../biomechanics/lateral';
 import { gateReason } from '../tracking/gate';
 import { FOOT_POINTS, createFootHold, withHeldFoot } from './footHold';
-import { CUE_POLICY, createCueTracker, instantCues, lateralCues, mergeSideCues, type Cue } from './frontalCues';
+import { CUE_POLICY, createCueTracker, deepEnough, instantCues, lateralCues, mergeSideCues, type Cue } from './frontalCues';
 import { gatedFrontal, relative } from './frontalTimeline';
 import type { LiveLines } from './liveLines';
 import { createShankTrust } from './shankTrust';
@@ -19,6 +19,16 @@ export function createCueShow(showMs = CUE_SHOW_MS) {
     else if (timeMs - since >= showMs) shown = [];
     return shown;
   };
+}
+
+/** On the feet: the hip is at least this much of a shank above the ankle. Lying with bent knees it is not (暫定). */
+const HIP_OVER_ANKLE_SHANKS = 0.25;
+/** 「蹲得夠深」 in a live side view: judged like an uploaded clip, only when the near leg is reliable and the person is on their feet. */
+export function liveDeep(s: Sample, view: ViewKind | null, width: number, height: number): boolean {
+  if (view !== 'side' || !s.tracking.accepted) return false;
+  const near = nearSide(s.landmarks), anchor = sideAnchor(s.landmarks, width, height, near), hip = s.landmarks[near === 'left' ? 23 : 24];
+  if (gateReason(s.tracking, [near]) || typeof anchor === 'string' || !hip || anchor.ankle.y - hip.y * height < anchor.shank * HIP_OVER_ANKLE_SHANKS) return false;
+  return deepEnough(measureLateral(s.landmarks, width, height));
 }
 
 /**

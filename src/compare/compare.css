@@ -54,8 +54,19 @@
 .pair-stage video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .pair-stage video[hidden] { display: none; }
 .pair-stage .overlay { object-fit: contain; }
-.pair-frame-reading { display: flex; justify-content: space-between; gap: 8px; margin: 0 0 8px; }
+.pair-frame-reading { display: flex; gap: 8px; margin: 0; padding-bottom: 3px; }
+.pair-frame-reading output { margin-left: auto; white-space: nowrap; }
 .pair-frame-reading output { font-weight: 650; font-variant-numeric: tabular-nums; }
+.pair-other-readings { margin: 0 0 10px; }
+.pair-other-readings dt { font-weight: 400; }
+.pair-other-readings div { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-top: 1px solid var(--hair); }
+.pair-other-readings dd { margin: 0; color: var(--text); font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pair-other-readings .warn dd { color: var(--warn); }
+.pair-other-readings .caution :is(dt, dd) { color: var(--caution); }
+.pair-bottom caption { text-align: left; font-weight: 600; padding: .3rem 0; }
+.pair-bottom .metric-note { display: block; font-size: .8rem; font-weight: 400; }
+/* Two pictures side by side leave half the width for the label. */
+.pair-stage .status-pill { font-size: .86em; top: 6px; left: 6px; max-width: calc(100% - 12px); }
 .pair-primary { margin-top: 14px; }
 .pair-primary label { margin: 0; display: flex; align-items: center; gap: .5rem; }
 .pair-primary select { margin: 0; width: auto; }

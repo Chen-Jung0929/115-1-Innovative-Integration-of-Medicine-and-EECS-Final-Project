@@ -21,24 +21,31 @@ import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
 import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
 import { LineLegend } from '../visualization/LineLegend';
-import { frontalTimeline } from '../motion/frontalTimeline';
+import { CueCircles } from '../visualization/CueCircles';
+import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame, pelvisViewForClip } from '../visualization/PelvisOverlay';
+import { StatusPill, uploadPill, type Pill } from '../visualization/StatusPill';
+import { trunkLeanFlagged } from '../motion/frontalCues';
+import { OBLIQUE_NOTE } from '../app/PelvicTilt';
+import { frontalTimeline, wholeClipView } from '../motion/frontalTimeline';
 import { sampleWithFootHold } from '../motion/footHold';
-import { angleModelVariant, loadAngleStudent } from '../app/studentAsset';
+import { angleModelVariant, loadAngleStudent, pelvisModelVariant, usePelvisStudent } from '../app/studentAsset';
 import { SOURCE_SUFFIX } from '../app/flexionDisplay';
-import { showDegrees } from '../app/plain';
+import { showDegrees, trackingNotices } from '../app/plain';
 import type { AngleStudentModel } from '../biomechanics/angleStudent';
 import { phaseClock, playbackPose, playbackRoles as roles, reviewRateFactor, type ReviewSpeed } from './pairPlayback';
 import { Overlay } from '../visualization/Overlay';
 import { AlignmentError, type Role } from './alignment';
 import { describeExclusions } from './autoSquat';
 import { compareSquatSeries, extent, incompleteText, SQUAT_ALIGNMENT_LABEL, type Report } from './report';
-import { comparedSource, VIEW_NAME, viewWarning } from './flexion';
-import { adaptSession, metricKey } from './session';
+import { comparedSource, matchFlexion, VIEW_NAME, viewWarning } from './flexion';
+import { bottomRows, otherAngles } from './otherAngles';
+import { adaptSession, joints, metricKey } from './session';
 
 const label = { before: '前測', after: '後測' };
 type Pair<T> = Record<Role, T>;
 interface ViewedFrame { sample?: Sample | undefined; drawn?: Sample | undefined }
 const sideLabel = { left: '左膝', right: '右膝' };
+const tenths = (v: number | null, signed = false) => v === null ? 'N/A' : `${signed && v >= .05 ? '+' : ''}${(Math.round(v * 10) / 10 || 0).toFixed(1)}°`.replace('-', '−');
 const message = (e: unknown) => e instanceof Error ? e.message : '影片無法處理，請換片再試。';
 
 function closestObservation(report: Report[Role], phase: number) {
@@ -209,13 +216,17 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
     finally { if (running.current === ctl) { running.current = null; setProgress(null); } }
   }
 
-  const result = useMemo(() => {
-    if (!sessions) return { series: null, error: '', details: [] as readonly string[], otherSide: null };
+  const inputs = useMemo(() => {
+    if (!sessions) return null;
     const selection = (session: Session) => {
       const data = { ...adaptSession(session), angleModel: angleModelVariant(session.metadata.model) === 'heavy' ? angleModel : null };
       return { data, interval:extent(data), origin:'本機影片分析' };
     };
-    const before = selection(sessions.before), after = selection(sessions.after);
+    return { before: selection(sessions.before), after: selection(sessions.after) };
+  },[sessions,angleModel]);
+  const result = useMemo(() => {
+    if (!inputs) return { series: null, error: '', details: [] as readonly string[], otherSide: null };
+    const { before, after } = inputs;
     const revision = document.querySelector<HTMLMetaElement>('meta[name="build-revision"]')?.content;
     const seriesFor = (selected: AnatomicalSide) => compareSquatSeries(before, after, metricKey('knee', selected), revision);
     try {
@@ -231,7 +242,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       catch { return { series: null, error: message(e), details, failedRole, failedGaps, otherSide: null }; }
       return { series: null, error: message(e), details, failedRole, failedGaps, otherSide };
     }
-  },[sessions,side,angleModel]);
+  },[inputs,side]);
 
   const report = useMemo(() => result.series?.reportFor(reps.before,reps.after) ?? null,[result.series,reps]);
   const { otherSide, failedRole } = result;
@@ -264,6 +275,27 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       s.metadata.sourceHeightPx,undefined,undefined,undefined,angleModelVariant(s.metadata.model)!=='heavy').map(f=>[f.sampleIndex,f]));
     return {before:build(sessions.before),after:build(sessions.after)};
   },[sessions]);
+  /** Hip, trunk and shank of both clips, in the same source as the compared knee. */
+  const others = useMemo(() => {
+    if (!sessions || !inputs) return null;
+    const [a, b] = matchFlexion(inputs.before.data, inputs.after.data);
+    return { before: otherAngles(a, sessions.before), after: otherAngles(b, sessions.after) };
+  },[sessions,inputs]);
+  const bottom = useMemo(() => others && set ? bottomRows(
+    { angles: others.before, view: viewOf('before'), bottoms: set.before.repetitions.map(r => r.bottomMs) },
+    { angles: others.after, view: viewOf('after'), bottoms: set.after.repetitions.map(r => r.bottomMs) }, side) : [],[others,set,side]);
+  const notices = useMemo(() => {
+    if (!sessions) return null;
+    const of = (s: Session) => trackingNotices(s.samples,'video',s.metadata.sourceWidthPx,s.metadata.sourceHeightPx);
+    return { before: of(sessions.before), after: of(sessions.after) };
+  },[sessions]);
+  const pelvisStudent = usePelvisStudent(!!sessions, pelvisModelVariant(sessions?.before.metadata.model));
+  const pelvisViews = useMemo(() => {
+    if (!sessions) return null;
+    const of = (s: Session) => pelvisViewForClip(s.samples, wholeClipView(s.samples,s.metadata.sourceWidthPx,s.metadata.sourceHeightPx));
+    return { before: of(sessions.before), after: of(sessions.after) };
+  },[sessions]);
+  const lastPills = useRef<Partial<Pair<Pill | null>>>({});
   const playbackSamples = useMemo(() => {
     if (!report || !observations) return null;
     const pick = (role: Role) => report[role].samples.flatMap(m=>{
@@ -421,9 +453,29 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
     const index = shownFrames?.[r].sample?.sampleIndex;
     return index === undefined ? undefined : timelines?.[r].get(index);
   };
-  const postures = roles.map(postureFor).filter(f => !!f?.tracked);
-  /** One colour key per kind of drawing on screen; null = body lines only. */
-  const views = [...new Set(postures.map(f => linesDrawn(f) ? f!.view : null))];
+  const pelvisFor = (r: Role) => {
+    const sample = shownFrames?.[r].drawn ?? shownFrames?.[r].sample, size = sessions?.[r].metadata;
+    if (!size || !canDrawPelvis(sample, size.sourceWidthPx, size.sourceHeightPx)) return null;
+    const points = pelvisPointsForFrame(sample, undefined, pelvisStudent, size.sourceWidthPx, size.sourceHeightPx, pelvisViews?.[r]);
+    return points && { sample, points };
+  };
+  const pelvis = { before: pelvisFor('before'), after: pelvisFor('after') };
+  /** The same label as on the upload page. Kept while a seek is in flight instead of flashing. */
+  const pillFor = (r: Role): Pill | null => {
+    if (!report || seekError) return null;
+    if (!shownFrames) return lastPills.current[r] ?? null;
+    const sample = shownFrames[r].sample;
+    return uploadPill({ view: viewOf(r), frame: postureFor(r), notice: sample && notices?.[r].get(sample.sampleIndex), checks: showLines, flexion: source ?? '2d' });
+  };
+  const pills = { before: pillFor('before'), after: pillFor('after') };
+  lastPills.current = pills;
+  /** One colour key per kind of drawing on screen; view null = body lines only. */
+  const legends = new Map(roles.flatMap(r => {
+    const f = postureFor(r);
+    if (!f?.tracked) return [];
+    const view = linesDrawn(f) ? f.view : null, kind = pelvis[r]?.points.kind, oldBaseline = view === 'side' ? f.sideFootAway : view !== null && f.footAway;
+    return [[[view, kind, oldBaseline].join(), { view, kind, oldBaseline }] as const];
+  }));
   const changeText = (deg: number | null) => deg === null ? '無法估計' :
     Math.abs(deg) < .05 ? '兩次接近' : `後測${deg>0?'多':'少'} ${Math.abs(deg).toFixed(1)}°`;
   function chooseSide(next: AnatomicalSide) {
@@ -457,10 +509,10 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
           <label className="pair-speed">對照速度<select aria-label="對照速度" value={speed} onChange={e=>{
             const next = Number(e.currentTarget.value) as ReviewSpeed;
             speedRef.current = next; setSpeed(next);
-          }}><option value="0.25">0.25× 極慢</option><option value="0.5">0.5× 慢速</option><option value="1">1× 一般</option></select></label>
+          }}><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1">正常</option></select></label>
           {[[0,'開始下蹲'],[50,SQUAT_ALIGNMENT_LABEL],[100,'站回']].map(([p,name])=>
             <button key={p} aria-pressed={shownPhase===p} onClick={()=>{setPlaying(false);setPhase(Number(p));}}>{name}</button>)}
-          <label><input type="checkbox" checked={showLines} onChange={e=>setShowLines(e.currentTarget.checked)}/> 顯示標線</label>
+          <label className="switch"><input type="checkbox" role="switch" checked={showLines} onChange={e=>setShowLines(e.currentTarget.checked)}/><span>顯示標線</span></label>
         </div>
         {seekError && <p role="alert">{seekError}</p>}
         {playbackError && <p role="status">影片暫時播不動，請用進度條或三個動作按鈕對照。</p>}
@@ -471,7 +523,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         const reviewedSample = playing ? undefined : frame?.sample;
         const bend = reviewedSample ? readings?.[role].get(reviewedSample.sourceTimeMs) ?? null : null;
         const view = viewOf(role);
-        const posture = postureFor(role);
+        const posture = postureFor(role), other = reviewedSample && others?.[role].get(reviewedSample.sourceTimeMs), drawn = frame?.drawn ?? frame?.sample;
+        const reading = (v: number | null | undefined) => playing ? '暫停查看' : !frame ? '—' : showDegrees(v);
         const width = session?.metadata.sourceWidthPx ?? 640, height = session?.metadata.sourceHeightPx ?? 360;
         const aspect = session ? width/height : clip?.aspect ?? 16/9;
         return <fieldset className={'pair-slot '+role} key={role}>
@@ -490,14 +543,22 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
             {session && frame && showLines && <FrontalOverlay sample={sampleWithFootHold(frame.drawn ?? frame.sample, posture?.footHold)} frame={posture} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
             {/* Oblique: no posture checks, so only the body lines, like the live and upload pages. */}
             {session && frame && showLines && !linesDrawn(posture) && <BodyReferenceOverlay sample={frame.drawn ?? frame.sample} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
+            {session && showLines && pelvis[role] && <PelvisOverlay sample={sampleWithFootHold(pelvis[role].sample, posture?.footHold) ?? pelvis[role].sample} points={pelvis[role].points} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
             {session && frame && showLines && <OverlayWords board={wordBoards[role]} width={width} height={height}/>}
+            {session && drawn && posture && pills[role]?.tone === 'bad' && <CueCircles cues={posture.cues} landmarks={(sampleWithFootHold(drawn, posture.footHold) ?? drawn).landmarks} width={width} height={height}/>}
+            {session && <StatusPill pill={pills[role]}/>}
           </div>
           {report && <p className="pair-frame-reading small"><span>{sideLabel[side]}彎曲{source && SOURCE_SUFFIX[source]}</span>
+            <span className="muted">{view ? VIEW_NAME[view] : '看不出拍攝方向'}</span>
             <output aria-label={label[role]+'目前取樣角度'} title={reviewedSample ? `來源取樣 ${(reviewedSample.sourceTimeMs / 1000).toFixed(3)} 秒` : undefined}>
               {playing ? '暫停查看' : !frame ? '—' : bend !== null ? showDegrees(bend) : 'N/A'}
             </output>
-            <span className="muted">{view ? VIEW_NAME[view] : '看不出拍攝方向'}</span>
           </p>}
+          {report && <dl className="pair-other-readings small" aria-label={label[role]+'這一格的其他角度'}>
+            <div><dt>{side === 'left' ? '左' : '右'}{joints.hip}{source && SOURCE_SUFFIX[source]}</dt><dd>{reading(other?.hip[side])}</dd></div>
+            {view === 'side' && <div className={!playing && posture?.view === 'side' && trunkLeanFlagged(posture.cues) ? 'warn' : undefined}><dt>{joints.trunkLean}</dt><dd>{reading(other?.trunkLean)}</dd></div>}
+            {(view === 'side' || view === 'oblique') && <div className={view === 'oblique' ? 'caution' : undefined}><dt>小腿前傾{other?.shank && `（${other.shank.side === 'left' ? '左' : '右'}腳${view === 'oblique' ? `，${OBLIQUE_NOTE}` : ''}）`}</dt><dd>{reading(other?.shank?.deg)}</dd></div>}
+          </dl>}
           <div className="pair-sources">
             <label>本頁錄影<select aria-label={label[role]+'本頁錄影'} value={clip?.recordingId ?? ''}
               disabled={!!progress || !availableRecordings.length} onChange={e => {
@@ -562,7 +623,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       </div>}
       {report && <div className="pair-notes">
         {!playing && !shownFrames && !seekError && <p className="small">正在對照影格…</p>}
-        {showLines && views.map((view,i)=><LineLegend key={view ?? 'body'} view={view} checks={view !== null} names={lineNames} {...(i===0?{onNames:setLineNames}:{})}/>)}
+        {showLines && [...legends].map(([key,{view,kind,oldBaseline}],i)=><LineLegend key={key} view={view} checks={view !== null} oldBaseline={oldBaseline} pelvis={kind} names={lineNames} {...(i===0?{onNames:setLineNames}:{})}/>)}
       </div>}
       </PairReviewWindow>
     </section>
@@ -572,6 +633,11 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       {direction && <p className="compare-warning">{direction}</p>}
       <dl><div><dt>膝蓋最彎時（中位數）</dt><dd>{changeText(set.medianPeakFlexionChangeDeg)}</dd></div>
         <div><dt>膝蓋活動範圍（中位數）</dt><dd>{changeText(set.medianRomChangeDeg)}</dd></div></dl>
+      {bottom.length > 0 && <table className="pair-bottom"><caption>蹲到底時的其他角度（整組中位數）</caption>
+        <thead><tr>{['角度','前測','後測','後測 − 前測'].map(h => <th key={h} scope="col">{h}</th>)}</tr></thead>
+        <tbody>{bottom.map(r => <tr key={r.key}><th scope="row">{r.key === 'hip' ? `${side === 'left' ? '左' : '右'}${joints.hip}${source ? SOURCE_SUFFIX[source] : ''}` : r.key === 'trunkLean' ? joints.trunkLean : '小腿前傾'}
+          {(r.legs || (r.key === 'shank' && viewOf('before') === 'oblique')) && <span className="metric-note">{[r.legs, r.key === 'shank' && viewOf('before') === 'oblique' && OBLIQUE_NOTE].filter(Boolean).join('，')}</span>}</th>
+          <td>{tenths(r.before)}</td><td>{tenths(r.after)}</td><td>{tenths(r.change, true)}</td></tr>)}</tbody></table>}
       {set.before.repetitions.length !== set.after.repetitions.length &&
         <p className="small">前後測次數不同。整組各取中位數。</p>}
       {roles.some(role => set[role].repetitions.some(rep => rep.incomplete)) && <p className="small">{incompleteText(set)}</p>}

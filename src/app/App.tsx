@@ -110,7 +110,9 @@ export function App() {
   const [speed, setSpeed] = useState<number>(DEFAULT_SPEED);
   useEffect(() => { const v = video.current; if (v) { v.defaultPlaybackRate = speed; v.playbackRate = speed; } }, [speed]);
   const [selection,setSelection]=useState<SubjectSelection|null>(null);
-  const [sampleIndex, setSampleIndex] = useState(0);
+  const [, setSampleIndex] = useState(0);
+  /** The sample the slider last showed: playback passes moments without one (the end of a clip, a gap). */
+  const shownIndex = useRef(0);
   const [chartMetric,setChartMetric]=useState<ChartMetric>('knee');
   const [chosenActivity, setActivity] = useState<ActivityChoice>('auto');
   /** The recording being reviewed was read with the angle model on the camera page. */
@@ -234,7 +236,7 @@ export function App() {
       // Open on the most bent knee (smallest measured 2D interior angle), not on frame 0, which is often
       // standing or before the person is in view. Display only: no value changes.
       const opening = deepestKneeSample(result.samples);
-      setSampleIndex(opening);
+      setSampleIndex(opening); shownIndex.current = opening;
       if (video.current && result.samples[opening]) video.current.currentTime = replayTimeMs(result.samples[opening]) / 1000;
       // Bring the video and readings into view (on a phone they sit a full screen below the button).
       // Wait for the result layout to settle; scroll only when the review card is not already near the top.
@@ -266,7 +268,7 @@ export function App() {
     finally{if(!controller.signal.aborted)setSeeking(false);}
   }
   function jump(index:number) {
-    setSampleIndex(index);const sample=session?.samples[index];
+    setSampleIndex(index); shownIndex.current = index;const sample=session?.samples[index];
     if(sample)void seekPlayback(replayTimeMs(sample)/1000, sample.decode.method === 'webcodecs' ? sample.sourceTimeMs : undefined);
   }
   const exact = session && !seeking ? reviewSample(session.samples, timeMs, playbackEstimated,
@@ -276,6 +278,7 @@ export function App() {
   const hz = session?.samplingHz && session.samplingHz > 0 ? session.samplingHz : SAMPLING_HZ;
   const held = !exact && session && !seeking ? nearestSample(session.samples, timeMs, nearestMs(hz)) : undefined;
   const sample = exact ?? held;
+  if (sample) shownIndex.current = sample.sampleIndex;
   const workspace = useWorkspace({
     info, video, url, sourceFile, task, uiSeek, model, modelVariant, samplingHz, selection,
     session, storedSession, sample, busy, loading, seeking, timeMs, seekPlayback, setSelection,
@@ -484,7 +487,7 @@ export function App() {
             className={playbackStatus.warning ? 'banner warn' : 'banner'}>{playbackStatus.text}</aside>}
           samples={session && session.samples.length > 0 ? expanded => {
             const last = session.samples.length - 1;
-            const index = sample?.sampleIndex ?? sampleIndex;
+            const index = Math.min(last, shownIndex.current);
             return <>
               <label className="scrub">逐格檢查<input aria-label="已分析取樣" type="range" min={0} max={last} disabled={selecting} value={index} onChange={e => jump(Number(e.target.value))} /><span className="muted">#{index} / {last}</span></label>
               {expanded && <div className="review-steps">
@@ -556,20 +559,20 @@ export function App() {
             <p>暫定髖屈曲 proxy {angle?.valid ? `${hipFlexionProxy(angle)!.toFixed(1)}°` : 'N/A'}。{qcStatus(angle, !!sample)}</p>
             <p>模型估計（和站直比）{m === null ? 'N/A' : signedDeg(m)}，3D 估計 {w === null ? 'N/A' : `${w.toFixed(1)}°`}。</p></Metric>;
         })}
-        {frameSide && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} oblique={frameOblique} />}
+        {(clipView === 'side' || !clipView) && <Metric name="上身前傾" warn={showSquatLines && frontalFrame?.view === 'side' && trunkLeanFlagged(frontalFrame.cues)} value={trunkLeanShown(clipView) && sample?.posture?.final.trunkLean.valid ? showDegrees(sample.posture.final.trunkLean.rawAngleDeg) : 'N/A'} note={!trunkLeanShown(clipView) ? clipView ? '只在側面拍攝時顯示' : '看不出拍攝方向，不顯示' : sample?.posture?.final.trunkLean.valid ? '0° = 上身直立' : plainReason(sample?.posture?.final.trunkLean, !!sample, trackNotice)}>
+          <p>兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。從正面或斜前方拍時，畫面上看到的前傾比實際小，所以不顯示。</p><p>{qcStatus(sample?.posture?.final.trunkLean, !!sample)}</p></Metric>}
         {session && clipView !== 'frontal' && <Metric name="小腿前傾" caution={frameOblique && !!shank?.tibiaLean.valid}
           value={shank?.tibiaLean.valid ? showDegrees(shank.tibiaLean.value) : 'N/A'}
           note={shank?.tibiaLean.valid ? frameOblique ? `${OBLIQUE_NOTE}（${sideName(shank.side)}腳）` : `靠鏡頭側：${sideName(shank.side)}腳；0° = 小腿垂直` : !sample || shank ? '這一格看不清楚腳的方向' : '只在側面和斜角拍攝時顯示'}>
           <p>取靠近鏡頭的腳，在畫面上量腳踝到膝蓋的連線與垂直線的角度。膝蓋往腳尖方向為正；相機需擺正。這是 2D 姿勢估計，不是踝關節背屈角度。前後測比較不含這一項。</p>
           <p>斜拍時畫面上的角度不等於真正的小腿角度：和動作捕捉比對（9 人深蹲），約 40–55° 的鏡頭平均誤差約 4–5°，越接近正面誤差越大。</p>
         </Metric>}
-        {(clipView === 'side' || !clipView) && <Metric name="上身前傾" warn={frontalFrame?.view === 'side' && trunkLeanFlagged(frontalFrame.cues)} value={trunkLeanShown(clipView) && sample?.posture?.final.trunkLean.valid ? showDegrees(sample.posture.final.trunkLean.rawAngleDeg) : 'N/A'} note={!trunkLeanShown(clipView) ? clipView ? '只在側面拍攝時顯示' : '看不出拍攝方向，不顯示' : sample?.posture?.final.trunkLean.valid ? '0° = 上身直立' : plainReason(sample?.posture?.final.trunkLean, !!sample, trackNotice)}>
-          <p>兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。從正面或斜前方拍時，畫面上看到的前傾比實際小，所以不顯示。</p><p>{qcStatus(sample?.posture?.final.trunkLean, !!sample)}</p></Metric>}
+        {frameSide && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} oblique={frameOblique} />}
         {/* As on the live page, a number that does not suit the camera angle is left out (ADR-169). */}
         {(clipView === 'frontal' || !clipView || kneeToeView(frontalFrame) === 'frontal') && sides.map(s => {
           const view = kneeToeView(frontalFrame);
           const saved = sample?.posture?.final.kneeToe[s], v: typeof saved = saved?.valid && view !== 'frontal' ? { valid: false, value: null, invalidReasons: ['unsupported-view'] } : saved;
-          return <Metric key={`toe-${s}`} name={`${sideName(s)}膝對腳尖線`} value={kneeToeValue(v)} warn={!!frontalFrame?.cues.some(c => c.id === `knee-${s}`)} note={v?.valid && v.value > CUE_POLICY.kneeToeHipWidths && !(((k => k ? flexionProxy(k) : null)(knee(s)) ?? 0) >= CUE_POLICY.kneeMinFlexionDeg) ? '站直時不判斷，蹲下才檢查' : kneeToeNote(v, view, !!sample, trackNotice)}>
+          return <Metric key={`toe-${s}`} name={`${sideName(s)}膝對腳尖線`} value={kneeToeValue(v)} warn={showSquatLines && !!frontalFrame?.cues.some(c => c.id === `knee-${s}`)} note={v?.valid && v.value > CUE_POLICY.kneeToeHipWidths && !(((k => k ? flexionProxy(k) : null)(knee(s)) ?? 0) >= CUE_POLICY.kneeMinFlexionDeg) ? '站直時不判斷，蹲下才檢查' : kneeToeNote(v, view, !!sample, trackNotice)}>
             <p>膝蓋離「過腳尖的鉛垂線」多遠，以髖寬（兩個髖關節點的距離）為單位；+ = 膝在內側（膝蓋內夾）。標準是在線上或微外側，且左右對稱；只在正面拍攝時顯示。</p><p>{qcStatus(v, !!sample)}</p></Metric>;
         })}
         </div></div>}

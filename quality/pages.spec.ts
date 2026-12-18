@@ -953,7 +953,7 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
   await page.setViewportSize({width:1440,height:950});
   await expect(page.getByRole('region',{name:'這兩次差在哪裡'})).toContainText('後測多');
   if (process.env.UI_PREVIEW_PATH) await page.screenshot({path:process.env.UI_PREVIEW_PATH,fullPage:true});
-  const lines = page.getByRole('checkbox',{name:'顯示標線'});
+  const lines = page.getByRole('switch',{name:'顯示標線'});
   await lines.uncheck();
   await expect(stage.locator('canvas.frontal-layer')).toHaveCount(0);
   await expect(stage.locator('canvas.overlay')).toBeVisible();
