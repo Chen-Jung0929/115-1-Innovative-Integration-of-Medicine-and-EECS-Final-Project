@@ -70,14 +70,15 @@ export const showFlexion = (angle: AngleValue | undefined, toFlexion: (a: AngleV
 };
 
 /** Big number for the clinical signed flexion (ADR-100): "−5°" for hyperextension, "0°" never "-0°", N/A when invalid. */
-export const showClinicalFlexion = (f: ClinicalFlexion | null | undefined): string => {
-  if (!f) return 'N/A';
-  const r = Math.round(f.valueDeg);
+export const showDegrees = (deg: number | null | undefined): string => {
+  if (deg === null || deg === undefined) return 'N/A';
+  const r = Math.round(deg);
   return r === 0 ? '0°' : r < 0 ? `−${-r}°` : `${r}°`;
 };
+export const showClinicalFlexion = (f: ClinicalFlexion | null | undefined): string => showDegrees(f?.valueDeg);
 /** One line under the knee / hip cards (ADR-100). No new cue or threshold: only how to read a negative value. */
 export const SIGNED_FLEXION_HELP = '膝過伸、髖往後伸展時是負值';
-/** Live page has only knee readouts. */
+/** Upload page for exercises without hip readouts. */
 export const SIGNED_KNEE_HELP = '膝過伸時是負值';
 /** Shown instead when the displayed values are not signed (frontal / oblique / facing unknown): no negative values there. */
 export const UNSIGNED_FLEXION_HELP = '這個拍攝方向分不出過伸';

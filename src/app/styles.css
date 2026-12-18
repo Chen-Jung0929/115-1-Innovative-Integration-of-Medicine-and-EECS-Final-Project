@@ -182,6 +182,19 @@ body:has(.video-review.is-expanded) { overflow: hidden; }
 /* Reference only, e.g. filmed obliquely (ADR-168) */
 .metric.caution .angle, .metric.caution .metric-note, .caution-note { color: var(--caution); }
 .caution-note { margin: 6px 0 0; font-weight: 600; }
+/* Live numbers (ADR-169): one compact table, digits large enough to read a few steps from the phone. */
+.live-angles { padding: 2px 14px 10px; }
+.live-angles + .measurements { margin-top: 8px; }
+.live-angles table { width: 100%; border-collapse: collapse; }
+.live-angles thead th { font-size: .8rem; font-weight: 600; color: var(--muted); text-align: right; padding: 6px 0 0; }
+.live-angles tbody tr + tr { border-top: 1px solid var(--hair); }
+.live-angles tbody th { text-align: left; vertical-align: middle; font-size: 1.05rem; font-weight: 500; padding: 6px 8px 6px 0; }
+.live-angles .metric-note { display: block; font-size: .8rem; font-weight: 400; }
+.live-angles td { text-align: right; padding: 4px 0; width: 5.2rem; }
+.live-angles td[colspan="2"] { text-align: center; } /* one value for the body, not for the right side */
+.live-angles .angle { font-size: 2.2rem; line-height: 1.15; }
+.live-angles .angle.na { font-size: 1.2rem; }
+.live-angles .caution .angle, .live-angles .caution .metric-note { color: var(--caution); }
 .explain { margin-top: 2px; }
 .explain summary { display: inline; padding: 0; font-size: .8rem; font-weight: 400; }
 .explain p { font-size: .82rem; color: var(--muted); margin: 4px 0; overflow-wrap: anywhere; }
@@ -273,6 +286,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .workspace > .stage-col > * { order: 1; }
   .workspace > .readout { order: 2; margin-top: 16px; }
   .workspace > .stage-col > .skeleton3d { order: 3; margin-top: 16px; }
+  .workspace > .stage-col > .live-perf { order: 3; }
 }
 @media (max-width: 600px) {
   :root { --page-gutter: 12px; }

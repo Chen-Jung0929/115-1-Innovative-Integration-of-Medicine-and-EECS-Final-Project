@@ -2,6 +2,7 @@ import type { ViewKind } from '../biomechanics/lateral';
 
 /**
  * Which knee/hip flexion is the main (big) number on the upload page (ADR-113, view-based-primary-v1, 自訂).
+ * The live page uses the same rule frame by frame: see motion/liveAngles.ts (ADR-169).
  *
  * Side view: the 2D image-plane angle (unchanged). Frontal and oblique views: the hybrid 3D skeleton angle
  * (lift3d, ADR-071), because the 2D angle cannot see bending toward the camera:

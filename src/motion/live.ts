@@ -5,6 +5,8 @@ import type { LivePerformance } from '../domain/performance';
 import type { SubjectSelection } from '../domain/tracking';
 import { createFullFrameIdentity } from '../tracking/identity';
 import { measureKnees, trackingPolicySnapshot } from './measure';
+import { measurePosture } from '../biomechanics/posture';
+import { gatePosture } from '../tracking/gate';
 import { poseQuality, type Torso } from '../biomechanics/poseQuality';
 import { kneeObservation } from '../biomechanics/jointQuality';
 import { FEET_POLICY, feetInView, type Foot } from '../biomechanics/feet';
@@ -43,13 +45,14 @@ export function createLiveAnalyzer(width: number, height: number, selection: Sub
       const roi = { x: 0, y: 0, width, height };
       const result = identity.observe(candidateLandmarks, sourceTimeMs, selection.roi);
       const { rawAngles, automaticAngles } = measureKnees(result.landmarks, result.tracking, width, height);
+      const raw = measurePosture(result.landmarks, width, height), automatic = gatePosture(raw, result.tracking);
       const sample: Sample = {
         sampleIndex: samples.length, requestedTimeMs: sourceTimeMs, sourceTimeMs,
         decode: { sourceTimeMs, timeBasis: 'presentation', method: 'callback', warnings: [] },
         roi, roiSource: 'full-frame', roiUpdateReason: 'original-source-image-no-crop', manualKeyframeId: keyframeId,
         resetModel: false, searchDue: false, targetReferenceRoi: selection.roi, subjectDecision: result.decision, search: null,
         landmarks: result.landmarks, candidates: candidateLandmarks.map(landmarks => ({ cropLandmarks: landmarks, landmarks })),
-        tracking: result.tracking, rawAngles, automaticAngles, ...automaticAngles,
+        tracking: result.tracking, rawAngles, automaticAngles, ...automaticAngles, posture: { raw, automatic, final: automatic },
       };
       samples.push(sample); previous = sourceTimeMs;
       return sample;

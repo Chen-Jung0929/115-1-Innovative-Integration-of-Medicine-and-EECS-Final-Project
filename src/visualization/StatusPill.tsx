@@ -30,8 +30,8 @@ export function livePill(view: ViewKind | null, cues: readonly Pick<Cue, 'id' | 
   if (why && (view === 'oblique' || !cues.length)) return { tone: 'warn', text: `⚠ ${why.problem}`, detail: why.live };
   if (!view) return null;
   if (cues.length && view !== 'oblique') return badPill(NAMES[view], cues, why?.problem);
-  // The live numbers are 2D only: clearly worse from any angle but the side (ADR-113). The squat prompts need the front or the side.
-  return { tone: 'wait', text: NAMES[view], ...(view !== 'side' && { detail: `彎曲角度僅供參考${view === 'oblique' && squat ? '・不提示姿勢問題' : ''}` }) };
+  // The knee number names its own source (2D or 3D, ADR-169). The squat prompts need the front or the side.
+  return { tone: 'wait', text: NAMES[view], ...(view === 'oblique' && squat && { detail: '不提示姿勢問題' }) };
 }
 
 const plainCue = ({ id, text }: Pick<Cue, 'id' | 'text'>) => PLAIN_CUE[id] ?? text.replace(/（.*）$/, '');

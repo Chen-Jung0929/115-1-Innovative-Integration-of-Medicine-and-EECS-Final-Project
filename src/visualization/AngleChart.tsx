@@ -5,7 +5,7 @@ import { sessionFlexion, type SessionPoses } from '../motion/world3d';
 import { clinicalFlexion } from '../biomechanics/clinicalFlexion';
 import type { PelvicPoint } from '../motion/pelvicTilt';
 import type { ModelFlexion } from '../motion/modelAngles';
-export type ChartMetric = 'knee' | 'kneeModel' | 'knee3d' | 'hip' | 'hipModel' | 'hip3d' | 'trunkLean' | 'kneeToe' | 'pelvicTilt';
+export type ChartMetric = 'knee' | 'kneeLive' | 'kneeModel' | 'knee3d' | 'hip' | 'hipModel' | 'hip3d' | 'trunkLean' | 'kneeToe' | 'pelvicTilt';
 /** ADR-119: model curves (change from standing) exist only for squat clips the angle model produced values for. */
 export const MODEL_CHART_METRICS: readonly ChartMetric[] = ['kneeModel', 'hipModel'];
 /** Flexion axis: at least 0–90°, grows in 30° steps so shallow squats are not squashed. */
@@ -14,6 +14,7 @@ const FLEX_MAX = (dataMax: number): number => Math.max(90, Math.ceil(dataMax / 3
 export const FLEX_MIN = (dataMin: number): number => Number.isFinite(dataMin) && dataMin < 0 ? Math.floor(dataMin / 10) * 10 : 0;
 export const CHART_METRICS: Record<ChartMetric, { label: string; aria: string; axis: string; domain: [number | 'auto' | ((dataMin: number) => number), number | 'auto' | ((dataMax: number) => number)]; bilateral: boolean }> = {
   knee: { label: '膝彎曲', aria: '左右膝影像平面彎曲角時間曲線（站直 0°；側面拍攝時過伸為負值）；無效取樣為斷點', axis: '彎曲（°，過伸為負）', domain: [FLEX_MIN, FLEX_MAX], bilateral: true },
+  kneeLive: { label: '膝彎曲', aria: '左右膝彎曲角時間曲線（側面為影像平面 2D，正面和斜前方為 3D 估計）；無效取樣為斷點', axis: '彎曲（°）', domain: [FLEX_MIN, FLEX_MAX], bilateral: true },
   kneeModel: { label: '膝彎曲（模型估計，和站直比）', aria: '左右膝彎曲角時間曲線（團隊角度模型估計，和這支影片站直時比；試驗）；沒有模型值的取樣為斷點', axis: '和站直比（°）', domain: [FLEX_MIN, FLEX_MAX], bilateral: true },
   knee3d: { label: '膝彎曲（3D 骨架，試驗）', aria: '左右膝 3D 骨架彎曲角時間曲線（試驗）；無效取樣為斷點', axis: '彎曲（°，3D 骨架）', domain: [0, FLEX_MAX], bilateral: true },
   hip: { label: '髖彎曲', aria: '左右髖影像平面彎曲角時間曲線（站直 0°；側面拍攝時伸展為負值）；無效取樣為斷點', axis: '彎曲（°，伸展為負）', domain: [FLEX_MIN, FLEX_MAX], bilateral: true },
@@ -36,6 +37,7 @@ function values(s: Sample, metric: ChartMetric, poses: SessionPoses | null | und
     return { left: m && valid('left') ? m[`${j}_L`] : null, right: m && valid('right') ? m[`${j}_R`] : null, value: null };
   }
   const flex = (joint: 'knee' | 'hip', side: 'left' | 'right') => clinicalFlexion(s.landmarks, size.width, size.height, joint, side, joint === 'knee' ? s[side] : p?.hip[side])?.valueDeg ?? null;
+  if (metric === 'kneeLive') return { left: s.liveAngles?.knee.left ?? null, right: s.liveAngles?.knee.right ?? null, value: null };
   if (metric === 'knee') return { left: flex('knee', 'left'), right: flex('knee', 'right'), value: null };
   if (metric === 'knee3d') return { left: s.left.valid ? sessionFlexion(poses, s, 'knee', 'left') : null, right: s.right.valid ? sessionFlexion(poses, s, 'knee', 'right') : null, value: null };
   if (metric === 'hip3d') return { left: p?.hip.left.valid ? sessionFlexion(poses, s, 'hip', 'left') : null, right: p?.hip.right.valid ? sessionFlexion(poses, s, 'hip', 'right') : null, value: null };
@@ -66,7 +68,7 @@ export function AngleChart({ samples, side, timeMs, metric = 'knee', poses, size
       {spec.bilateral && side !== 'right' && <Line dataKey="left" name={`左${name}`} stroke="#0071e3" dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />}
       {spec.bilateral && side !== 'left' && <Line dataKey="right" name={`右${name}`} stroke="#e8590c" dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />}
       {!spec.bilateral && <Line dataKey="value" name={spec.label} stroke={caution ? '#e07b00' : '#5e5ce6'} dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />}
-      {(metric === 'kneeToe' || metric === 'pelvicTilt' || ((metric === 'knee' || metric === 'hip' || metric === 'kneeModel' || metric === 'hipModel') && data.some(d => (d.left ?? 0) < 0 || (d.right ?? 0) < 0))) && <ReferenceLine y={0} stroke="#8a94a6" strokeDasharray="4 4" />}
+      {(metric === 'kneeToe' || metric === 'pelvicTilt' || ((metric === 'knee' || metric === 'kneeLive' || metric === 'hip' || metric === 'kneeModel' || metric === 'hipModel') && data.some(d => (d.left ?? 0) < 0 || (d.right ?? 0) < 0))) && <ReferenceLine y={0} stroke="#8a94a6" strokeDasharray="4 4" />}
       {timeMs !== null && <ReferenceLine x={timeMs / 1000} stroke="#4a5870" />}
     </LineChart></ResponsiveContainer>
   </div>;

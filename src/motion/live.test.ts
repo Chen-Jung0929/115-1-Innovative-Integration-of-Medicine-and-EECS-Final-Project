@@ -35,7 +35,7 @@ describe('live camera analysis', () => {
       return Object.fromEntries(header!.map((key, i) => [key, cells[i]]));
     });
     expect(rows.filter(r => r.joint === 'knee')).toHaveLength(10);
-    expect(rows[8]).toMatchObject({ joint: 'camera_frame_gap', gap_after_sample_index: '3', gap_after_source_time_ms: '300',
+    expect(rows[4 * 7]).toMatchObject({ joint: 'camera_frame_gap', gap_after_sample_index: '3', gap_after_source_time_ms: '300',
       gap_resume_source_time_ms: '1100', gap_wall_duration_ms: '881.5', gap_threshold_ms: '400', gap_policy_version: 'live-frame-gap-v1',
       sample_index: '', source_time_ms: '', clinical_flexion_deg: '', metric_value: '', raw_angle_deg: '',
       valid: 'false', auto_valid: 'false', invalid_reason: 'camera-frame-stall' });
@@ -108,7 +108,7 @@ describe('live camera analysis', () => {
     expect(session.metadata.displayMirrored).toBe(true);
     expect(session.durationMs).toBe(400);
     expect(session.sourceFilename).toBe('live-camera');
-    expect(toCsv(session).trim().split('\r\n')).toHaveLength(1 + 5 * 2);
+    expect(toCsv(session).trim().split('\r\n')).toHaveLength(1 + 5 * 7); // per sample: 2 knee, 2 hip, trunk, 2 knee-toe, as for uploads
     expect(session.livePerformance).toBeUndefined();
     const perf = createPerformanceRecorder({ userAgent: 'test', delegate: 'CPU', width: 640, height: 360, warmUpMs: 1, sourceClockOffsetMs: 1000 }).summary();
     expect(liveSession(live.samples, info(selection), 5000, perf).livePerformance?.sourceClockOffsetMs).toBe(1000);

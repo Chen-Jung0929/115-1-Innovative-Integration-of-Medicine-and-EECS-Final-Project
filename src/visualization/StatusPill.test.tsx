@@ -55,9 +55,9 @@ it('an uploaded oblique or unclear clip is neutral: where the angles come from, 
   }
   // Live: names the angle only. No angle is called right or wrong, and nobody is told to turn.
   expect(livePill('side')).toEqual({ tone: 'wait', text: '側面拍攝' });
-  expect(livePill('frontal')).toEqual({ tone: 'wait', text: '正面拍攝', detail: '彎曲角度僅供參考' });
-  expect(livePill('oblique')).toEqual({ tone: 'wait', text: '斜角拍攝', detail: '彎曲角度僅供參考・不提示姿勢問題' });
-  expect(livePill('oblique', [], null, false)!.detail).toBe('彎曲角度僅供參考');
+  expect(livePill('frontal')).toEqual({ tone: 'wait', text: '正面拍攝' });
+  expect(livePill('oblique')).toEqual({ tone: 'wait', text: '斜角拍攝', detail: '不提示姿勢問題' });
+  expect(livePill('oblique', [], null, false)!.detail).toBeUndefined();
   expect(renderToStaticMarkup(<StatusPill pill={livePill('oblique')} />)).toContain('status-pill wait');
   expect(renderToStaticMarkup(<StatusPill pill={null} />)).toBe('');
 });

@@ -191,7 +191,7 @@ test('@smoke @frame-gaps clears stale angles, resumes from a new frame and expor
   const hold = (value: boolean) => camera.evaluate((v, yes) => { v.dataset.hold = yes ? 'yes' : 'no'; }, value);
   const view = page.locator('section[aria-labelledby="live-view-title"]');
   const status = view.locator('.live-status');
-  const knees = view.locator('.measurements').first().locator('.angle');
+  const knees = view.getByRole('row', { name: '膝彎曲' }).locator('.angle');
   const stall = async () => {
     await expect(status).toContainText('量測中', { timeout: 20_000 });
     await expect(knees).toHaveText([/°/, /°/]);
