@@ -39,6 +39,14 @@ describe('standing lines of the live picture', () => {
     const hidden = front().map((p, i) => i === 31 ? { ...p, visibility: .6 } : p);
     expect(step(1700, hidden, 'frontal')!.toes.map(t => Math.round(t.x))).toEqual([420]);
   });
+  it('turned while the label has not followed yet: no lines', () => {
+    const step = createLiveLines(W, H); run(step, 0, 1500, front(), 'frontal');
+    const turned = front().map((p, i) => i === 11 ? { ...p, x: .55 } : i === 12 ? { ...p, x: .45 } : p); // Shoulder/torso 0.4.
+    expect(step(1600, turned, 'frontal')).toBeNull();
+    expect(step(1700, front(), 'frontal')!.baseline!.x).toBeCloseTo(500);
+    const other = createLiveLines(W, H); run(other, 0, 1500, side(), 'side');
+    expect(other(1600, front(), 'side')).toBeNull();
+  });
   it('draws what it names, and nothing extra without the lines', () => {
     const ink = new Proxy({}, { get: () => () => undefined, set: () => true }) as CanvasRenderingContext2D;
     const step = createLiveLines(W, H), p = front(), lines = run(step, 0, 1500, p, 'frontal'), sample = makeSample({ landmarks: p });

@@ -226,10 +226,12 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Text switch beside the key, Beta note on its own row */
 .line-legend-row { display: grid; grid-template-columns: 1fr auto; align-items: start; gap: 0 12px; margin-top: 8px; }
 .line-legend-row > .switch { padding: 4px 0; }
-.line-legend-row > .standing-switch { grid-column: 2; }
+/* Two switches stacked beside the key, close together whatever the key's height. */
+.line-legend-row:has(> .standing-switch) { grid-template-rows: auto 1fr; }
+.line-legend-row:has(> .standing-switch) > .line-legend { grid-row: 1 / span 2; }
 .line-legend-row > .line-legend { margin: 0; }
 .line-legend-row > p { grid-column: 1 / -1; margin: 2px 0 0; }
-@media (max-width: 600px) { .line-legend-row:has(> .line-legend[open]) { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .line-legend-row:has(> .line-legend[open]) { grid-template-columns: 1fr; } .line-legend-row:has(> .standing-switch):has(> .line-legend[open]) > .line-legend { grid-row: auto; } }
 .line-key { display: inline-flex; flex-wrap: wrap; gap: 4px 16px; }
 .line-key > span { display: inline-flex; align-items: center; gap: 6px; }
 .line-key i { width: 11px; height: 11px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }

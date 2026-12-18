@@ -2,7 +2,7 @@ import type { Landmark } from '../domain/analysis';
 import { footInView } from '../biomechanics/feet';
 import { frontalFrame, heelMidpoint, FRONTAL_LANDMARKS as L } from '../biomechanics/frontal';
 import { flexionProxy, kneeAngle, sourcePoint, type Point } from '../biomechanics/knee';
-import { LATERAL_INDICES, nearSide, sideAnchor, type ViewKind } from '../biomechanics/lateral';
+import { classifyView, LATERAL_INDICES, nearSide, sideAnchor, type ViewKind } from '../biomechanics/lateral';
 import { createBaselineAnchor } from './baseline';
 import { createFootHold, withHeldFoot } from './footHold';
 import { SIDE_BASELINE_POLICY, STANDING_MAX_KNEE_FLEXION_DEG } from './frontalTimeline';
@@ -38,6 +38,8 @@ export function createLiveLines(width: number, height: number, holdFeet = true) 
     const sideLine = side.update({ timeMs, heel: ankle?.ankle ?? null, hipWidthPx: ankle?.shank ?? null, centerX: ankle?.ankle.x ?? null, standing: straight(nearFlex) });
     const held = foot.observe({ timeMs, landmarks: landmarks ?? [], side: holdFeet ? near : null, nearFlexDeg: nearFlex });
 
+    // Turned away while the label still says frontal (it takes a few seconds): nothing, as on an uploaded clip.
+    if (isFront && !body) return null;
     if (isFront) {
       const toes = ([['left', L.leftToe, L.leftKnee, L.leftHip, L.rightHip], ['right', L.rightToe, L.rightKnee, L.rightHip, L.leftHip]] as const).flatMap(([s, toe, knee, hip, other]) => {
         const t = footInView(landmarks, s) ? at(landmarks, toe) : null, k = at(landmarks, knee);
@@ -45,6 +47,8 @@ export function createLiveLines(width: number, height: number, holdFeet = true) 
       });
       return { baseline: frontLine.state === 'locked' ? { x: frontLine.x, footY: frontLine.heelY, old: front.away() } : null, toes };
     }
+    // Facing the camera while the label still says side; only upright, a deep squat widens the shoulders by itself.
+    if (near && landmarks && straight(nearFlex) && classifyView(landmarks, width, height) === 'frontal') return null;
     if (near && landmarks) {
       const lm = withHeldFoot(landmarks, held), [, , knee, , heelAt, toeAt] = LATERAL_INDICES[near];
       const t = footInView(landmarks, near) ? at(lm, toeAt) : null, k = at(lm, knee), e = at(lm, heelAt);
