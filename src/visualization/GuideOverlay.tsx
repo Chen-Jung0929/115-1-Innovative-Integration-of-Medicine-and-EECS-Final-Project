@@ -8,6 +8,7 @@ import { createShankTrust } from '../motion/shankTrust';
 import { footInView } from '../biomechanics/feet';
 import { measureLateral } from '../biomechanics/lateral';
 import { referenceView } from './BodyReferenceOverlay';
+import type { ViewKind } from '../biomechanics/lateral';
 import { BODY, EST, REF, kneeWedge, overlayUnit } from './overlayStyle';
 import type { BoardEntry, Word, WordBoard } from './OverlayWords';
 import { ARM_POINTS } from '../tracking/armJump';
@@ -23,8 +24,8 @@ const QUIET = 0.5;
 export type GuideFrame = Pick<FrontalFrame, 'view' | 'lateral' | 'tracked' | 'approximate'> & Partial<Pick<FrontalFrame, 'cues' | 'shankOk'>>;
 
 /** Live camera: view and side metrics of the current sample alone (no whole clip to judge from). */
-export function liveGuideFrame(sample: Sample, width: number, height: number): GuideFrame {
-  const view = referenceView(sample.landmarks, width, height);
+export function liveGuideFrame(sample: Sample, width: number, height: number, shown?: ViewKind | null): GuideFrame {
+  const view = referenceView(sample.landmarks, width, height, shown);
   return { view, lateral: view === 'side' ? measureLateral(sample.landmarks, width, height) : null, tracked: sample.tracking.accepted, approximate: false };
 }
 
@@ -92,10 +93,10 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
   };
   const done = (): BoardEntry => {
     ctx.restore();
-    if (!mirrored) return { words, marks };
+    if (!mirrored) return { words, marks, named: true };
     // The places are flipped with the picture, the letters are not.
     const flip = (p: Point): Point => ({ x: width - p.x, y: p.y });
-    return { words: words.map(w => ({ ...w, at: flip(w.at), ...(w.part && { part: flip(w.part) }), align: w.align === 'left' ? 'right' : 'left' })), marks: marks.map(flip) };
+    return { words: words.map(w => ({ ...w, at: flip(w.at), ...(w.part && { part: flip(w.part) }), align: w.align === 'left' ? 'right' : 'left' })), marks: marks.map(flip), named: true };
   };
 
   if (frame.view === 'side' && frame.lateral) {

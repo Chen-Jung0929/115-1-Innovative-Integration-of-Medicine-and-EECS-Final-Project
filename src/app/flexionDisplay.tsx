@@ -5,7 +5,7 @@ import { showClinicalFlexion } from './plain';
 type Flex = Parameters<typeof showClinicalFlexion>[0];
 
 /** "+12°" / "−3°", rounded before choosing the sign so it never shows "−0°". */
-export const signedDeg = (v: number) => { const r = Math.round(v); return `${r >= 0 ? '+' : '−'}${Math.abs(r)}°`; };
+export const signedDeg = (v: number) => { const r = Math.round(v); return `${r > 0 ? '+' : r < 0 ? '−' : ''}${Math.abs(r)}°`; };
 const plainDeg = (v: number) => { const r = Math.round(v); return `${r < 0 ? '−' : ''}${Math.abs(r)}°`; };
 
 export const SOURCE_SUFFIX: Record<FlexionSource, string> = { '2d': '', '3d': '（3D 估計）', model: '（模型估計）' };

@@ -240,7 +240,7 @@ describe('side view in the timeline', () => {
       .concat([6, 7].map(i => at(i, sidePose(.1), { left: bentK, right: bentK })), [8, 9].map(i => at(i, sidePose(.4), { left: bentK, right: bentK }))), 100, 100);
     expect(t[7]!.cues.map(c => c.text)).toEqual(['肩膀比基準線前面很多（上身太往前）']);
     expect(t[8]!.cues.map(c => c.text)).toEqual(['肩膀比基準線前面很多（上身太往前）']); // lean still debouncing, forward prompt stays
-    expect(t[9]!.cues.map(c => c.text)).toEqual(['上身前傾太多（肩膀也超過基準線很多）']);
+    expect(t[9]!.cues.map(c => c.text)).toEqual(['上身前傾太多（肩膀也比基準線前面很多）']);
   });
   it('a frontal clip never draws a side baseline', () => {
     const t = frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, pose())), 100, 100);

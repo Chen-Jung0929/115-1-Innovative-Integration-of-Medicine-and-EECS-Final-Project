@@ -290,7 +290,7 @@ export function PelvisOverlay({ sample, points, width, height, board, mirrored =
       const right = name === 'C7' ? forward < 0 : p.x >= mid;
       return { text: name, at: { x: p.x + (right ? 5 : -5) * unit, y: p.y }, align: right ? 'left' : 'right', level: 'name', point: true, color: EST, part: p };
     });
-    board.set('pelvis', { words, marks: at.map(m => m.p) });
+    board.set('pelvis', { words, marks: at.map(m => m.p), named: true });
     return () => { board.delete('pelvis'); };
   }, [sample, points, width, height, board, mirrored, names]);
   return <canvas ref={ref} width={width} height={height} className="reference-layer pelvis-layer" data-model-source={points.source} aria-label={points.kind === 'frontal' ? PELVIS_LEGEND_FRONTAL : '估計的骨盆前後連線及標記點'} />;

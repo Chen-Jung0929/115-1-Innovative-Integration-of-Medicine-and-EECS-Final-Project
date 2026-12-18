@@ -45,7 +45,8 @@ import { OFFLINE_CALIBRATION, occludedSide, wholeClipView } from '../motion/fron
 import { defaultChartMetric } from '../motion/primaryAngle';
 import { LIVE_TIP_IDS, ShootingTips } from './shootingTips';
 import { FullPreload, PreparationHelp } from './FullPreload';
-import { classifyCheckView, classifyView, type ViewKind } from '../biomechanics/lateral';
+import { classifyView, shoulderYawDeg, viewRatio, type ViewKind } from '../biomechanics/lateral';
+import { createLiveView } from '../motion/liveView';
 import { createViewHold, livePill, StatusPill } from '../visualization/StatusPill';
 import { clampBody, createLiveBaseline, createPelvicTracker, nearKneeFlexion, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
@@ -188,7 +189,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const gapLog = useRef(createLiveGapLog(STALL_THRESHOLD_MS));
   const [frameStalled, setFrameStalled] = useState(false);
   // ADR-167: camera angle shown on the picture while measuring; before that one position hint takes its place (ADR-168).
-  const viewHold = useRef(createViewHold());
+  const viewHold = useRef(createLiveView());
   const [cameraView, setCameraView] = useState<ViewKind | null>(null);
   const shownView = useRef<ViewKind | null>(null);
   // ADR-168: what to fix before measuring, and the squat prompts while measuring.
@@ -463,7 +464,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     const person = candidates.length === 1 ? candidates[0]! : null;
     // Judged while upright, like an uploaded clip: a deep squat changes the proportions.
     const bent = person && (['left', 'right'] as const).some(s => (flexionProxy(kneeAngle(person, s, c.width, c.height)) ?? 0) > OFFLINE_CALIBRATION.relaxedMaxKneeFlexionDeg);
-    if (!bent) shownView.current = viewHold.current.update(t, person && classifyCheckView(person, c.width, c.height));
+    const ratio = person && viewRatio(person, c.width, c.height);
+    shownView.current = bent ? viewHold.current.bent() : viewHold.current.update(t, person && ratio !== null ? { ratio, yaw: shoulderYawDeg(person) } : null);
     setCameraView(shownView.current); if (shownView.current) obliqueView.current = shownView.current === 'oblique';
     lastSampleMs.current = t;
     let current = a;
@@ -676,7 +678,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     if (live) document.getElementById('live-view-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [live]);
   const showReferenceLines = live && measuring && !frameStalled && referenceLines;
-  const guideFrame = useMemo(() => showReferenceLines && moreGuides && sample ? liveGuideFrame(sample, size.width, size.height) : undefined, [showReferenceLines, moreGuides, sample, size.width, size.height]);
+  const guideFrame = useMemo(() => showReferenceLines && moreGuides && sample ? liveGuideFrame(sample, size.width, size.height, cameraView) : undefined, [showReferenceLines, moreGuides, sample, size.width, size.height, cameraView]);
   const guideHeld = useHeldGuides(sample, guideFrame, size.width, size.height);
   const markerSample = showReferenceLines && frame?.pelvisView ? frame.sample : undefined;
   const pelvisDrawing = useMemo(() => markerSample ? pelvisPointsForFrame(markerSample, undefined, markers.model, size.width, size.height, frame?.pelvisView) : null,
@@ -796,7 +798,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           style={{ '--source-ratio': size.width / size.height } as CSSProperties} hidden={state === 'off'}>
           <video ref={video} playsInline muted aria-label="即時鏡頭畫面" />
           {!frameStalled && <Overlay sample={sample} width={size.width} height={size.height} side={side} muted={showReferenceLines} />}
-          {showReferenceLines && <BodyReferenceOverlay sample={sample} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} />}
+          {showReferenceLines && <BodyReferenceOverlay sample={sample} shown={cameraView} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} />}
           {guideFrame && <GuideOverlay sample={sample} frame={guideFrame} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} held={guideHeld} />}
           {live && !frameStalled && measuring && !(startCue > 0 && startGood && !liveNotice && pill?.tone === 'wait') && <StatusPill pill={pill} />}
           {live && !frameStalled && measuring && pill?.tone === 'bad' && sample && <CueCircles cues={cues} landmarks={sample.landmarks} width={size.width} height={size.height} />}
@@ -812,7 +814,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {live && referenceLines && !markers.model && !markers.failed && <p role="status" className="small muted">載入團隊標線…</p>}
         {showReferenceLines && markers.model && sample?.tracking.accepted && !pelvisDrawing &&
           <p className="small muted">這一格無法估計骨盆標線</p>}
-        {showReferenceLines && <LineLegend view={sample && referenceView(sample.landmarks, size.width, size.height)} checks={false} guides={!!guideFrame && guideFrame.view !== 'oblique'} live pelvis={pelvisDrawing?.kind} names={lineNames} onNames={setLineNames} />}
+        {showReferenceLines && <LineLegend view={sample && referenceView(sample.landmarks, size.width, size.height, cameraView)} checks={false} guides={!!guideFrame && guideFrame.view !== 'oblique'} live pelvis={pelvisDrawing?.kind} names={lineNames} onNames={setLineNames} />}
         {live && measuring && livePerf && <PerformanceDetails perf={livePerf} />}
       </div><div className="readout" data-sample-index={sample?.sampleIndex} data-source-time-ms={sample?.sourceTimeMs}>
         <div className="group"><h3 className="group-title">{liveAnglesTitle(sample?.liveAngles)}</h3>

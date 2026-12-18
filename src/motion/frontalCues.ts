@@ -122,7 +122,7 @@ export function mergeSideCues(cues: readonly Cue[]): Cue[] {
   let out = cues.some(c => c.id === 'trunk-forward') ? cues.filter(c => c.id !== 'trunk-tibia') : [...cues];
   const lean = out.find(c => c.id === 'trunk-forward' || c.id === 'trunk-tibia'), fwd = out.find(c => c.id === 'side-forward');
   if (!lean || !fwd) return out;
-  const text = lean.id === 'trunk-forward' ? '上身前傾太多（肩膀也超過基準線很多）' : '上身比小腿更往前倒（肩膀也超過基準線很多）';
+  const text = lean.id === 'trunk-forward' ? '上身前傾太多（肩膀也比基準線前面很多）' : '上身比小腿更往前倒（肩膀也比基準線前面很多）';
   out = out.filter(c => c !== fwd).map(c => c === lean ? { ...lean, text, parts: ['side-trunk', 'side-plumb'] } : c);
   return out;
 }

@@ -21,9 +21,10 @@ export function acrossTrunkRatio(landmarks: readonly Landmark[], width: number, 
   return Math.abs((rs.x - ls.x) * ay - (rs.y - ls.y) * ax) / (torso * torso);
 }
 
-/** View for the reference lines: side when the shoulders are narrow across the trunk; a lying body is judged across its trunk only; else the usual upright rule. */
-export function referenceView(landmarks: readonly Landmark[], width: number, height: number): ViewKind | null {
+/** View for the reference lines. On the live page an upright or squatting body follows the view on the label (`shown`): side when the shoulders are narrow across the trunk; a lying body is judged across its trunk only; else the usual upright rule. */
+export function referenceView(landmarks: readonly Landmark[], width: number, height: number, shown?: ViewKind | null): ViewKind | null {
   const r = acrossTrunkRatio(landmarks, width, height);
+  if (r !== null && shown && !lyingDown(landmarks, width, height)) return shown;
   if (r !== null && r <= LATERAL_POLICY.sideMaxRatio) return 'side';
   // Body lying down (trunk more than 45° from image vertical, e.g. push-up): anything short of a clearly frontal width is
   // a side view seen a little from above or below, where shoulder/hip lines would only run along the back.
@@ -39,12 +40,14 @@ function lyingDown(landmarks: readonly Landmark[], width: number, height: number
 }
 
 /** Current-frame geometry for viewing any movement, independent of standing calibration and squat cues. Returns the names of the lines it drew. */
-export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample | undefined, width: number, height: number): Word[] {
+export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample | undefined, width: number, height: number, shown?: ViewKind | null): Word[] {
   const words: Word[] = [];
   if (!sample?.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return words;
-  const view = referenceView(sample.landmarks, width, height);
+  const view = referenceView(sample.landmarks, width, height, shown);
   if (!view) return words;
-  const gap = overlayUnit(width), name = (text: string, at: Point, part: Point, align: Word['align'] = 'left') => { words.push({ text, at, part, align, level: 'name' }); };
+  const gap = overlayUnit(width), name = (text: string, at: Point, part: Point, align: Word['align'] = 'left', along?: Pick<Word, 'slope' | 'run' | 'ends'>) => { words.push({ text, at, part, align, level: 'name', ...along }); };
+  // A name may move along its own line before it moves away from it.
+  const along = (a: Point, b: Point) => ({ slope: Math.abs(a.y - b.y) < 1 ? 0 : Math.max(-2, Math.min(2, (b.x - a.x) / (b.y - a.y))), run: Math.abs(a.y - b.y) * 0.35 });
   const point = (i: number) => sourcePoint(sample.landmarks, i, width, height);
   const stroke = (a: Point | string, b: Point | string, color: string) => {
     if (typeof a === 'string' || typeof b === 'string') return;
@@ -63,34 +66,35 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
       // Behind the trunk, away from the arms.
       const front = Math.sign(sample.landmarks[toe]!.x - sample.landmarks[heel]!.x) || 1;
       const part = { x: s.x + (h.x - s.x) * 0.4, y: s.y + (h.y - s.y) * 0.4 };
-      name('上身', { x: part.x - front * gap * 4, y: part.y }, part, front > 0 ? 'right' : 'left');
+      name('上身', { x: part.x - front * gap * 4, y: part.y }, part, front > 0 ? 'right' : 'left', along(s, h));
     }
   } else {
     const ls = point(11), rs = point(12), lh = point(23), rh = point(24);
     stroke(ls, rs, BODY);
     stroke(lh, rh, BODY);
     for (const [a, b, text] of [[ls, rs, '肩線'], [lh, rh, '髖關節連線']] as const) {
-      if (typeof a !== 'string' && typeof b !== 'string') { const end = a.x > b.x ? a : b; name(text, { x: end.x + gap * 5, y: end.y }, end); }
+      if (typeof a !== 'string' && typeof b !== 'string') { const end = a.x > b.x ? a : b; name(text, { x: end.x + gap * 5, y: end.y }, end, 'left', { ends: [a, b] }); }
     }
     if (typeof ls !== 'string' && typeof rs !== 'string' && typeof lh !== 'string' && typeof rh !== 'string') {
       const top = midpoint(ls, rs), low = midpoint(lh, rh), part = { x: top.x + (low.x - top.x) * 0.4, y: top.y + (low.y - top.y) * 0.4 };
       stroke(top, low, BODY);
-      name('身體中線', { x: part.x + gap * 4, y: part.y }, part);
+      // The other side from 肩線 and 髖關節連線, where there is room between them.
+      name('身體中線', { x: part.x - gap * 4, y: part.y }, part, 'right', along(top, low));
     }
   }
   return words;
 }
 
-export function BodyReferenceOverlay({ sample, width, height, board, mirrored = false, names = false }: { sample: Sample | undefined; width: number; height: number; board: WordBoard; mirrored?: boolean; /** Also write what each line is called. */ names?: boolean }) {
+export function BodyReferenceOverlay({ sample, shown, width, height, board, mirrored = false, names = false }: { sample: Sample | undefined; /** Live page: the view on the label. */ shown?: ViewKind | null; width: number; height: number; board: WordBoard; mirrored?: boolean; /** Also write what each line is called. */ names?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
-    const words = drawBodyReferences(ctx, sample, width, height);
+    const words = drawBodyReferences(ctx, sample, width, height, shown);
     // CSS mirrors the lines; the words sit on their own layer, so only their places are flipped.
-    board.set('body', { marks: [], words: !names ? [] : !mirrored ? words : words.map(w => ({ ...w, at: { x: width - w.at.x, y: w.at.y }, part: { x: width - w.part!.x, y: w.part!.y }, align: w.align === 'left' ? 'right' : 'left' })) });
+    board.set('body', { marks: [], words: !names ? [] : !mirrored ? words : words.map(w => ({ ...w, at: { x: width - w.at.x, y: w.at.y }, part: { x: width - w.part!.x, y: w.part!.y }, ...(w.ends && { ends: w.ends.map(p => ({ x: width - p.x, y: p.y })) }), ...(w.slope === undefined ? {} : { slope: -w.slope }), align: w.align === 'left' ? 'right' : 'left' })) });
     return () => { board.delete('body'); };
-  }, [sample, width, height, board, mirrored, names]);
+  }, [sample, shown, width, height, board, mirrored, names]);
   return <canvas ref={ref} width={width} height={height} className="reference-layer body-reference-layer" aria-label="肩線、髖關節連線與軀幹參考線" />;
 }
