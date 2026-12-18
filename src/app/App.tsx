@@ -509,6 +509,7 @@ export function App() {
                 setSeeking(false);
               }}
               onError={() => { if (info) { setError(`影片播放解碼失敗：${DECODE_HELP}`); setSession(null); } }} />
+            {session && !selecting && pill?.tone === 'bad' && cue.frame && drawnFeet && <CueCircles cues={cue.frame.cues} landmarks={drawnFeet.landmarks} width={sourceWidth} height={sourceHeight} />}
             <Overlay sample={drawnFeet} width={sourceWidth} height={sourceHeight} side={side} diagnostic={workspace?.diagnostic ?? false} muted={showReferenceLines} />
             {/* Beta guides sit under the check lines, so no guide line crosses a value on the picture. */}
             {showReferenceLines && useSquatOverlay && moreGuides && <GuideOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} held={sample && guideHold?.get(sample.sampleIndex)} />}
@@ -516,7 +517,6 @@ export function App() {
             {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
             {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
             {showReferenceLines && <OverlayWords board={wordBoard} width={sourceWidth} height={sourceHeight} />}
-            {session && !selecting && pill?.tone === 'bad' && cue.frame && drawnFeet && <CueCircles cues={cue.frame.cues} landmarks={drawnFeet.landmarks} width={sourceWidth} height={sourceHeight} />}
             {session && !selecting && <StatusPill pill={pill} />}
             {workspace?.overlay}
           </div>}

@@ -6,8 +6,8 @@ import { ALERT, overlayUnit } from './overlayStyle';
 
 export interface CueMark { key: string; x: number; y: number; rx: number; ry: number; /** Degrees, clockwise on screen. */ turn: number }
 
-/** Where to circle for each prompt: the knee, or the whole trunk, head, shoulders or hips. One ring per place. */
-export function cueMarks(cues: readonly Pick<Cue, 'parts'>[], landmarks: readonly Landmark[], width: number, height: number): CueMark[] {
+/** Where to circle the prompt in large text (the first): the knee, or the whole trunk, head, shoulders or hips. The others are only named in the label. */
+export function cueMarks(cues: readonly Pick<Cue, 'id' | 'parts'>[], landmarks: readonly Landmark[], width: number, height: number): CueMark[] {
   const at = (i: number): Point | null => { const p = sourcePoint(landmarks, i, width, height); return typeof p === 'string' ? null : p; };
   const mid = (a: Point | null, b: Point | null) => a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : a ?? b;
   const near = nearSide(landmarks) === 'left' ? 0 : 1, S = mid(at(11), at(12)), H = mid(at(23), at(24));
@@ -25,17 +25,16 @@ export function cueMarks(cues: readonly Pick<Cue, 'parts'>[], landmarks: readonl
       default: return ring('trunk', mid(S, H), torso * .66, Math.max(torso * .34, span(at(11), at(12)) + torso * .12), Math.atan2(S.y - H.y, S.x - H.x) * 180 / Math.PI);
     }
   };
-  const out = new Map<string, CueMark>();
-  for (const part of cues.flatMap(c => c.parts)) { const m = mark(part); if (m) out.set(m.key, m); }
-  return [...out.values()];
+  const first = cues[0], part = first?.id === 'shift' ? 'pelvis' : first?.parts[0], m = part && mark(part);
+  return m ? [m] : [];
 }
 
-/** ADR-168: red rings on the body parts named by the red pill. Drawn only together with it. */
-export function CueCircles({ cues, landmarks, width, height }: { cues: readonly Pick<Cue, 'parts'>[]; landmarks: readonly Landmark[]; width: number; height: number }) {
+/** ADR-168, ADR-177: a red ring on the body part named by the red pill, with which it comes and goes. Place it before the line layers: the skeleton stays on top. */
+export function CueCircles({ cues, landmarks, width, height }: { cues: readonly Pick<Cue, 'id' | 'parts'>[]; landmarks: readonly Landmark[]; width: number; height: number }) {
   const unit = overlayUnit(width);
   return <svg className="cue-circles" viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
     {cueMarks(cues, landmarks, width, height).map(m => <g key={m.key} fill="none" transform={`rotate(${m.turn} ${m.x} ${m.y})`}>
-      <ellipse cx={m.x} cy={m.y} rx={m.rx} ry={m.ry} stroke="rgba(0,0,0,.45)" strokeWidth={unit * 2.6} />
-      <ellipse cx={m.x} cy={m.y} rx={m.rx} ry={m.ry} stroke={ALERT} strokeWidth={unit * 1.7} /></g>)}
+      <ellipse cx={m.x} cy={m.y} rx={m.rx} ry={m.ry} fill={ALERT} fillOpacity={.16} stroke="rgba(0,0,0,.35)" strokeWidth={unit * 1.7} />
+      <ellipse cx={m.x} cy={m.y} rx={m.rx} ry={m.ry} stroke={ALERT} strokeWidth={unit} /></g>)}
   </svg>;
 }

@@ -15,7 +15,8 @@ const OLD_LABEL = '舊基準線，腳已移動', WHOLE_VIDEO_AWAY = '腳不在�
 
 /**
  * Draws the handout p.5 landmarks, the locked heel-midpoint baseline and the frontal check lines on
- * top of the video. Drawing only: every number comes from motion/frontalTimeline.ts.
+ * top of the video. The body lines stay white and the reference lines blue (ADR-177): the red ring behind them and the red words say what
+ * is off. Drawing only: every number comes from motion/frontalTimeline.ts.
  */
 export function FrontalOverlay({ sample, frame, width, height, board, names = false }: { sample: Sample | undefined; frame: FrontalFrame | undefined; width: number; height: number; board: WordBoard; /** Also write what is fine: every line's name and value. Off: only what is past a limit, or needs the person to act. */ names?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -45,8 +46,6 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
       return [{ x: c.x + dx, y: c.y + dy }, { x: c.x - dx, y: c.y - dy }];
     };
     const n = frame.neutral;
-    /** Prompted lines are wider as well as red, so a warning does not rest on colour alone. */
-    const wide = (part: BodyPart, base = 1) => unit * base * (hot.has(part) ? 2 : 1);
     /** Field report 2026-12-14: a toe hidden by a desk was still drawn. Hide its line and say so instead. */
     // Above the video's own control bar, which covers roughly the bottom 8 % while it is shown.
     const feetHint = () => label('這一格看不清楚腳尖', { x: width / 2, y: height * 0.87 }, 'center', 'hint');
@@ -66,29 +65,27 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
         line({ x: sb.x, y: 0 }, { x: sb.x, y: Math.min(height, sb.heelY + unit * 8) }, REF_OLD, unit * 0.9, [unit * 3, unit * 2.5]);
         topLabel(frame.sideCalibration === 'whole-video' ? WHOLE_VIDEO_AWAY : OLD_LABEL, sb.x, 'note');
       } else if (sb.state === 'locked') {
-        const bc = plumbHot ? ALERT : REF;
-        // Prompted: thicker as well as red, so it does not rest on colour alone.
-        line({ x: sb.x, y: 0 }, { x: sb.x, y: Math.min(height, sb.heelY + unit * 8) }, bc, plumbHot ? unit * 2 : unit * 1.1);
-        if (names) topLabel('基準線', sb.x, 'name', bc);
+        line({ x: sb.x, y: 0 }, { x: sb.x, y: Math.min(height, sb.heelY + unit * 8) }, REF, unit * 1.1);
+        if (names) topLabel('基準線', sb.x);
         const ear = pt(SIDE_PLUMB_INDICES[lat.side].ear);
         if (ear) dot(ear, '#fff', unit * 1.6);
         const sh = frame.sidePlumb?.shoulder;
         if (S && sh?.valid) {
-          line({ x: sb.x, y: S.y }, S, bc, unit * 0.7, [unit * 1.5, unit * 1.5]);
+          line({ x: sb.x, y: S.y }, S, REF, unit * 0.7, [unit * 1.5, unit * 1.5]);
           const shText = `肩${sh.value >= 0 ? '在線前' : '在線後'} ${Math.round(Math.abs(sh.value) * 100)}%`;
           if (names || plumbHot) label(shText, { x: S.x + front * unit * 4, y: S.y - unit * 7 }, front > 0 ? 'left' : 'right', past(plumbHot), REF, { part: S, value: true });
         }
       }
-      if (T && K) line({ x: T.x, y: T.y }, { x: T.x, y: K.y - unit * 14 }, kneeHot ? ALERT : REF, unit, [unit * 2.5, unit * 1.8]);
+      if (T && K) line({ x: T.x, y: T.y }, { x: T.x, y: K.y - unit * 14 }, REF, unit, [unit * 2.5, unit * 1.8]);
       if (H && S) {
         const len = Math.hypot(S.x - H.x, S.y - H.y);
         line(H, { x: H.x, y: H.y - len }, REF, unit * 0.7, [unit * 2.5, unit * 2]);
-        line(H, S, trunkHot ? ALERT : BODY, unit * 1.2);
-        // ADR-165: pinned on the middle of the trunk line it measures; if that spot is taken it slides along the line.
+        line(H, S, BODY, unit * 1.2);
+        // Behind the middle of the trunk line it measures, so the line itself stays visible (ADR-177); if that spot is taken it slides along the line.
         const M = { x: (H.x + S.x) / 2, y: (H.y + S.y) / 2 };
         // The same number as the card, the curve and the live page (hip middle to shoulder middle), not the near-side line the prompt is judged by.
         const lean = sample.posture?.final.trunkLean;
-        if (lat.trunkLean.valid && (names || trunkHot)) label(`上身前傾 ${showDegrees(lean?.valid ? lean.rawAngleDeg : lat.trunkLean.value)}`, M, 'center', past(trunkHot), BODY, { part: M, value: true, run: Math.abs(H.y - S.y) / 2, slope: Math.max(-2, Math.min(2, Math.abs(H.y - S.y) < 1 ? 2 * Math.sign(H.x - S.x) : (H.x - S.x) / (H.y - S.y))) });
+        if (lat.trunkLean.valid && (names || trunkHot)) label(`上身前傾 ${showDegrees(lean?.valid ? lean.rawAngleDeg : lat.trunkLean.value)}`, { x: M.x - front * unit * 5, y: M.y }, front > 0 ? 'right' : 'left', past(trunkHot), BODY, { part: M, value: true, run: Math.abs(H.y - S.y) / 2, slope: Math.max(-2, Math.min(2, Math.abs(H.y - S.y) < 1 ? 2 * Math.sign(H.x - S.x) : (H.x - S.x) / (H.y - S.y))) });
       }
       if (A && K) line(A, K, BODY, unit * 0.9);
       if (names) {
@@ -102,7 +99,7 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
         label(v > 0 ? `膝超過腳尖 ${Math.round(v * 100)}%` : '膝在腳尖後方', { x: K.x + front * unit * 5, y: K.y }, front > 0 ? 'left' : 'right', past(kneeHot), REF, { part: K, value: true });
       }
       for (const q of [S, H, A, E]) if (q) dot(q, '#fff', unit * 1.6);
-      if (K) dot(K, kneeHot ? ALERT : BODY, unit * 2.2);
+      if (K) dot(K, BODY, unit * 2.2);
       if (T) dot(T, BODY);
       if (!toeClear) feetHint();
       return clearBoard;
@@ -126,10 +123,10 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
         const [q1, q2] = tilted(f.hipMid, n.pelvisTilt, half(f.lh, f.rh), f.leftDir); line(q1, q2, REF, unit * 0.7, [unit * 2.5, unit * 2]);
       }
       const [s1, s2] = tilted(f.shoulderMid, Math.atan2(f.ls.y - f.rs.y, Math.abs(f.ls.x - f.rs.x)) * 180 / Math.PI, half(f.ls, f.rs), f.leftDir);
-      line(s1, s2, hot.has('shoulder') ? ALERT : BODY, wide('shoulder'));
+      line(s1, s2, BODY);
       const [p1, p2] = tilted(f.hipMid, Math.atan2(f.lh.y - f.rh.y, Math.abs(f.lh.x - f.rh.x)) * 180 / Math.PI, half(f.lh, f.rh), f.leftDir);
-      line(p1, p2, hot.has('pelvis') ? ALERT : BODY, wide('pelvis'));
-      line(f.hipMid, f.shoulderMid, hot.has('trunk') ? ALERT : BODY, wide('trunk'));
+      line(p1, p2, BODY);
+      line(f.hipMid, f.shoulderMid, BODY);
       const rightEnd = (a: Point, c: Point) => a.x > c.x ? a : c, sEnd = rightEnd(s1, s2), hEnd = rightEnd(p1, p2);
       say(hot.has('shoulder') ? frame.cues.find(c => c.id === 'shoulder')?.text.replace(/（.*）$/, '') ?? '兩肩不平' : undefined, '肩線', { x: sEnd.x + unit * 2, y: sEnd.y }, 'left', sEnd, { ends: [s1, s2] });
       say(cue('pelvis') ? '兩邊髖部不一樣高' : undefined, '髖關節連線', { x: hEnd.x + unit * 2, y: hEnd.y }, 'left', hEnd);
@@ -146,12 +143,12 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
       const t = clear[foot] ? pt(toe) : null, k = pt(knee);
       // The knee prompt has two causes (ADR-098): knee inside the toe line, or only the shin leaning in. Mark the one that fired.
       const kneeCue = frame.cues.find(q => q.id === part), shinOnly = !!kneeCue?.source, offLine = !!kneeCue && !shinOnly;
-      const c = offLine ? ALERT : REF, name = foot === 'left' ? '左' : '右';
+      const name = foot === 'left' ? '左' : '右';
       const out = Math.sign((pt(foot === 'left' ? L.leftHip : L.rightHip)?.x ?? 0) - (pt(foot === 'left' ? L.rightHip : L.leftHip)?.x ?? 0)) || 1, align = out > 0 ? 'left' as const : 'right' as const;
       const ankle = pt(foot === 'left' ? 27 : 28);
       if (k && shinOnly && ankle) {
         line(ankle, { x: ankle.x, y: k.y }, REF, unit * 0.7, [unit * 2.5, unit * 2]);
-        line(ankle, k, ALERT, unit * 2);
+        line(ankle, k, BODY, unit * 1.2);
         label(`${name}小腿往內斜`, { x: Math[out > 0 ? 'max' : 'min'](ankle.x, k.x) + out * unit * 5, y: (ankle.y + k.y) / 2 }, align, 'alert');
       }
       if (t && k) {
@@ -159,17 +156,17 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
         // One name is enough for the pair of toe lines.
         if (names && (out > 0 || !clear[foot === 'left' ? 'right' : 'left'])) label('腳尖線', { x: t.x + out * unit * 3, y: t.y - unit * 10 }, align, 'name', REF, { part: { x: t.x, y: t.y - unit * 10 } });
       }
-      if (t && k) line({ x: t.x, y: t.y }, { x: t.x, y: k.y - unit * 10 }, c, unit * (offLine ? 1.6 : 0.8), [unit * 2.5, unit * 2.5]);
-      if (k) dot(k, hot.has(part) ? ALERT : '#fff', unit * 2);
+      if (t && k) line({ x: t.x, y: t.y }, { x: t.x, y: k.y - unit * 10 }, REF, unit * 0.8, [unit * 2.5, unit * 2.5]);
+      if (k) dot(k, '#fff', unit * 2);
       if (t) dot(t, BODY);
     }
     if (!feetOk) feetHint();
-    for (const i of [L.leftShoulder, L.rightShoulder]) { const p = pt(i); if (p) dot(p, hot.has('shoulder') ? ALERT : '#fff', unit * 2); }
-    for (const i of [L.leftHip, L.rightHip]) { const p = pt(i); if (p) dot(p, hot.has('pelvis') ? ALERT : '#fff', unit * 2); }
+    for (const i of [L.leftShoulder, L.rightShoulder]) { const p = pt(i); if (p) dot(p, '#fff', unit * 2); }
+    for (const i of [L.leftHip, L.rightHip]) { const p = pt(i); if (p) dot(p, '#fff', unit * 2); }
     for (const i of [L.leftHeel, L.rightHeel]) { const p = pt(i); if (p) dot(p, BODY, unit * 1.3); }
     for (const i of [L.leftEar, L.rightEar, L.nose]) { const p = pt(i); if (p) dot(p, '#fff', unit * 1.1); }
     const h = headPoint(sample.landmarks, width, height);
-    if (typeof h !== 'string') dot(h, hot.has('head') ? ALERT : '#fff', unit * 2.2);
+    if (typeof h !== 'string') dot(h, '#fff', unit * 2.2);
     if (cue('head') && typeof h !== 'string') label('頭偏離中線', { x: h.x + unit * 5, y: h.y }, 'left', 'alert');
     return clearBoard;
   }, [sample, frame, width, height, board, names]);

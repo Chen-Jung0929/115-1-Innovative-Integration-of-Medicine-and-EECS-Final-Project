@@ -22,7 +22,7 @@ export function LineLegend({ view, checks = true, standing = false, guides = fal
   }
   if (guides) {
     items.push(['手腳對齊線：舉手時才出現', REF, true]);
-    if (side) items.push(['小腿方向：蹲得夠低時，和上身比較', REF, true]); else items.push([checks ? '色塊：膝蓋偏離腳尖線多少，紅色是偏太多；小腿變紅是往內斜' : '色塊：膝蓋偏離腳尖線多少', BODY, false]);
+    if (side) items.push(['小腿方向：蹲得夠低時，和上身比較', REF, true]); else items.push([checks ? '色塊：膝蓋偏離腳尖線多少，紅色是偏太多' : '色塊：膝蓋偏離腳尖線多少', BODY, false]);
     items.push([side ? '十字準星（中間實心）：身體重心的大概位置，實際通常再後面一點' : '十字準星（中間實心）：身體重心', EST, true]);
   }
   if (pelvis) items.push([pelvis === 'side' ? 'C7、PSIS、ASIS：團隊模型估計的標記點，看骨盆前後；手舉高擋住後頸時不顯示 C7' : '兩側 ASIS：團隊模型估計的標記點，看骨盆左右高低', EST, true]);
@@ -30,7 +30,7 @@ export function LineLegend({ view, checks = true, standing = false, guides = fal
   return <div className="line-legend-row"><details className="line-legend">
     <summary aria-label="標線說明"><span className="line-key">{key.map(([t, c]) => <span key={t}><i style={{ background: c }} />{t}</span>)}</span></summary>
     <ul>{items.map(([t, c, dashed]) => <li key={t}><span className="swatch"><i style={{ borderTopColor: c, borderTopStyle: dashed ? 'dashed' : 'solid' }} /></span>{t}</li>)}</ul>
-    <p>字的顏色和它說的線相同。{checks ? '紅圈和紅底白字：超過門檻，先看這個；' : alerts && '紅圈和左上角的紅色標籤：要注意的地方；'}有框的字：值得留意的觀察或狀態；沒有框的字：線的名稱或正常數值。</p>
+    <p>字的顏色和它說的線相同。{checks ? '紅圈：先看這裡；紅底白字：超過門檻；' : alerts && '紅圈和左上角的紅色標籤：要注意的地方；'}有框的字：值得留意的觀察或狀態；沒有框的字：線的名稱或正常數值。</p>
     {side && (checks || standing) && <p>「%」是和小腿長度相比。</p>}
     {onNames && <p>{checks && '平常只寫偏掉的地方。'}打開「顯示全部文字」會寫出每條線的名稱和數值。</p>}
   </details>
