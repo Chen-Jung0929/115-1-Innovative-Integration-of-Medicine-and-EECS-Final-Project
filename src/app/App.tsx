@@ -282,7 +282,7 @@ export function App() {
   const workspace = useWorkspace({
     info, video, url, sourceFile, task, uiSeek, model, modelVariant, samplingHz, selection,
     session, storedSession, sample, busy, loading, seeking, timeMs, seekPlayback, setSelection,
-    setSession, setHistory, setSampleIndex, setStale, setBusy, setError, setNotice, setProgress,
+    setSession, setHistory, setSampleIndex: index => { setSampleIndex(index); if (typeof index === 'number') shownIndex.current = index; }, setStale, setBusy, setError, setNotice, setProgress,
   });
   const selecting = workspace?.selecting ?? false;
   // Drawing only: skeleton and check lines glide between samples; every number still comes from `sample`.

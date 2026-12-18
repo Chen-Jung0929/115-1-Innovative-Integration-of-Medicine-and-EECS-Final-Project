@@ -43,7 +43,8 @@ import { adaptSession, joints, metricKey } from './session';
 
 const label = { before: '前測', after: '後測' };
 type Pair<T> = Record<Role, T>;
-interface ViewedFrame { sample?: Sample | undefined; drawn?: Sample | undefined }
+/** `rejected`: measured but not trusted; only the label uses it, to say why. */
+interface ViewedFrame { sample?: Sample | undefined; drawn?: Sample | undefined; rejected?: Sample | undefined }
 const sideLabel = { left: '左膝', right: '右膝' };
 const tenths = (v: number | null, signed = false) => v === null ? 'N/A' : `${signed && v >= .05 ? '+' : ''}${(Math.round(v * 10) / 10 || 0).toFixed(1)}°`.replace('-', '−');
 const message = (e: unknown) => e instanceof Error ? e.message : '影片無法處理，請換片再試。';
@@ -348,7 +349,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         // belongs to the exported mark, never to an adjacent (possibly valid) pose.
         const measured = observations![role].get(mark.sourceTimeMs);
         const sample = measured?.tracking.accepted && (!measured.review || measured.review.label === 'correct-target') ? measured : undefined;
-        return {sample};
+        return {sample, rejected: sample ? undefined : measured};
       };
       const [before,after] = await Promise.all([jump('before'),jump('after')]);
       signal.throwIfAborted();
@@ -395,7 +396,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
             previous = now;
             drawProgress(Math.min(to-1,Math.round(from+(to-from)*slowest)));
             const draw = (r: Role) => playbackPose(playbackSamples![r],presented[r],sessions![r].samplingHz);
-            setViewed({before:draw('before'),after:draw('after')});
+            // Nothing to show until both videos have presented a frame.
+            if (roles.every(r => Number.isFinite(presented[r]))) setViewed({before:draw('before'),after:draw('after')});
           }
           if (slowest >= 1 || now-lastMovement > 3000 || roles.some(r=>videos[r].error)) {
             signal.removeEventListener('abort',abort);
@@ -464,8 +466,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   const pillFor = (r: Role): Pill | null => {
     if (!report || seekError) return null;
     if (!shownFrames) return lastPills.current[r] ?? null;
-    const sample = shownFrames[r].sample;
-    return uploadPill({ view: viewOf(r), frame: postureFor(r), notice: sample && notices?.[r].get(sample.sampleIndex), checks: showLines, flexion: source ?? '2d' });
+    const sample = shownFrames[r].sample ?? shownFrames[r].rejected;
+    return uploadPill({ view: viewOf(r), frame: sample && timelines?.[r].get(sample.sampleIndex), notice: sample && notices?.[r].get(sample.sampleIndex), checks: showLines, flexion: source ?? '2d' });
   };
   const pills = { before: pillFor('before'), after: pillFor('after') };
   lastPills.current = pills;
@@ -556,7 +558,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
           </p>}
           {report && <dl className="pair-other-readings small" aria-label={label[role]+'這一格的其他角度'}>
             <div><dt>{side === 'left' ? '左' : '右'}{joints.hip}{source && SOURCE_SUFFIX[source]}</dt><dd>{reading(other?.hip[side])}</dd></div>
-            {view === 'side' && <div className={!playing && posture?.view === 'side' && trunkLeanFlagged(posture.cues) ? 'warn' : undefined}><dt>{joints.trunkLean}</dt><dd>{reading(other?.trunkLean)}</dd></div>}
+            {view === 'side' && <div className={showLines && !playing && posture?.view === 'side' && trunkLeanFlagged(posture.cues) ? 'warn' : undefined}><dt>{joints.trunkLean}</dt><dd>{reading(other?.trunkLean)}</dd></div>}
             {(view === 'side' || view === 'oblique') && <div className={view === 'oblique' ? 'caution' : undefined}><dt>小腿前傾{other?.shank && `（${other.shank.side === 'left' ? '左' : '右'}腳${view === 'oblique' ? `，${OBLIQUE_NOTE}` : ''}）`}</dt><dd>{reading(other?.shank?.deg)}</dd></div>}
           </dl>}
           <div className="pair-sources">

@@ -11,7 +11,7 @@ import type { Point } from '../biomechanics/knee';
  * Values are provisional engineering choices, not PT-reviewed endpoints.
  */
 export const BASELINE_POLICY = {
-  version: 'heel-baseline-lock-v1',
+  version: 'heel-baseline-lock-v2',
   /** Heels must stay within this range (hip widths) for `lockWindowMs` before locking. */
   lockToleranceHipWidths: 0.15,
   lockWindowMs: 1000,

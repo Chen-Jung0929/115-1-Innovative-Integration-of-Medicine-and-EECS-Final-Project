@@ -68,7 +68,7 @@ export function createLiveLines(width: number, height: number, holdFeet = true) 
         const t = footInView(landmarks, s) ? at(landmarks, toe) : null, k = at(landmarks, knee);
         return t && k ? [{ x: t.x, y: t.y, kneeY: k.y, out: Math.sign((landmarks[hip]?.x ?? 0) - (landmarks[other]?.x ?? 0)) || 1 }] : [];
       });
-      return { baseline: frontLine.state === 'locked' ? { x: frontLine.x, footY: frontLine.heelY, old: front.away() } : null, toes, 
+      return { baseline: frontLine.state === 'locked' ? { x: frontLine.x, footY: frontLine.heelY, old: front.away() } : null, toes,
         ...(neutral && body ? { standing: { shoulderDeg: neutral.shoulderTilt, hipDeg: neutral.pelvisTilt, leftDir: body.leftDir }, neutral, lowered: (hipHeight(landmarks) ?? Infinity) < standingHeight * LOWERED_SHARE } : {}) };
     }
     // Facing the camera while the label still says side; only upright, a deep squat widens the shoulders by itself.

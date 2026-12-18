@@ -27,7 +27,7 @@ const usable = (s?: Sample) => !!s?.tracking.accepted && (!s.review || s.review.
 const t = (s: Sample) => s.decode.timeBasis === 'presentation' ? s.sourceTimeMs : s.requestedTimeMs;
 export function playbackPose(samples: readonly Sample[], mediaMs: number, hz: number) {
   const sample = nearestSample(samples,mediaMs,500 / hz + 20);
-  if (!usable(sample)) return {};
+  if (!usable(sample)) return { rejected: sample };
   // Do not animate through a rejected target or a missing-sample interval.
   // Keep measured angles/cues on the original sample; interpolation is only paint.
   const nextIndex = samples.findIndex(s=>t(s)>mediaMs);

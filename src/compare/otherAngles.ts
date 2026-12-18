@@ -5,7 +5,7 @@ import { trunkLeanShown } from '../motion/shownAngles';
 import type { ComparisonInput } from './session';
 
 /**
- * ADR-175: the angles besides the compared knee, as on the other pages: hip bend in the source both clips share, trunk lean from
+ * ADR-176: the angles besides the compared knee, as on the other pages: hip bend in the source both clips share, trunk lean from
  * the side, shank lean from the side or obliquely (reference only). They do not enter the curve, the statistics or the exports.
  */
 export interface OtherAngles { hip: Record<AnatomicalSide, number | null>; trunkLean: number | null; shank: { deg: number; side: AnatomicalSide } | null }
@@ -44,10 +44,15 @@ export function bottomRows(before: Clip, after: Clip, side: AnatomicalSide): Bot
   const rows = [row('hip', a => a.hip[side])], same = before.view === after.view ? before.view : null;
   if (same === 'side') rows.push(row('trunkLean', a => a.trunkLean));
   if (same === 'side' || same === 'oblique') {
-    // The foot nearer the camera, taken from most of the clip's readings.
-    const leg = (clip: Clip) => { let left = 0, n = 0; for (const a of clip.angles.values()) if (a.shank) { n++; if (a.shank.side === 'left') left++; } return n ? left * 2 >= n ? '左' : '右' : null; };
-    const a = leg(before), b = leg(after);
-    rows.push({ ...row('shank', x => x.shank?.deg ?? null), ...(a && b ? { legs: a === b ? `${a}腳` : `前測${a}腳、後測${b}腳` } : {}) });
+    // The nearer foot is chosen per frame and may swap: keep one leg per clip, the one read most often at the lowest points.
+    const leg = (clip: Clip): AnatomicalSide | null => {
+      const read = [...clip.angles].flatMap(([t, a]) => a.shank && clip.bottoms.some(b => Math.abs(t - b) <= BOTTOM_WINDOW_MS) ? [a.shank.side] : []);
+      return read.length ? read.filter(s => s === 'left').length * 2 >= read.length ? 'left' : 'right' : null;
+    };
+    const a = leg(before), b = leg(after), of = (s: AnatomicalSide | null) => (x: OtherAngles) => x.shank && x.shank.side === s ? x.shank.deg : null;
+    const from = at(before, of(a)), to = at(after, of(b)), name = { left: '左腳', right: '右腳' };
+    rows.push({ key: 'shank', before: from, after: to, change: from === null || to === null ? null : to - from,
+      ...(a && b ? { legs: a === b ? name[a] : `前測${name[a]}、後測${name[b]}` } : {}) });
   }
   return rows;
 }
