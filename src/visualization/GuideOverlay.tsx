@@ -83,7 +83,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     ctx.fillStyle = COM; ctx.beginPath(); ctx.arc(p.x, p.y, unit * 1.1, 0, 2 * Math.PI); ctx.fill();
   };
   const quiet = (ok: boolean, draw: () => void) => { ctx.globalAlpha = ok ? QUIET : 1; draw(); ctx.globalAlpha = 1; };
-  const say = (text: string | null, name: string, at: Point, align: 'left' | 'right', color: string) => { const t = text ?? (names ? name : null); if (t) words.push({ text: t, at, align, level: text ? 'note' : 'name', color }); };
+  const say = (text: string | null, name: string, at: Point, align: 'left' | 'right', color: string, part: Point, point = false) => { const t = text ?? (names ? name : null); if (t) words.push({ text: t, at, align, level: text ? 'note' : 'name', color, part, point }); };
   const at = (i: number): Point => ({ x: landmarks[i]!.x * width, y: landmarks[i]!.y * height });
   /** The remark if it is past its limit and has held; one already shown stays until the hold lets go of it, so it never flashes. */
   const steady = (say: (p: GuidePolicy) => string | null, now = true): string | null => {
@@ -95,7 +95,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     if (!mirrored) return { words, marks };
     // The places are flipped with the picture, the letters are not.
     const flip = (p: Point): Point => ({ x: width - p.x, y: p.y });
-    return { words: words.map(w => ({ ...w, at: flip(w.at), align: w.align === 'left' ? 'right' : 'left' })), marks: marks.map(flip) };
+    return { words: words.map(w => ({ ...w, at: flip(w.at), ...(w.part && { part: flip(w.part) }), align: w.align === 'left' ? 'right' : 'left' })), marks: marks.map(flip) };
   };
 
   if (frame.view === 'side' && frame.lateral) {
@@ -110,7 +110,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
       quiet(!text, () => line({ x: g.midFoot.x, y: g.midFoot.y }, { x: g.midFoot.x, y: top }, HAND, unit * 0.7, [unit * 1.2, unit * 1.6]));
       ring(wrist, HAND);
       if (text) line({ x: g.midFoot.x, y: wrist.y }, wrist, HAND, unit * 1.2);
-      say(text, '手腳對齊線', { x: wrist.x + g.forward * unit * 5, y: wrist.y }, ahead, HAND);
+      say(text, '手腳對齊線', { x: wrist.x + g.forward * unit * 5, y: wrist.y }, ahead, HAND, wrist);
     }
     // Shank direction through the hip, only low in the squat (same depth rule as the trunk–shank prompt).
     const shankOk = held?.shankOk ?? true, diffDeg = held?.diffDeg ?? g.parallel?.diffDeg ?? 0;
@@ -119,13 +119,13 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     if (g.parallel && (low || leaning)) {
       const { from, to } = g.parallel, text = leaning;
       quiet(!text, () => line(from, to, PARALLEL, unit * 1.1, [unit * 3, unit * 1.6]));
-      say(text, '小腿方向', { x: to.x + g.forward * unit * 3, y: to.y - unit * 2 }, ahead, PARALLEL);
+      say(text, '小腿方向', { x: to.x + g.forward * unit * 3, y: to.y - unit * 2 }, ahead, PARALLEL, to);
     }
     // The position only: along the foot the estimate is too far forward to call anyone off balance (ADR-157).
     if (g.com) {
       const { point } = g.com;
       comMark(point); marks.push(point);
-      say(null, '重心', { x: point.x + g.forward * unit * 5, y: point.y }, ahead, COM);
+      say(null, '重心', { x: point.x + g.forward * unit * 5, y: point.y }, ahead, COM, point, true);
     }
     return done();
   }
@@ -146,7 +146,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     quiet(!text, () => line({ x: f.x, y: f.footY }, { x: f.x, y: Math.max(0, wrist.y - unit * 10) }, HAND, unit * 0.7, [unit * 1.2, unit * 1.6]));
     ring(wrist, HAND);
     if (text) line({ x: f.x, y: wrist.y }, wrist, HAND, unit * 1.2);
-    say(text, '手腳對齊線', { x: wrist.x + outDir[s] * unit * 5, y: wrist.y }, away(outDir[s]), HAND);
+    say(text, '手腳對齊線', { x: wrist.x + outDir[s] * unit * 5, y: wrist.y }, away(outDir[s]), HAND, wrist);
   }
   // Knee in/out: the gap to the toe line is filled. A prompted knee is drawn in red by the check lines instead.
   const prompted = new Set(frame.cues?.flatMap(c => c.parts));
@@ -154,7 +154,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     const k = g.knee[s], text = k && steady(p => kneeText(s, k.inward, p)), toe = at(s === 'left' ? 31 : 32);
     if (!k || !text || prompted.has(`knee-${s}`)) continue;
     kneeWedge(ctx, toe, k.knee, unit, BODY);
-    words.push({ text, at: { x: (outDir[s] > 0 ? Math.max(k.knee.x, k.toeX) : Math.min(k.knee.x, k.toeX)) + outDir[s] * unit * 5, y: k.knee.y }, align: away(outDir[s]), level: 'note', color: BODY });
+    words.push({ text, at: { x: (outDir[s] > 0 ? Math.max(k.knee.x, k.toeX) : Math.min(k.knee.x, k.toeX)) + outDir[s] * unit * 5, y: k.knee.y }, align: away(outDir[s]), level: 'note', color: BODY, part: k.knee });
   }
   if (g.com) {
     const { point, towardLeft, floorY } = g.com;
@@ -162,7 +162,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     const text = steady(p => frontalComText(towardLeft, p), held?.squatting ?? false);
     if (text) line(point, { x: point.x, y: floorY }, COM, unit * 0.9, [unit * 1.2, unit * 1.6]);
     comMark(point); marks.push(point);
-    say(text, '重心', { x: point.x + unit * 5, y: point.y }, 'left', COM);
+    say(text, '重心', { x: point.x + unit * 5, y: point.y }, 'left', COM, point, true);
   }
   return done();
 }

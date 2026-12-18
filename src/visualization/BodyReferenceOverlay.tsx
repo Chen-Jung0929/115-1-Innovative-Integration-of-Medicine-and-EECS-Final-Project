@@ -44,7 +44,7 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
   if (!sample?.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return words;
   const view = referenceView(sample.landmarks, width, height);
   if (!view) return words;
-  const gap = overlayUnit(width), name = (text: string, at: Point, align: Word['align'] = 'left') => { words.push({ text, at, align, level: 'name' }); };
+  const gap = overlayUnit(width), name = (text: string, at: Point, part: Point, align: Word['align'] = 'left') => { words.push({ text, at, part, align, level: 'name' }); };
   const point = (i: number) => sourcePoint(sample.landmarks, i, width, height);
   const stroke = (a: Point | string, b: Point | string, color: string) => {
     if (typeof a === 'string' || typeof b === 'string') return;
@@ -62,19 +62,20 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
     if (typeof s !== 'string' && typeof h !== 'string') {
       // Behind the trunk, away from the arms.
       const front = Math.sign(sample.landmarks[toe]!.x - sample.landmarks[heel]!.x) || 1;
-      name('上身', { x: (front > 0 ? Math.min(s.x, h.x) : Math.max(s.x, h.x)) - front * gap * 4, y: s.y + (h.y - s.y) * 0.3 }, front > 0 ? 'right' : 'left');
+      const part = { x: s.x + (h.x - s.x) * 0.4, y: s.y + (h.y - s.y) * 0.4 };
+      name('上身', { x: part.x - front * gap * 4, y: part.y }, part, front > 0 ? 'right' : 'left');
     }
   } else {
     const ls = point(11), rs = point(12), lh = point(23), rh = point(24);
     stroke(ls, rs, BODY);
     stroke(lh, rh, BODY);
     for (const [a, b, text] of [[ls, rs, '肩線'], [lh, rh, '髖關節連線']] as const) {
-      if (typeof a !== 'string' && typeof b !== 'string') { const end = a.x > b.x ? a : b; name(text, { x: end.x + gap * 5, y: end.y }); }
+      if (typeof a !== 'string' && typeof b !== 'string') { const end = a.x > b.x ? a : b; name(text, { x: end.x + gap * 5, y: end.y }, end); }
     }
     if (typeof ls !== 'string' && typeof rs !== 'string' && typeof lh !== 'string' && typeof rh !== 'string') {
-      const top = midpoint(ls, rs);
-      stroke(top, midpoint(lh, rh), BODY);
-      name('身體中線', { x: top.x + gap * 4, y: top.y + gap * 7 });
+      const top = midpoint(ls, rs), low = midpoint(lh, rh), part = { x: top.x + (low.x - top.x) * 0.4, y: top.y + (low.y - top.y) * 0.4 };
+      stroke(top, low, BODY);
+      name('身體中線', { x: part.x + gap * 4, y: part.y }, part);
     }
   }
   return words;
@@ -88,7 +89,7 @@ export function BodyReferenceOverlay({ sample, width, height, board, mirrored = 
     ctx.clearRect(0, 0, width, height);
     const words = drawBodyReferences(ctx, sample, width, height);
     // CSS mirrors the lines; the words sit on their own layer, so only their places are flipped.
-    board.set('body', { marks: [], words: !names ? [] : !mirrored ? words : words.map(w => ({ ...w, at: { x: width - w.at.x, y: w.at.y }, align: w.align === 'left' ? 'right' : 'left' })) });
+    board.set('body', { marks: [], words: !names ? [] : !mirrored ? words : words.map(w => ({ ...w, at: { x: width - w.at.x, y: w.at.y }, part: { x: width - w.part!.x, y: w.part!.y }, align: w.align === 'left' ? 'right' : 'left' })) });
     return () => { board.delete('body'); };
   }, [sample, width, height, board, mirrored, names]);
   return <canvas ref={ref} width={width} height={height} className="reference-layer body-reference-layer" aria-label="肩線、髖關節連線與軀幹參考線" />;

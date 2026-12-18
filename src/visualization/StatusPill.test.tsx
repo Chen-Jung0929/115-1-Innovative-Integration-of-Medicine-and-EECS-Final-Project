@@ -25,8 +25,8 @@ it('green only when the checks ran on this frame and found nothing', () => {
   expect(pill({ view: 'side', frame: side })).toEqual({ tone: 'ok', text: '✓ 姿勢沒有超出範圍', detail: '側面拍攝' });
   expect(pill({ view: 'side', frame: { ...side, lateral: { ...side.lateral!, kneeForward: { valid: false, value: null, invalidReasons: ['missing-landmark'] } } } })!.tone).toBe('wait');
   expect(pill({ view: 'side', frame: { ...side, lateral: { ...side.lateral!, hipDepth: { ...ok, value: .2 } } } })!.detail).toBe('側面拍攝・蹲得夠深');
-  expect(pill({ view: 'side', frame: { ...side, sideBaseline: { state: 'searching' } as FrontalFrame['sideBaseline'] } })).toMatchObject({ tone: 'ok', detail: '側面拍攝・肩膀位置還沒判斷：要先站直約 1 秒' });
-  expect(pill({ view: 'side', frame: { ...side, sideFootAway: true } })!.detail).toContain('請重新站直');
+  expect(pill({ view: 'side', frame: { ...side, sideBaseline: { state: 'searching' } as FrontalFrame['sideBaseline'] } })).toMatchObject({ tone: 'ok', detail: '側面拍攝・肩膀位置還沒判斷' });
+  expect(pill({ view: 'side', frame: { ...side, sideFootAway: true } })!.detail).toContain('腳移動了');
   expect(pill({ checks: false })).toEqual({ tone: 'wait', text: '正面拍攝' });
 });
 it('names the first problem in plain words, then everything else that was found', () => {

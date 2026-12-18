@@ -172,7 +172,7 @@ describe('side view in the timeline', () => {
     expect(t[8]!.sideBaseline.x).toBe(50);
     expect(t[8]!.sidePlumb!.shoulder.value).toBeCloseTo(10 / 15, 8);
     // Knee 70°, hip above the knee: not the bottom of the squat, so the ADR-098 trunk–shin check does not apply.
-    expect(t[7]!.cues.map(c => c.text)).toEqual(['肩膀比腳踝線前面很多（上身太往前）']);
+    expect(t[7]!.cues.map(c => c.text)).toEqual(['肩膀比基準線前面很多（上身太往前）']);
   });
   const bentK = { valid: true as const, rawAngleDeg: 110, invalidReasons: [] as [] };
   const halfK = { valid: true as const, rawAngleDeg: 155, invalidReasons: [] as [] };
@@ -238,9 +238,9 @@ describe('side view in the timeline', () => {
   it('side prompts: adding the trunk lean to "shoulder in front of the ankle line" merges them without the prompt disappearing', () => {
     const t = frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, sidePose()))
       .concat([6, 7].map(i => at(i, sidePose(.1), { left: bentK, right: bentK })), [8, 9].map(i => at(i, sidePose(.4), { left: bentK, right: bentK }))), 100, 100);
-    expect(t[7]!.cues.map(c => c.text)).toEqual(['肩膀比腳踝線前面很多（上身太往前）']);
-    expect(t[8]!.cues.map(c => c.text)).toEqual(['肩膀比腳踝線前面很多（上身太往前）']); // lean still debouncing, forward prompt stays
-    expect(t[9]!.cues.map(c => c.text)).toEqual(['上身前傾太多（肩膀也超過腳踝線很多）']);
+    expect(t[7]!.cues.map(c => c.text)).toEqual(['肩膀比基準線前面很多（上身太往前）']);
+    expect(t[8]!.cues.map(c => c.text)).toEqual(['肩膀比基準線前面很多（上身太往前）']); // lean still debouncing, forward prompt stays
+    expect(t[9]!.cues.map(c => c.text)).toEqual(['上身前傾太多（肩膀也超過基準線很多）']);
   });
   it('a frontal clip never draws a side baseline', () => {
     const t = frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, pose())), 100, 100);

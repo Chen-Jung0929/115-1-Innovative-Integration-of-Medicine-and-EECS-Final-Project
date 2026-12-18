@@ -106,7 +106,7 @@ export function lateralCues(m: LateralMetrics, nearKneeFlexionDeg: number | null
   if (lowSquat(m, nearKneeFlexionDeg, p) && m.trunkLean.valid && m.tibiaLean.valid && m.trunkLean.value - m.tibiaLean.value > p.trunkTibiaMarginDeg)
     cues.push({ id: 'trunk-tibia', page: 12, source: 'literature-soma-2025', text: '上身比小腿更往前倒（上身應與小腿大致平行）', parts: ['side-trunk'] });
   // Shoulder far in front of the ankle baseline = upper body too far forward (merged with the lean for display: mergeSideCues).
-  if (bent && plumb && plumb.shoulder.valid && plumb.shoulder.value > p.sideShoulderForwardShank) cues.push({ id: 'side-forward', page: 12, text: '肩膀比腳踝線前面很多（上身太往前）', parts: ['side-plumb'] });
+  if (bent && plumb && plumb.shoulder.valid && plumb.shoulder.value > p.sideShoulderForwardShank) cues.push({ id: 'side-forward', page: 12, text: '肩膀比基準線前面很多（上身太往前）', parts: ['side-plumb'] });
   if (nearKneeFlexionDeg !== null && nearKneeFlexionDeg >= p.kneeMinFlexionDeg && m.kneeForward.valid && m.kneeForward.value > p.kneeForwardShank)
     cues.push({ id: 'knee-forward', page: 12, text: '膝蓋超過腳尖太多', parts: ['side-knee'] });
   return cues;
@@ -122,7 +122,7 @@ export function mergeSideCues(cues: readonly Cue[]): Cue[] {
   let out = cues.some(c => c.id === 'trunk-forward') ? cues.filter(c => c.id !== 'trunk-tibia') : [...cues];
   const lean = out.find(c => c.id === 'trunk-forward' || c.id === 'trunk-tibia'), fwd = out.find(c => c.id === 'side-forward');
   if (!lean || !fwd) return out;
-  const text = lean.id === 'trunk-forward' ? '上身前傾太多（肩膀也超過腳踝線很多）' : '上身比小腿更往前倒（肩膀也超過腳踝線很多）';
+  const text = lean.id === 'trunk-forward' ? '上身前傾太多（肩膀也超過基準線很多）' : '上身比小腿更往前倒（肩膀也超過基準線很多）';
   out = out.filter(c => c !== fwd).map(c => c === lean ? { ...lean, text, parts: ['side-trunk', 'side-plumb'] } : c);
   return out;
 }

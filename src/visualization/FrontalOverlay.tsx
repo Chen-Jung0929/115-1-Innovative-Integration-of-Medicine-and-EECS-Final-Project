@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { Sample } from '../domain/analysis';
 import { FRONTAL_LANDMARKS as L, frontalFrame, headPoint } from '../biomechanics/frontal';
 import { sourcePoint, type Point } from '../biomechanics/knee';
-import { FEET_HINT, feetInView, footInView } from '../biomechanics/feet';
+import { feetInView, footInView } from '../biomechanics/feet';
 import { LATERAL_INDICES, SIDE_PLUMB_INDICES } from '../biomechanics/lateral';
 import { type BodyPart } from '../motion/frontalCues';
 import { OBLIQUE_MIN_SHOULDER_RATIO, type FrontalFrame } from '../motion/frontalTimeline';
@@ -35,7 +35,7 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
       ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.setLineDash([]);
     };
     const dot = (p: Point, color: string, r = unit * 1.6) => { marks.push(p); ctx.fillStyle = color; ctx.strokeStyle = '#101b1e'; ctx.lineWidth = unit * 0.5; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); };
-    const label = (text: string, at: Point, align: Word['align'] = 'left', level: Word['level'] = 'name', color: string = BODY, slope?: number) => { words.push({ text, at, align, level, color, ...(slope === undefined ? {} : { slope }) }); };
+    const label = (text: string, at: Point, align: Word['align'] = 'left', level: Word['level'] = 'name', color: string = BODY, more: Pick<Word, 'slope' | 'run' | 'part'> = {}) => { words.push({ text, at, align, level, color, ...more }); };
     /** The name of a vertical line from the top of the picture. */
     const topLabel = (text: string, x: number, level: Word['level'] = 'name', color: string = REF) => { words.push({ text, at: { x: x + unit * 2, y: unit * 6 }, align: 'left', level, color, slides: true }); };
     const past = (alert: boolean) => alert ? 'alert' as const : 'name' as const;
@@ -47,9 +47,9 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
     const n = frame.neutral;
     /** Prompted lines are wider as well as red, so a warning does not rest on colour alone. */
     const wide = (part: BodyPart, base = 1) => unit * base * (hot.has(part) ? 2 : 1);
-    /** Field report 2026-12-14: a toe hidden by a desk was still drawn. Hide its line and ask for the feet instead. */
+    /** Field report 2026-12-14: a toe hidden by a desk was still drawn. Hide its line and say so instead. */
     // Above the video's own control bar, which covers roughly the bottom 8 % while it is shown.
-    const feetHint = () => label(FEET_HINT, { x: width / 2, y: height * 0.87 }, 'center', 'hint');
+    const feetHint = () => label('這一格看不清楚腳尖', { x: width / 2, y: height * 0.87 }, 'center', 'hint');
 
     // Side view (handout p.12): toe plumb line, trunk vs vertical, values next to the body.
     if (frame.view === 'side' && frame.lateral) {
@@ -76,7 +76,7 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
         if (S && sh?.valid) {
           line({ x: sb.x, y: S.y }, S, bc, unit * 0.7, [unit * 1.5, unit * 1.5]);
           const shText = `肩${sh.value >= 0 ? '在線前' : '在線後'} ${Math.round(Math.abs(sh.value) * 100)}%`;
-          if (names || plumbHot) label(shText, { x: S.x + front * unit * 4, y: S.y - unit * 7 }, front > 0 ? 'left' : 'right', past(plumbHot), REF);
+          if (names || plumbHot) label(shText, { x: S.x + front * unit * 4, y: S.y - unit * 7 }, front > 0 ? 'left' : 'right', past(plumbHot), REF, { part: S });
         }
       }
       if (T && K) line({ x: T.x, y: T.y }, { x: T.x, y: K.y - unit * 14 }, kneeHot ? ALERT : REF, unit, [unit * 2.5, unit * 1.8]);
@@ -86,18 +86,20 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
         line(H, S, trunkHot ? ALERT : BODY, unit * 1.2);
         // ADR-165: pinned on the middle of the trunk line it measures; if that spot is taken it slides along the line.
         const M = { x: (H.x + S.x) / 2, y: (H.y + S.y) / 2 };
-        if (lat.trunkLean.valid && (names || trunkHot)) label(`上身前傾 ${showDegrees(lat.trunkLean.value)}`, M, 'center', past(trunkHot), BODY, Math.max(-2, Math.min(2, Math.abs(H.y - S.y) < 1 ? 2 * Math.sign(H.x - S.x) : (H.x - S.x) / (H.y - S.y))));
+        // The same number as the card, the curve and the live page (hip middle to shoulder middle), not the near-side line the prompt is judged by.
+        const lean = sample.posture?.final.trunkLean;
+        if (lat.trunkLean.valid && (names || trunkHot)) label(`上身前傾 ${showDegrees(lean?.valid ? lean.rawAngleDeg : lat.trunkLean.value)}`, M, 'center', past(trunkHot), BODY, { part: M, run: Math.abs(H.y - S.y) / 2, slope: Math.max(-2, Math.min(2, Math.abs(H.y - S.y) < 1 ? 2 * Math.sign(H.x - S.x) : (H.x - S.x) / (H.y - S.y))) });
       }
       if (A && K) line(A, K, BODY, unit * 0.9);
       if (names) {
         const back = front > 0 ? 'right' as const : 'left' as const, ahead = front > 0 ? 'left' as const : 'right' as const;
-        if (H && S) label('垂直線', { x: H.x - front * unit * 3, y: H.y - Math.hypot(S.x - H.x, S.y - H.y) - unit * 2 }, back, 'name', REF);
-        if (A && K) label('小腿', { x: (A.x + K.x) / 2 - front * unit * 5, y: (A.y + K.y) / 2 }, back);
-        if (T) label('腳尖線', { x: T.x + front * unit * 4, y: T.y - unit * 10 }, ahead, 'name', REF);
+        if (H && S) label('垂直線', { x: H.x - front * unit * 3, y: H.y - Math.hypot(S.x - H.x, S.y - H.y) - unit * 2 }, back, 'name', REF, { part: { x: H.x, y: H.y - Math.hypot(S.x - H.x, S.y - H.y) } });
+        if (A && K) label('小腿', { x: (A.x + K.x) / 2 - front * unit * 5, y: (A.y + K.y) / 2 }, back, 'name', BODY, { part: { x: (A.x + K.x) / 2, y: (A.y + K.y) / 2 } });
+        if (T) label('腳尖線', { x: T.x + front * unit * 4, y: T.y - unit * 10 }, ahead, 'name', REF, { part: { x: T.x, y: T.y - unit * 10 } });
       }
       if (K && lat.kneeForward.valid && toeClear && (names || kneeHot)) {
         const v = lat.kneeForward.value;
-        label(v > 0 ? `膝超過腳尖 ${Math.round(v * 100)}%` : '膝在腳尖後方', { x: K.x + front * unit * 5, y: K.y }, front > 0 ? 'left' : 'right', past(kneeHot), REF);
+        label(v > 0 ? `膝超過腳尖 ${Math.round(v * 100)}%` : '膝在腳尖後方', { x: K.x + front * unit * 5, y: K.y }, front > 0 ? 'left' : 'right', past(kneeHot), REF, { part: K });
       }
       for (const q of [S, H, A, E]) if (q) dot(q, '#fff', unit * 1.6);
       if (K) dot(K, kneeHot ? ALERT : BODY, unit * 2.2);
@@ -114,7 +116,7 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
     else if (b.state === 'locked') { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, REF, unit * 1.2); if (names) topLabel('基準線', b.x); }
 
     /** Beside its line: what is off (red) when prompted, else the line's name when asked for. */
-    const say = (cue: string | undefined, name: string, at: Point, align: 'left' | 'right') => { const text = cue ?? (names ? name : null); if (text) label(text, at, align, past(!!cue)); };
+    const say = (cue: string | undefined, name: string, at: Point, align: 'left' | 'right', part: Point) => { const text = cue ?? (names ? name : null); if (text) label(text, at, align, past(!!cue), BODY, { part }); };
     const cue = (id: string) => frame.cues.some(c => c.id === id);
     if (typeof f !== 'string') {
       const half = (a: Point, c: Point) => Math.hypot(a.x - c.x, a.y - c.y) / 2 * 1.6;
@@ -129,9 +131,10 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
       line(p1, p2, hot.has('pelvis') ? ALERT : BODY, wide('pelvis'));
       line(f.hipMid, f.shoulderMid, hot.has('trunk') ? ALERT : BODY, wide('trunk'));
       const rightEnd = (a: Point, c: Point) => a.x > c.x ? a : c, sEnd = rightEnd(s1, s2), hEnd = rightEnd(p1, p2);
-      say(hot.has('shoulder') ? '兩肩不平' : undefined, '肩線', { x: sEnd.x + unit * 2, y: sEnd.y }, 'left');
-      say(cue('pelvis') ? '兩側髖不等高' : undefined, '髖關節連線', { x: hEnd.x + unit * 2, y: hEnd.y }, 'left');
-      say(cue('trunk') ? '上身側傾' : cue('shift') ? '骨盆偏一邊' : undefined, '身體中線', { x: f.shoulderMid.x + unit * 4, y: f.shoulderMid.y + unit * 7 }, 'left');
+      say(hot.has('shoulder') ? '兩肩不平' : undefined, '肩線', { x: sEnd.x + unit * 2, y: sEnd.y }, 'left', sEnd);
+      say(cue('pelvis') ? '兩側髖不等高' : undefined, '髖關節連線', { x: hEnd.x + unit * 2, y: hEnd.y }, 'left', hEnd);
+      const middle = { x: f.shoulderMid.x + (f.hipMid.x - f.shoulderMid.x) * 0.4, y: f.shoulderMid.y + (f.hipMid.y - f.shoulderMid.y) * 0.4 };
+      say(cue('trunk') ? '上身側傾' : cue('shift') ? '骨盆偏一邊' : undefined, '身體中線', { x: middle.x + unit * 4, y: middle.y }, 'left', middle);
       dot(f.shoulderMid, BODY); // left–right stand-in for 胸骨上緣 (height not verified; ~1–4 cm below sternum markers in mocap)
       dot(f.hipMid, BODY); // left–right stand-in for 恥骨聯合 (height not verified)
     }
@@ -154,7 +157,7 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
       if (t && k) {
         if (offLine) { kneeWedge(ctx, t, k, unit, ALERT); label(`${name}膝往內`, { x: Math[out > 0 ? 'max' : 'min'](t.x, k.x) + out * unit * 5, y: k.y }, align, 'alert'); }
         // One name is enough for the pair of toe lines.
-        if (names && out > 0) label('腳尖線', { x: t.x + unit * 3, y: t.y - unit * 10 }, 'left', 'name', REF);
+        if (names && (out > 0 || !clear[foot === 'left' ? 'right' : 'left'])) label('腳尖線', { x: t.x + out * unit * 3, y: t.y - unit * 10 }, align, 'name', REF, { part: { x: t.x, y: t.y - unit * 10 } });
       }
       if (t && k) line({ x: t.x, y: t.y }, { x: t.x, y: k.y - unit * 10 }, c, unit * (offLine ? 1.6 : 0.8), [unit * 2.5, unit * 2.5]);
       if (k) dot(k, hot.has(part) ? ALERT : '#fff', unit * 2);

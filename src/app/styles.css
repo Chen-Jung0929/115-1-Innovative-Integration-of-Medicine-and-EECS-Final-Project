@@ -380,6 +380,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 @keyframes pg-fade { 0%, 100% { opacity: 0; } 18%, 75% { opacity: .6; } }
 @keyframes pg-pulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
 .cue-circles { z-index: 2; }
+/* Words stay readable over the red circle. */
+.words-layer { z-index: 3; }
 @media (prefers-reduced-motion: reduce) {
   .start-cue, .start-tick, .pg-pulse { animation: none; }
   .pg-move { animation: none; opacity: .6; }

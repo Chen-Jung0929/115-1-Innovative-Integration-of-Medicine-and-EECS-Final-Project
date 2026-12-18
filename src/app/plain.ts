@@ -224,7 +224,7 @@ export const KNEE_TOE_ON_LINE = 0.1;
 export function kneeToeValue(v: ScalarValue | undefined): string {
   if (!v?.valid) return 'N/A';
   const r = Math.round(v.value * 100) / 100;
-  return r === 0 ? '0.00' : `${r > 0 ? '+' : ''}${r.toFixed(2)}`;
+  return r === 0 ? '0.00' : `${r > 0 ? '+' : '−'}${Math.abs(r).toFixed(2)}`;
 }
 /** Note under 膝對腳尖線: direction with a dead band, or the real reason it is missing. */
 export function kneeToeNote(v: ScalarValue | undefined, view: string | null | undefined, hasSample: boolean, notice?: TrackingNotice | null): string {

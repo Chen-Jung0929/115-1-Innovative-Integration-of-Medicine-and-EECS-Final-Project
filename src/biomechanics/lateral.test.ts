@@ -120,13 +120,13 @@ describe('side baseline through the MediaPipe ankle point (stand-in for the late
     const val = (value: number): ScalarValue => ({ valid: true, value, invalidReasons: [] });
     const plumb = (sh: number): SidePlumb => ({ ear: val(sh), shoulder: val(sh), hip: val(0) });
     const upright = measureLateral(side(), 100, 100);
-    expect(lateralCues(upright, 80, plumb(.5)).map(c => c.text)).toEqual(['肩膀比腳踝線前面很多（上身太往前）']);
+    expect(lateralCues(upright, 80, plumb(.5)).map(c => c.text)).toEqual(['肩膀比基準線前面很多（上身太往前）']);
     expect(lateralCues(upright, 10, plumb(.5))).toEqual([]); // standing: not judged
     expect(lateralCues(upright, 80, plumb(.3))).toEqual([]);
     const p = side(); p[11] = v(.8, .4);
     const both = lateralCues(measureLateral(p, 100, 100), 80, plumb(.6));
     expect(both.map(c => c.id)).toEqual(['trunk-forward', 'side-forward']); // separate ids so each keeps its own hold timer
-    expect(mergeSideCues(both).map(c => c.text)).toEqual(['上身前傾太多（肩膀也超過腳踝線很多）']);
+    expect(mergeSideCues(both).map(c => c.text)).toEqual(['上身前傾太多（肩膀也超過基準線很多）']);
     expect(mergeSideCues(both)[0]!.parts).toEqual(['side-trunk', 'side-plumb']);
   });
 });
@@ -153,7 +153,7 @@ describe('literature side checks (provisional, ADR-098)', () => {
     expect(mergeSideCues(lateralCues(lat(50, 30), 95)).map(c => c.id)).toEqual(['trunk-forward']);
     const plumb: SidePlumb = { ear: val(.6), shoulder: val(.6), hip: val(0) };
     const merged = mergeSideCues(lateralCues(lat(41, 30), 95, plumb));
-    expect(merged.map(c => c.text)).toEqual(['上身比小腿更往前倒（肩膀也超過腳踝線很多）']);
+    expect(merged.map(c => c.text)).toEqual(['上身比小腿更往前倒（肩膀也超過基準線很多）']);
     expect(merged[0]!.parts).toEqual(['side-trunk', 'side-plumb']);
   });
   it('hip lower than the knee = full depth (information only, never a prompt)', () => {

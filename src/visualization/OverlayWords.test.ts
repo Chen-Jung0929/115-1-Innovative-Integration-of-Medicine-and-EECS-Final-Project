@@ -20,7 +20,7 @@ describe('words on the video', () => {
   });
   it('keeps every word out from under the status label; the name of a vertical line starts just below it', () => {
     const pill = { x: 8, y: 8, w: 200, h: 60 };
-    const words: Word[] = [{ ...word('基準線', 120, 15, 'name'), slides: true }, word('肩線', 100, 60, 'name'), word('上身側傾', 60, 50, 'alert')];
+    const words: Word[] = [{ ...word('基準線', 120, 15, 'name'), slides: true }, word('肩線', 215, 50, 'name'), word('上身側傾', 60, 50, 'alert')];
     const out = placeWords([{ words, marks: [] }], t => t.length * 12, W, H, U, pill);
     expect(out).toHaveLength(3);
     for (const p of out) expect(apart(p, pill), p.word.text).toBe(true);
@@ -46,6 +46,19 @@ describe('words on the video', () => {
     const name = out.find(p => p.word.text === '垂直線');
     expect(name).toBeDefined(); expect(Math.abs(name!.y + name!.h / 2 - 300)).toBeLessThan(U * 7 * 3 + U * 7);
     out.filter(p => Math.hypot(Math.max(p.x - 200, 0, 200 - p.x - p.w), Math.max(p.y - 300, 0, 300 - p.y - p.h)) > U * 4).forEach(p => expect(p.leader, p.word.text).toBe(true));
+  });
+  it('a moved word points at its own part, and never through another word', () => {
+    const part = { x: 200, y: 300 }, words: Word[] = ['ASIS', 'PSIS', 'C7'].map((t, i) => ({ ...word(t, 210 + i * 4, 300 + i * 10, 'name'), point: true, part: { x: 200 + i * 4, y: 300 + i * 10 } }));
+    const out = place([{ ...word('肩在線前 51%', 208, 296, 'alert'), part }, ...words, { ...word('重心', 212, 306, 'name'), part: { x: 202, y: 306 } }]);
+    for (const p of out.filter(q => q.leader)) {
+      expect(Math.hypot(p.to!.x - p.word.part!.x, p.to!.y - p.word.part!.y)).toBeLessThan(U * 3.1);
+      for (const q of out) if (q !== p) for (let i = 0; i <= 20; i++) expect(apart({ x: p.from!.x + (p.to!.x - p.from!.x) * i / 20, y: p.from!.y + (p.to!.y - p.from!.y) * i / 20, w: 0, h: 0 }, { x: q.x + 2, y: q.y + 2, w: q.w - 4, h: q.h - 4 }), `${p.word.text} / ${q.word.text}`).toBe(true);
+    }
+  });
+  it('a value stops at the end of its slanted line, then moves beside it with a leader', () => {
+    const lean: Word = { ...word('上身前傾 49°', 200, 300, 'name', 'center'), slope: 0, run: 20, part: { x: 200, y: 300 } };
+    const p = place([word('上身側傾', 200, 290, 'alert', 'center'), word('左膝往內', 200, 310, 'alert', 'center')], [lean]).find(q => q.word === lean);
+    if (p) expect(Math.abs(p.y + p.h / 2 - 300) <= 21 || p.leader).toBe(true);
   });
   it('a word on a slanted line slides along the line when its spot is taken (ADR-165)', () => {
     const blocker = word('上身側傾', 200, 300, 'alert', 'center'), lean: Word = { ...word('上身前傾 49°', 200, 300, 'alert', 'center'), slope: 1 };

@@ -53,10 +53,10 @@ export function uploadPill({ view, frame, notice, checks, flexion }: { view: Vie
   if (frame.manual && frame.approximate) return { tone: 'warn', text: `⚠ ${NAMES[view]}・檢查方式不符`, detail: '請把「檢查方式」改成自動判斷' };
   const side = frame.view === 'side', deep = side && deepEnough(frame.lateral) && '蹲得夠深';
   // The shoulder check needs the standing line; the knee and trunk checks run without it.
-  const line = side && (frame.sideBaseline.state !== 'locked' ? '肩膀位置還沒判斷：要先站直約 1 秒' : frame.sideFootAway && '肩膀位置暫不判斷：請重新站直約 1 秒');
+  const line = side && (frame.sideBaseline.state !== 'locked' ? '肩膀位置還沒判斷' : frame.sideFootAway && '腳移動了，肩膀位置暫不判斷');
   if (frame.cues.length) return badPill(name, frame.cues, notice && TRACKING_TEXT[notice.cause].problem, deep, line);
   if (notice) return { tone: 'warn', text: `⚠ ${TRACKING_TEXT[notice.cause].problem}`, detail: TRACKING_TEXT[notice.cause].video };
-  if (!side && frame.baseline.state !== 'locked') return { tone: 'wait', text: name, detail: frame.relocking ? '請重新站直約 1 秒，暫不判斷' : '找不到站直的畫面，暫不判斷' };
+  if (!side && frame.baseline.state !== 'locked') return { tone: 'wait', text: name, detail: frame.relocking ? '這一段沒有站直約 1 秒，暫不判斷' : '找不到站直的畫面，暫不判斷' };
   if (!checksRan(frame)) return { tone: 'wait', text: name, detail: '有部位看不清楚，暫不判斷' };
   const detail = [name, deep, line].filter(Boolean).join('・');
   return { tone: 'ok', text: '✓ 姿勢沒有超出範圍', detail };
