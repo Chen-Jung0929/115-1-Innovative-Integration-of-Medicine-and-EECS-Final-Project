@@ -2,6 +2,7 @@ import type { Sample } from '../domain/analysis';
 import type { AnatomicalSide } from '../domain/measurement';
 import type { PelvisStudentModel } from '../biomechanics/pelvisStudent';
 import type { ViewKind } from '../biomechanics/lateral';
+import type { LiveLines } from '../motion/liveLines';
 import { drawSkeleton } from './Overlay';
 import { drawBodyReferences } from './BodyReferenceOverlay';
 import { canDrawPelvis, createPelvisViewHold, drawPelvis, pelvisPointsForFrame } from './PelvisOverlay';
@@ -11,16 +12,19 @@ export interface LiveOverlayFrame {
   shown?: ViewKind;
   sample: Sample;
   pelvisView: ViewKind | null;
+  /** Standing baseline and toe lines, when this frame has them. */
+  lines?: LiveLines;
 }
 
 /** One decision per measurement, shared by React and the faster recording loop.
  * A new segment always starts with its own camera view, even within the same file. */
 export function createLiveOverlayFrames(width: number, height: number) {
   const hold = createPelvisViewHold();
-  return (sample: Sample, shown?: ViewKind | null): LiveOverlayFrame => ({
+  return (sample: Sample, shown?: ViewKind | null, lines?: LiveLines | null): LiveOverlayFrame => ({
     sample,
     pelvisView: canDrawPelvis(sample, width, height) ? hold(sample, width, height, shown) : null,
     ...(shown ? { shown } : {}),
+    ...(lines ? { lines } : {}),
   });
 }
 
@@ -50,7 +54,7 @@ export function createRecordingLayer(width: number, height: number) {
       ctx.restore();
       if (style.referenceLines) {
         ctx.save();
-        drawBodyReferences(ctx, sample, width, height, frame.shown);
+        drawBodyReferences(ctx, sample, width, height, frame.shown, frame.lines);
         ctx.restore();
         // Mirror the live display only. The original and its annotated copy
         // share camera coordinates and the label text must read left to right.

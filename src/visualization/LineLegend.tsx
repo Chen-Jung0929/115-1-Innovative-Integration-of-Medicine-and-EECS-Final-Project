@@ -5,17 +5,18 @@ type Item = [text: string, color: string, dashed: boolean];
 
 /**
  * Colour key under the video: four meanings always in sight, each line's name one tap away.
- * `checks`: the squat check lines are drawn; `guides`: the Beta lines are drawn; `pelvis`: which estimated pelvis points.
+ * `checks`: the squat check lines are drawn; `standing`: only the baseline and toe lines of them (live page); `guides`: the Beta lines are drawn; `pelvis`: which estimated pelvis points.
  */
-export function LineLegend({ view, checks = true, guides = false, live = false, oldBaseline = false, pelvis, names = false, onNames }: {
-  view: ViewKind | null | undefined; checks?: boolean; guides?: boolean; live?: boolean; oldBaseline?: boolean; pelvis?: 'side' | 'frontal' | undefined;
+export function LineLegend({ view, checks = true, standing = false, guides = false, live = false, oldBaseline = false, pelvis, names = false, onNames }: {
+  view: ViewKind | null | undefined; checks?: boolean; standing?: boolean; guides?: boolean; live?: boolean; oldBaseline?: boolean; pelvis?: 'side' | 'frontal' | undefined;
   /** Line names written on the picture, and the switch for it (left out where the overlay cannot show them). */ names?: boolean; onNames?: (on: boolean) => void;
 }) {
   const side = view === 'side', items: Item[] = [];
   if (side) items.push([checks ? '上身（髖到肩）和小腿' : '上身（髖到肩）', BODY, false]);
   else items.push(['肩線、髖關節連線、身體中線', BODY, false]);
+  if (checks || standing) items.push(side ? ['基準線：站直時過腳踝的垂直線', REF, false] : ['基準線：站直時的身體中線', REF, false]);
+  if (standing && !checks) items.push(['腳尖線：看膝蓋的位置', REF, true]);
   if (checks) {
-    items.push(side ? ['基準線：站直時過腳踝的垂直線', REF, false] : ['基準線：站直時的身體中線', REF, false]);
     if (oldBaseline) items.push(['淡色基準線：腳已移動，暫不判斷', REF_OLD, true]);
     items.push(['腳尖線：看膝蓋的位置', REF, true], side ? ['過髖的垂直線：看上身前傾', REF, true] : ['站直時的肩線和髖線：看有沒有歪', REF, true]);
   }
@@ -25,7 +26,7 @@ export function LineLegend({ view, checks = true, guides = false, live = false, 
     items.push([side ? '十字準星（中間實心）：身體重心的大概位置，實際通常再後面一點' : '十字準星（中間實心）：身體重心', EST, true]);
   }
   if (pelvis) items.push([pelvis === 'side' ? 'C7、PSIS、ASIS：團隊模型估計的標記點，看骨盆前後；手舉高擋住後頸時不顯示 C7' : '兩側 ASIS：團隊模型估計的標記點，看骨盆左右高低', EST, true]);
-  const key: [string, string][] = [['身體', BODY], ...(checks || guides ? [['參考線', REF] as [string, string]] : []), ...(guides || pelvis ? [['估計位置', EST] as [string, string]] : []), ...(checks ? [['要注意', ALERT] as [string, string]] : [])];
+  const key: [string, string][] = [['身體', BODY], ...(checks || standing || guides ? [['參考線', REF] as [string, string]] : []), ...(guides || pelvis ? [['估計位置', EST] as [string, string]] : []), ...(checks ? [['要注意', ALERT] as [string, string]] : [])];
   return <div className="line-legend-row"><details className="line-legend">
     <summary aria-label="標線說明"><span className="line-key">{key.map(([t, c]) => <span key={t}><i style={{ background: c }} />{t}</span>)}</span></summary>
     <ul>{items.map(([t, c, dashed]) => <li key={t}><span className="swatch"><i style={{ borderTopColor: c, borderTopStyle: dashed ? 'dashed' : 'solid' }} /></span>{t}</li>)}</ul>

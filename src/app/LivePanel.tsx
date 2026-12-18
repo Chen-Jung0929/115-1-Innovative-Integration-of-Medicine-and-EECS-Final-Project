@@ -46,6 +46,7 @@ import { defaultChartMetric } from '../motion/primaryAngle';
 import { LIVE_TIP_IDS, ShootingTips } from './shootingTips';
 import { FullPreload, PreparationHelp } from './FullPreload';
 import { classifyView, shoulderYawDeg, viewRatio, type ViewKind } from '../biomechanics/lateral';
+import { createLiveLines } from '../motion/liveLines';
 import { createLiveView } from '../motion/liveView';
 import { createViewHold, livePill, StatusPill } from '../visualization/StatusPill';
 import { clampBody, createLiveBaseline, createPelvicTracker, nearKneeFlexion, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
@@ -207,6 +208,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const gate = useRef<ReturnType<typeof createReadyGate> | null>(null);
   const liveAngles = useRef<ReturnType<typeof createLiveAngles> | null>(null);
+  // ADR-173: standing baseline and toe lines, squats only, kept from the wait before the start.
+  const liveLines = useRef<ReturnType<typeof createLiveLines> | null>(null);
   // ADR-171: weights for this camera run's pose model. Squats only, as on the upload page; a failed load leaves the 3D estimate.
   const angleWeights = useRef<AngleStudentModel | null>(null);
   const newLiveAngles = (width: number, height: number) => createLiveAngles(width, height, () => squatRef.current ? angleWeights.current : null);
@@ -399,7 +402,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
 
   /** Wait hands-free for one still, full-body person before the next segment starts. */
   function enterWaiting() {
-    gate.current?.reset(); liveAngles.current = null; setReady(null); setFrame(undefined); setRecent([]);
+    gate.current?.reset(); liveAngles.current = null; liveLines.current = null; setReady(null); setFrame(undefined); setRecent([]);
     setLivePelvic(null); setReconnected(false); setHint(null); hintHold.current.reset(); startTimer.current.reset(); setCues([]);
   }
 
@@ -469,7 +472,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     setCameraView(shownView.current); if (shownView.current) obliqueView.current = shownView.current === 'oblique';
     lastSampleMs.current = t;
     let current = a;
+    const lines = liveLines.current ??= createLiveLines(c.width, c.height, angleModelVariant(runInfo.current!.model) !== 'heavy');
     if (!current) {
+      lines(t, person, shownView.current);
       const r = gate.current?.observe(candidates, t) ?? null;
       liveAngles.current ??= newLiveAngles(c.width, c.height);
       liveAngles.current.warmUp(person, t, !!r && r.heldMs > 0);
@@ -504,7 +509,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     perf.current?.sample(next.sampleIndex, inferenceMs, performance.now() - (meta.captureTime ?? meta.presentationTime), basis);
     if (next.sampleIndex % LIVE_SAMPLING_HZ === 0) setLivePerf(perf.current?.summary() ?? null);
     next.liveAngles = (liveAngles.current ??= newLiveAngles(c.width, c.height)).read(next, t, shownView.current);
-    latest.current = overlayFrames.current!(next, shownView.current);
+    const standing = lines(t, next.tracking.accepted ? next.landmarks : null, shownView.current);
+    latest.current = overlayFrames.current!(next, shownView.current, squatRef.current ? standing : null);
     setFrame(latest.current); setLiveNotice(held);
     setCues(squatRef.current ? cueShow.current(next.sourceTimeMs, liveChecks.current?.(next, shownView.current) ?? []) : []);
     const pw = pelvicRef.current.weights;
@@ -767,7 +773,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {record && <label className="switch"><input type="checkbox" role="switch" checked={recordSkeleton} disabled={state !== 'off'} onChange={e => setRecordSkeleton(e.target.checked)} /><span>同時錄含骨架影片（較耗電腦效能）</span></label>}
         <label className="switch"><input type="checkbox" role="switch" checked={beep} onChange={e => { setBeep(e.target.checked); if (e.target.checked) primeBeep(); }} /><span>開始時提示音</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={mirrored} disabled={state !== 'off'} onChange={e => setMirrored(e.target.checked)} /><span>畫面像照鏡子</span></label>
-        <label className="switch"><input type="checkbox" role="switch" checked={squatCues} onChange={e => setSquatCues(e.target.checked)} /><span>深蹲提示（紅圈）</span></label>
+        <label className="switch"><input type="checkbox" role="switch" checked={squatCues} onChange={e => setSquatCues(e.target.checked)} /><span>深蹲提示（紅圈、基準線、腳尖線）</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={referenceLines} onChange={e => setReferenceLines(e.target.checked)} /><span>參考線</span></label>
         {referenceLines && <label className="switch"><input type="checkbox" role="switch" checked={moreGuides} onChange={e => setMoreGuides(e.target.checked)} /><span>深蹲參考線 Beta（不錄進影片）</span></label>}
         {sensor === 'off' && TILT_SENSOR_LIKELY && <button className="secondary" onClick={() => void enableSensor()}>讀取手機俯角</button>}
@@ -798,7 +804,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           style={{ '--source-ratio': size.width / size.height } as CSSProperties} hidden={state === 'off'}>
           <video ref={video} playsInline muted aria-label="即時鏡頭畫面" />
           {!frameStalled && <Overlay sample={sample} width={size.width} height={size.height} side={side} muted={showReferenceLines} />}
-          {showReferenceLines && <BodyReferenceOverlay sample={sample} shown={cameraView} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} />}
+          {showReferenceLines && <BodyReferenceOverlay sample={sample} shown={cameraView} lines={squatCues ? frame?.lines : null} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} />}
           {guideFrame && <GuideOverlay sample={sample} frame={guideFrame} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} held={guideHeld} />}
           {live && !frameStalled && measuring && !(startCue > 0 && startGood && !liveNotice && pill?.tone === 'wait') && <StatusPill pill={pill} />}
           {live && !frameStalled && measuring && pill?.tone === 'bad' && sample && <CueCircles cues={cues} landmarks={sample.landmarks} width={size.width} height={size.height} />}
@@ -814,7 +820,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {live && referenceLines && !markers.model && !markers.failed && <p role="status" className="small muted">載入團隊標線…</p>}
         {showReferenceLines && markers.model && sample?.tracking.accepted && !pelvisDrawing &&
           <p className="small muted">這一格無法估計骨盆標線</p>}
-        {showReferenceLines && <LineLegend view={sample && referenceView(sample.landmarks, size.width, size.height, cameraView)} checks={false} guides={!!guideFrame && guideFrame.view !== 'oblique'} live pelvis={pelvisDrawing?.kind} names={lineNames} onNames={setLineNames} />}
+        {showReferenceLines && <LineLegend view={sample && referenceView(sample.landmarks, size.width, size.height, cameraView)} checks={false} standing={squatCues && cameraView !== 'oblique'} guides={!!guideFrame && guideFrame.view !== 'oblique'} live pelvis={pelvisDrawing?.kind} names={lineNames} onNames={setLineNames} />}
         {live && measuring && livePerf && <PerformanceDetails perf={livePerf} />}
       </div><div className="readout" data-sample-index={sample?.sampleIndex} data-source-time-ms={sample?.sourceTimeMs}>
         <div className="group"><h3 className="group-title">{liveAnglesTitle(sample?.liveAngles)}</h3>

@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { sourcePoint, type Point } from '../biomechanics/knee';
 import { classifyView, LATERAL_INDICES, LATERAL_POLICY, nearSide, type ViewKind } from '../biomechanics/lateral';
-import { BODY, overlayUnit } from './overlayStyle';
+import type { LiveLines } from '../motion/liveLines';
+import { BODY, REF, REF_OLD, overlayUnit } from './overlayStyle';
 import type { Word, WordBoard } from './OverlayWords';
 import type { Landmark, Sample } from '../domain/analysis';
 
@@ -40,7 +41,7 @@ export function lyingDown(landmarks: readonly Landmark[], width: number, height:
 }
 
 /** Current-frame geometry for viewing any movement, independent of standing calibration and squat cues. Returns the names of the lines it drew. */
-export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample | undefined, width: number, height: number, shown?: ViewKind | null): Word[] {
+export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample | undefined, width: number, height: number, shown?: ViewKind | null, lines?: LiveLines | null): Word[] {
   const words: Word[] = [];
   if (!sample?.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return words;
   const view = referenceView(sample.landmarks, width, height, shown);
@@ -58,6 +59,24 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
     ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = unit * 2; ctx.stroke();
     ctx.strokeStyle = color; ctx.lineWidth = unit; ctx.stroke();
   };
+  // Standing baseline and toe lines (live page), under the body lines. A lying body has no standing line.
+  if (lines && !lyingDown(sample.landmarks, width, height)) {
+    const vertical = (x: number, from: number, to: number, color: string, w: number, dash: number[] = []) => {
+      ctx.setLineDash(dash); ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x, from); ctx.lineTo(x, to);
+      ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = w + gap * 1.2; ctx.stroke();
+      ctx.strokeStyle = color; ctx.lineWidth = w; ctx.stroke(); ctx.setLineDash([]);
+    };
+    const b = lines.baseline;
+    if (b) {
+      vertical(b.x, 0, Math.min(height, b.footY + gap * (view === 'side' ? 8 : 4)), b.old ? REF_OLD : REF, gap * 1.1, b.old ? [gap * 3, gap * 2.5] : []);
+      if (!b.old) words.push({ text: '基準線', at: { x: b.x + gap * 2, y: gap * 6 }, align: 'left', level: 'name', color: REF, slides: true });
+    }
+    for (const t of lines.toes) vertical(t.x, t.y, t.kneeY - gap * (view === 'side' ? 14 : 10), REF, gap * 0.9, [gap * 2.5, gap * 2.2]);
+    // One name is enough for the pair of toe lines.
+    const t = lines.toes.find(q => q.out > 0) ?? lines.toes[0];
+    if (t) words.push({ text: '腳尖線', at: { x: t.x + t.out * gap * 4, y: t.y - gap * 10 }, part: { x: t.x, y: t.y - gap * 10 }, align: t.out > 0 ? 'left' : 'right', level: 'name', color: REF });
+  }
   if (view === 'side') {
     const [shoulder, hip, , , heel, toe] = LATERAL_INDICES[nearSide(sample.landmarks)];
     const s = point(shoulder), h = point(hip);
@@ -85,16 +104,16 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
   return words;
 }
 
-export function BodyReferenceOverlay({ sample, shown, width, height, board, mirrored = false, names = false }: { sample: Sample | undefined; /** Live page: the view on the label. */ shown?: ViewKind | null; width: number; height: number; board: WordBoard; mirrored?: boolean; /** Also write what each line is called. */ names?: boolean }) {
+export function BodyReferenceOverlay({ sample, shown, lines, width, height, board, mirrored = false, names = false }: { sample: Sample | undefined; /** Live page: the view on the label. */ shown?: ViewKind | null; /** Live page: standing baseline and toe lines. */ lines?: LiveLines | null | undefined; width: number; height: number; board: WordBoard; mirrored?: boolean; /** Also write what each line is called. */ names?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
-    const words = drawBodyReferences(ctx, sample, width, height, shown);
+    const words = drawBodyReferences(ctx, sample, width, height, shown, lines);
     // CSS mirrors the lines; the words sit on their own layer, so only their places are flipped.
-    board.set('body', { marks: [], words: !names ? [] : !mirrored ? words : words.map(w => ({ ...w, at: { x: width - w.at.x, y: w.at.y }, part: { x: width - w.part!.x, y: w.part!.y }, ...(w.ends && { ends: w.ends.map(p => ({ x: width - p.x, y: p.y })) }), ...(w.slope === undefined ? {} : { slope: -w.slope }), align: w.align === 'left' ? 'right' : 'left' })) });
+    board.set('body', { marks: [], words: !names ? [] : !mirrored ? words : words.map(w => ({ ...w, at: { x: width - w.at.x, y: w.at.y }, ...(w.part && { part: { x: width - w.part.x, y: w.part.y } }), ...(w.ends && { ends: w.ends.map(p => ({ x: width - p.x, y: p.y })) }), ...(w.slope === undefined ? {} : { slope: -w.slope }), align: w.align === 'left' ? 'right' : 'left' })) });
     return () => { board.delete('body'); };
-  }, [sample, shown, width, height, board, mirrored, names]);
-  return <canvas ref={ref} width={width} height={height} className="reference-layer body-reference-layer" aria-label="肩線、髖關節連線與軀幹參考線" />;
+  }, [sample, shown, lines, width, height, board, mirrored, names]);
+  return <canvas ref={ref} width={width} height={height} className="reference-layer body-reference-layer" aria-label="肩線、髖關節連線、軀幹、基準線與腳尖線" />;
 }

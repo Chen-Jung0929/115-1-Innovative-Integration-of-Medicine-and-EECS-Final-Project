@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import type { Landmark } from '../domain/analysis';
+import { drawBodyReferences } from '../visualization/BodyReferenceOverlay';
+import { makeSample } from '../test/fixtures';
+import { createLiveLines } from './liveLines';
+
+const W = 1000, H = 1000;
+const pose = (points: Record<number, [number, number]>, visibility = 1): Landmark[] => Array.from({ length: 33 }, (_, i) => ({ x: points[i]?.[0] ?? 0.5, y: points[i]?.[1] ?? 0.2, visibility }));
+/** Front view, the person's left on the right of the picture; `down` lowers the trunk, `step` moves the feet. */
+const front = (down = 0, step = 0) => pose({ 11: [.6, .3 + down], 12: [.4, .3 + down], 23: [.56, .55 + down], 24: [.44, .55 + down],
+  25: [.56 + step, .72], 26: [.44 + step, .72], 27: [.56 + step, .88], 28: [.44 + step, .88], 29: [.56 + step, .9], 30: [.44 + step, .9], 31: [.58 + step, .92], 32: [.42 + step, .92] });
+/** Side view facing right; both sides overlap. `drift` pulls the toe back, as the model does low in a squat. */
+const side = (bend = 0, drift = 0) => { const p: Record<number, [number, number]> = {}; for (const o of [0, 1]) { p[11 + o] = [.5 + bend, .3 + bend]; p[23 + o] = [.5 - bend, .55 + bend]; p[25 + o] = [.5 + bend, .72]; p[27 + o] = [.5, .88]; p[29 + o] = [.47, .9]; p[31 + o] = [.56 - drift, .92]; } return pose(p); };
+const run = (step: ReturnType<typeof createLiveLines>, from: number, to: number, p: Landmark[] | null, view: 'frontal' | 'side' | 'oblique') => { let r = null as ReturnType<typeof step>; for (let t = from; t <= to; t += 100) r = step(t, p, view); return r; };
+
+describe('standing lines of the live picture', () => {
+  it('front: the baseline locks after standing still, stays while squatting, and fades then goes when the feet move', () => {
+    const step = createLiveLines(W, H);
+    expect(run(step, 0, 300, front(), 'frontal')!.baseline).toBeNull();
+    const locked = run(step, 400, 1200, front(), 'frontal')!;
+    expect(locked.baseline!.x).toBeCloseTo(500); expect(locked.baseline!.old).toBe(false);
+    expect(locked.toes.map(t => [Math.round(t.x), t.out])).toEqual([[580, 1], [420, -1]]);
+    expect(run(step, 1300, 3000, front(.1), 'frontal')!.baseline!.x).toBeCloseTo(500);
+    expect(run(step, 3100, 3300, front(0, .2), 'frontal')!.baseline!.old).toBe(true);
+    expect(run(step, 3400, 3800, front(0, .2), 'frontal')!.baseline).toBeNull();
+  });
+  it('side: through the ankle; the toe line stays on the standing toe when the point slips', () => {
+    const step = createLiveLines(W, H), a = run(step, 0, 1500, side(), 'side')!;
+    expect(a.baseline!.x).toBeCloseTo(500); expect(a.toes).toHaveLength(1); expect(a.toes[0]!.out).toBe(1);
+    expect(run(step, 1600, 2500, side(.1, .04), 'side')!.toes[0]!.x).toBeCloseTo(560);
+    // The larger pose model keeps its raw toe, as on the upload page.
+    const raw = createLiveLines(W, H, false); run(raw, 0, 1500, side(), 'side');
+    expect(run(raw, 1600, 2500, side(.1, .04), 'side')!.toes[0]!.x).toBeCloseTo(520);
+  });
+  it('oblique or no person: no lines; a hidden foot has no toe line', () => {
+    const step = createLiveLines(W, H);
+    expect(run(step, 0, 1500, front(), 'oblique')).toBeNull();
+    expect(step(1600, null, 'frontal')).toBeNull();
+    const hidden = front().map((p, i) => i === 31 ? { ...p, visibility: .6 } : p);
+    expect(step(1700, hidden, 'frontal')!.toes.map(t => Math.round(t.x))).toEqual([420]);
+  });
+  it('draws what it names, and nothing extra without the lines', () => {
+    const ink = new Proxy({}, { get: () => () => undefined, set: () => true }) as CanvasRenderingContext2D;
+    const step = createLiveLines(W, H), p = front(), lines = run(step, 0, 1500, p, 'frontal'), sample = makeSample({ landmarks: p });
+    const names = (l: typeof lines) => drawBodyReferences(ink, sample, W, H, 'frontal', l).map(w => w.text);
+    expect(names(lines)).toEqual(['基準線', '腳尖線', '肩線', '髖關節連線', '身體中線']);
+    expect(names(null)).toEqual(['肩線', '髖關節連線', '身體中線']);
+    expect(names({ ...lines!, baseline: { ...lines!.baseline!, old: true } })).not.toContain('基準線');
+  });
+});
