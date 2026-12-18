@@ -24,7 +24,7 @@ import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { GuideOverlay, liveGuideFrame, useHeldGuides } from '../visualization/GuideOverlay';
 import { LineLegend } from '../visualization/LineLegend';
 import { PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOverlay';
-import { CueCircles } from '../visualization/CueCircles';
+import { CueLines } from '../visualization/CueLines';
 import { angleModelVariant, loadAngleStudent } from './studentAsset';
 import { SOURCE_SUFFIX } from './flexionDisplay';
 import type { AngleStudentModel } from '../biomechanics/angleStudent';
@@ -778,7 +778,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {record && <label className="switch"><input type="checkbox" role="switch" checked={recordSkeleton} disabled={state !== 'off'} onChange={e => setRecordSkeleton(e.target.checked)} /><span>同時錄含骨架影片（較耗電腦效能）</span></label>}
         <label className="switch"><input type="checkbox" role="switch" checked={beep} onChange={e => { setBeep(e.target.checked); if (e.target.checked) primeBeep(); }} /><span>開始時提示音</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={mirrored} disabled={state !== 'off'} onChange={e => setMirrored(e.target.checked)} /><span>畫面像照鏡子</span></label>
-        <label className="switch"><input type="checkbox" role="switch" checked={squatCues} onChange={e => setSquatCues(e.target.checked)} /><span>深蹲提示（紅圈）</span></label>
+        <label className="switch"><input type="checkbox" role="switch" checked={squatCues} onChange={e => setSquatCues(e.target.checked)} /><span>深蹲提示（紅線）</span></label>
         <label className="switch"><input type="checkbox" role="switch" checked={referenceLines} onChange={e => setReferenceLines(e.target.checked)} /><span>顯示標線</span></label>
         {referenceLines && <label className="switch"><input type="checkbox" role="switch" checked={moreGuides} onChange={e => setMoreGuides(e.target.checked)} /><span>更多參考線 Beta（不錄進影片）</span></label>}
         {sensor === 'off' && TILT_SENSOR_LIKELY && <button className="secondary" onClick={() => void enableSensor()}>讀取手機俯角</button>}
@@ -808,10 +808,10 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         <div className={mirrored ? 'video-stage mirrored' : 'video-stage'}
           style={{ '--source-ratio': size.width / size.height } as CSSProperties} hidden={state === 'off'}>
           <video ref={video} playsInline muted aria-label="即時鏡頭畫面" />
-          {live && !frameStalled && measuring && pill?.tone === 'bad' && sample && <CueCircles cues={cues} landmarks={sample.landmarks} width={size.width} height={size.height} />}
           {!frameStalled && <Overlay sample={sample} width={size.width} height={size.height} side={side} muted={showReferenceLines} />}
           {showReferenceLines && <BodyReferenceOverlay sample={sample} shown={cameraView} lines={frame?.lines} references={blueLines} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} />}
           {guideFrame && <GuideOverlay sample={sample} frame={guideFrame} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} held={guideHeld} />}
+          {live && !frameStalled && measuring && pill?.tone === 'bad' && sample && <CueLines cues={cues} landmarks={sample.landmarks} width={size.width} height={size.height} />}
           {live && !frameStalled && measuring && !(startCue > 0 && startGood && !liveNotice && pill?.tone === 'wait') && <StatusPill pill={pill} />}
           {live && !frameStalled && !measuring && hint && <PositionGuide hint={hint} held={(ready?.heldMs ?? 0) / READY_POLICY.holdMs} width={size.width} height={size.height} mirrored={mirrored} />}
           {live && measuring && startCue > 0 && <StartCue key={startCue} squat={squatCues} good={startGood} width={size.width} height={size.height} onDone={() => setStartCue(0)} />}

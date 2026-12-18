@@ -446,7 +446,7 @@ for (const { activity, label, pose } of [
       await expect(posture).toHaveCount(0);
       await expect(lines).toHaveCount(0);
       await expect(stage.locator('.frontal-layer')).toHaveCount(0);
-      await expect(page.locator('.cue-circles')).toHaveCount(0);
+      await expect(page.locator('.cue-lines')).toHaveCount(0);
       // The colour key names the body lines, so it stays while they are drawn (ADR-172).
       await expect(page.locator('.line-legend')).toBeVisible();
       await expect(chart.locator('option')).toHaveText(['膝彎曲', '膝彎曲（3D 估計）']);

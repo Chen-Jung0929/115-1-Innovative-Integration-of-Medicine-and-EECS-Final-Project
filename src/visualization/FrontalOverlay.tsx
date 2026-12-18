@@ -15,8 +15,8 @@ const OLD_LABEL = '舊基準線，腳已移動', WHOLE_VIDEO_AWAY = '腳不在�
 
 /**
  * Draws the handout p.5 landmarks, the locked heel-midpoint baseline and the frontal check lines on
- * top of the video. The body lines stay white and the reference lines blue (ADR-177): the red ring behind them and the red words say what
- * is off. Drawing only: every number comes from motion/frontalTimeline.ts.
+ * top of the video. The body lines stay white and the reference lines blue: CueLines draws the part that is off
+ * in red over them (ADR-177). Drawing only: every number comes from motion/frontalTimeline.ts.
  */
 export function FrontalOverlay({ sample, frame, width, height, board, names = false }: { sample: Sample | undefined; frame: FrontalFrame | undefined; width: number; height: number; board: WordBoard; /** Also write what is fine: every line's name and value. Off: only what is past a limit, or needs the person to act. */ names?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);

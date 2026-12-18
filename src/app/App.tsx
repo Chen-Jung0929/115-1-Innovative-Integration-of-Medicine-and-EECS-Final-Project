@@ -36,7 +36,7 @@ import { sessionModelFlexion } from '../motion/modelAngles';
 import { calibrationNote, liftSession, nearLegLength, poseAt, sessionFlexion } from '../motion/world3d';
 import { MANUAL_PITCH_RANGE, manualPitch, pitchLabel } from '../motion/devicePitch';
 import { Skeleton3D } from '../visualization/Skeleton3D';
-import { CueCircles } from '../visualization/CueCircles';
+import { CueLines } from '../visualization/CueLines';
 import { StatusPill, uploadPill } from '../visualization/StatusPill';
 import { clinicalFlexionDetail, kneeToeNote, kneeToeValue, plainReason, qcStatus, reviewTimeText, showAngle, showDegrees, SIGNED_FLEXION_HELP, SIGNED_KNEE_HELP, trackingNotices, UNSIGNED_FLEXION_HELP } from './plain';
 import { sampleWithFootHold } from '../motion/footHold';
@@ -509,12 +509,12 @@ export function App() {
                 setSeeking(false);
               }}
               onError={() => { if (info) { setError(`影片播放解碼失敗：${DECODE_HELP}`); setSession(null); } }} />
-            {session && !selecting && pill?.tone === 'bad' && cue.frame && drawnFeet && <CueCircles cues={cue.frame.cues} landmarks={drawnFeet.landmarks} width={sourceWidth} height={sourceHeight} />}
             <Overlay sample={drawnFeet} width={sourceWidth} height={sourceHeight} side={side} diagnostic={workspace?.diagnostic ?? false} muted={showReferenceLines} />
             {/* Beta guides sit under the check lines, so no guide line crosses a value on the picture. */}
             {showReferenceLines && useSquatOverlay && moreGuides && <GuideOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} held={sample && guideHold?.get(sample.sampleIndex)} />}
             {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
             {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
+            {session && !selecting && pill?.tone === 'bad' && cue.frame && drawnFeet && <CueLines cues={cue.frame.cues} landmarks={drawnFeet.landmarks} width={sourceWidth} height={sourceHeight} />}
             {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
             {showReferenceLines && <OverlayWords board={wordBoard} width={sourceWidth} height={sourceHeight} />}
             {session && !selecting && <StatusPill pill={pill} />}

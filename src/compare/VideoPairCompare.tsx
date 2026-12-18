@@ -21,7 +21,7 @@ import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
 import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
 import { LineLegend } from '../visualization/LineLegend';
-import { CueCircles } from '../visualization/CueCircles';
+import { CueLines } from '../visualization/CueLines';
 import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame, pelvisViewForClip } from '../visualization/PelvisOverlay';
 import { StatusPill, uploadPill, type Pill } from '../visualization/StatusPill';
 import { trunkLeanFlagged } from '../motion/frontalCues';
@@ -543,11 +543,11 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
             {!clip && <button className="record-source" type="button" onClick={() => onRecord(role)}>
               錄製{label[role]}
             </button>}
-            {session && drawn && posture && pills[role]?.tone === 'bad' && <CueCircles cues={posture.cues} landmarks={(sampleWithFootHold(drawn, posture.footHold) ?? drawn).landmarks} width={width} height={height}/>}
             {session && frame && <Overlay sample={sampleWithFootHold(frame.drawn ?? frame.sample, posture?.footHold)} width={width} height={height} side="both" muted={showLines} />}
             {session && frame && showLines && <FrontalOverlay sample={sampleWithFootHold(frame.drawn ?? frame.sample, posture?.footHold)} frame={posture} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
             {/* Oblique: no posture checks, so only the body lines, like the live and upload pages. */}
             {session && frame && showLines && !linesDrawn(posture) && <BodyReferenceOverlay sample={frame.drawn ?? frame.sample} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
+            {session && drawn && posture && pills[role]?.tone === 'bad' && <CueLines cues={posture.cues} landmarks={(sampleWithFootHold(drawn, posture.footHold) ?? drawn).landmarks} width={width} height={height}/>}
             {session && showLines && pelvis[role] && <PelvisOverlay sample={sampleWithFootHold(pelvis[role].sample, posture?.footHold) ?? pelvis[role].sample} points={pelvis[role].points} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
             {session && frame && showLines && <OverlayWords board={wordBoards[role]} width={width} height={height}/>}
             {session && <StatusPill pill={pills[role]}/>}

@@ -134,7 +134,7 @@ aside, .banner { display: block; border-radius: var(--radius-sm); padding: 12px 
 .video-stage video { display: block; width: auto; height: auto; max-width: 100%; max-height: var(--stage-max-height); }
 .workspace.preview-only { grid-template-columns: minmax(0, 1fr); }
 .stage-col, .readout, .metric-value { min-width: 0; }
-.overlay, .cue-circles, .frontal-layer, .guide-layer, .words-layer, .reference-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.overlay, .cue-lines, .frontal-layer, .guide-layer, .words-layer, .reference-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .speed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 0; }
 .small-seg button { min-height: 30px; padding: 4px 14px; font-size: .85rem; }
 .scrub { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; margin: 12px 0 0; font-size: .9rem; }
@@ -244,7 +244,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .frontal-note { font-size: .92rem; }
 
 /* Live camera */
-.video-stage.mirrored video, .video-stage.mirrored .overlay, .video-stage.mirrored .cue-circles, .video-stage.mirrored .body-reference-layer { transform: scaleX(-1); }
+.video-stage.mirrored video, .video-stage.mirrored .overlay, .video-stage.mirrored .cue-lines, .video-stage.mirrored .body-reference-layer { transform: scaleX(-1); }
 .live-options { display: flex; gap: 10px 24px; flex-wrap: wrap; align-items: center; }
 .live-options label { margin: 0; }
 .live-status { display: flex; align-items: center; justify-content: space-between; gap: 14px; font-weight: 600; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--ok-soft); color: var(--ok); margin: 0 0 12px; }
@@ -383,7 +383,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 @keyframes pg-move { from { transform: var(--from); } to { transform: var(--to); } }
 @keyframes pg-fade { 0%, 100% { opacity: 0; } 18%, 75% { opacity: .6; } }
 @keyframes pg-pulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
-/* Words stay readable over the red circle. */
+/* Words stay readable over the red lines. */
 .words-layer { z-index: 3; }
 @media (prefers-reduced-motion: reduce) {
   .start-cue, .start-tick, .pg-pulse { animation: none; }

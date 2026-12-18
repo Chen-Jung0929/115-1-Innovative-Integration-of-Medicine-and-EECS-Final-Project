@@ -30,7 +30,7 @@ export function LineLegend({ view, checks = true, standing = false, guides = fal
   return <div className="line-legend-row"><details className="line-legend">
     <summary aria-label="標線說明"><span className="line-key">{key.map(([t, c]) => <span key={t}><i style={{ background: c }} />{t}</span>)}</span></summary>
     <ul>{items.map(([t, c, dashed]) => <li key={t}><span className="swatch"><i style={{ borderTopColor: c, borderTopStyle: dashed ? 'dashed' : 'solid' }} /></span>{t}</li>)}</ul>
-    <p>字的顏色和它說的線相同。{checks ? '紅圈：先看這裡；紅底白字：超過門檻；' : alerts && '紅圈和左上角的紅色標籤：要注意的地方；'}有框的字：值得留意的觀察或狀態；沒有框的字：線的名稱或正常數值。</p>
+    <p>字的顏色和它說的線相同。{checks ? '骨架變紅的地方和紅底白字：超過門檻；' : alerts && '骨架變紅的地方和左上角的紅色標籤：要注意的地方；'}有框的字：值得留意的觀察或狀態；沒有框的字：線的名稱或正常數值。</p>
     {side && (checks || standing) && <p>「%」是和小腿長度相比。</p>}
     {onNames && <p>{checks && '平常只寫偏掉的地方。'}打開「顯示全部文字」會寫出每條線的名稱和數值。</p>}
   </details>
