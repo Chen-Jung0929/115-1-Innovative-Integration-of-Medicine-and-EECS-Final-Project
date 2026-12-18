@@ -57,6 +57,10 @@ describe('standing lines of the live picture', () => {
     expect(words(false)).toEqual(['上身前傾 38°', '小腿']);
     const j = { valid: true, state: 'TRACKED', reasons: [] }, lost = { ...sample, tracking: { ...sample.tracking, accepted: true, joints: { left: { ...j, valid: false, state: 'RECOVERING' }, right: { ...j, valid: false, state: 'RECOVERING' } } } } as unknown as typeof sample;
     expect(drawBodyReferences(ink, lost, W, H, 'side', lines).map(w => w.text)).toEqual(['基準線', '腳尖線', '垂直線', '上身前傾 38°', '小腿']);
+    // Leaning more than 45° while squatting keeps every line; a body lying down has none.
+    const reach = (dx: number) => ({ ...sample, landmarks: p.map((q, i) => i <= 16 ? { ...q, x: q.x + dx } : q) });
+    expect(drawBodyReferences(ink, reach(.25), W, H, 'side', lines).map(w => w.text)).toEqual(expect.arrayContaining(['基準線', '小腿']));
+    expect(drawBodyReferences(ink, { ...sample, landmarks: p.map(q => ({ ...q, x: q.y, y: q.x })) }, W, H, 'side', lines).map(w => w.text)).not.toContain('基準線');
     // The feet have just moved: nothing is compared with the old line.
     const moved = p.map(q => ({ ...q, x: q.x + .3 }));
     expect(step(2100, moved, 'side')!.side!.shoulderAhead).toBeNull();

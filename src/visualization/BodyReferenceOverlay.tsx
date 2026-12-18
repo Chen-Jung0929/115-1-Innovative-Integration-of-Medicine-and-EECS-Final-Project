@@ -27,7 +27,7 @@ export function acrossTrunkRatio(landmarks: readonly Landmark[], width: number, 
 /** View for the reference lines. On the live page an upright or squatting body follows the view on the label (`shown`): side when the shoulders are narrow across the trunk; a lying body is judged across its trunk only; else the usual upright rule. */
 export function referenceView(landmarks: readonly Landmark[], width: number, height: number, shown?: ViewKind | null): ViewKind | null {
   const r = acrossTrunkRatio(landmarks, width, height);
-  if (r !== null && shown && !lyingDown(landmarks, width, height)) return shown;
+  if (r !== null && shown && !offFeet(landmarks, width, height)) return shown;
   if (r !== null && r <= LATERAL_POLICY.sideMaxRatio) return 'side';
   // Body lying down (trunk more than 45° from image vertical, e.g. push-up): anything short of a clearly frontal width is
   // a side view seen a little from above or below, where shoulder/hip lines would only run along the back.
@@ -40,6 +40,12 @@ export function lyingDown(landmarks: readonly Landmark[], width: number, height:
   const [ls, rs, lh, rh] = [11, 12, 23, 24].map(i => landmarks[i]!) as [Landmark, Landmark, Landmark, Landmark];
   const ax = ((lh.x + rh.x - ls.x - rs.x) / 2) * width, ay = ((lh.y + rh.y - ls.y - rs.y) / 2) * height;
   return Math.abs(ax) > Math.abs(ay);
+}
+
+/** Lying, or in a plank: shoulder to ankle runs more across than up as well. A deep forward lean on the feet is not lying down. */
+function offFeet(landmarks: readonly Landmark[], width: number, height: number): boolean {
+  const [ls, rs, la, ra] = [11, 12, 27, 28].map(i => landmarks[i]!) as [Landmark, Landmark, Landmark, Landmark];
+  return lyingDown(landmarks, width, height) && Math.abs(la.x + ra.x - ls.x - rs.x) * width > Math.abs(la.y + ra.y - ls.y - rs.y) * height;
 }
 
 /** Current-frame geometry for viewing any movement, independent of standing calibration and squat cues. Returns the names of the lines it drew. `lines`: what the live page adds; `references`: draw the blue ones among them. */
@@ -62,7 +68,7 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
     ctx.strokeStyle = color; ctx.lineWidth = unit; ctx.stroke();
   };
   // What the live page adds, under the body lines and placed as on the upload page. A lying body has no standing line.
-  const live = lines && !lyingDown(sample.landmarks, width, height) ? lines : null;
+  const live = lines && !offFeet(sample.landmarks, width, height) ? lines : null;
   if (live && references) {
     const { baseline: b, toes, standing, side } = live;
     const vertical = (x: number, from: number, to: number, color: string, w: number, dash: number[] = []) => {
