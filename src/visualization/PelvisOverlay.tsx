@@ -256,7 +256,7 @@ export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points
   const draw = (s: string, b: Box, p: Point) => {
     leader(p, Math.max(b.x, Math.min(b.x + b.w, p.x)), Math.max(b.y, Math.min(b.y + b.h, p.y)));
     ctx.textAlign = 'left'; ctx.lineWidth = unit * 1.2; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(s, b.x, b.y);
-    ctx.fillStyle = '#fff'; ctx.fillText(s, b.x, b.y);
+    ctx.fillStyle = EST; ctx.fillText(s, b.x, b.y);
   };
   draw('PSIS（估計）', best.p, psis); draw('ASIS（估計）', best.a, asis);
   if (c7) {
@@ -378,7 +378,7 @@ function drawFrontal(ctx: CanvasRenderingContext2D, sample: Sample, points: Extr
   const draw = (box: Box, p: Point) => {
     leader(p, Math.max(box.x, Math.min(box.x + box.w, p.x)), Math.max(box.y, Math.min(box.y + box.h, p.y)));
     ctx.textAlign = 'left'; ctx.lineWidth = unit * 1.2; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(text, box.x, box.y);
-    ctx.fillStyle = '#fff'; ctx.fillText(text, box.x, box.y);
+    ctx.fillStyle = EST; ctx.fillText(text, box.x, box.y);
   };
   draw(best.l, lp); draw(best.r, rp);
 }

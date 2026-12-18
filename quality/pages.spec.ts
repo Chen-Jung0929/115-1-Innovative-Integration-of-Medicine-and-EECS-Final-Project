@@ -991,7 +991,7 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
       v.addEventListener('seeking',()=>{v.dataset.seekCount=String(Number(v.dataset.seekCount)+1);});
     });
   });
-  const speeds = page.getByRole('combobox',{name:'對照速度'});
+  const speeds = page.getByRole('combobox',{name:'播放速度'});
   await expect(speeds).toHaveValue('0.5');
   const started = Date.now();
   await play.click();

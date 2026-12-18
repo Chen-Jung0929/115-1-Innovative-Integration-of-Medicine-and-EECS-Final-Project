@@ -564,7 +564,7 @@ export function App() {
         {session && clipView !== 'frontal' && <Metric name="小腿前傾" caution={frameOblique && !!shank?.tibiaLean.valid}
           value={shank?.tibiaLean.valid ? showDegrees(shank.tibiaLean.value) : 'N/A'}
           note={shank?.tibiaLean.valid ? frameOblique ? `${OBLIQUE_NOTE}（${sideName(shank.side)}腳）` : `靠鏡頭側：${sideName(shank.side)}腳；0° = 小腿垂直` : !sample || shank ? '這一格看不清楚腳的方向' : '只在側面和斜角拍攝時顯示'}>
-          <p>取靠近鏡頭的腳，在畫面上量腳踝到膝蓋的連線與垂直線的角度。膝蓋往腳尖方向為正；相機需擺正。這是 2D 姿勢估計，不是踝關節背屈角度。前後測比較不含這一項。</p>
+          <p>取靠近鏡頭的腳，在畫面上量腳踝到膝蓋的連線與垂直線的角度。膝蓋往腳尖方向為正；相機需擺正。這是 2D 姿勢估計，不是踝關節背屈角度。前後測比較列出同一個角度。</p>
           <p>斜拍時畫面上的角度不等於真正的小腿角度：和動作捕捉比對（9 人深蹲），約 40–55° 的鏡頭平均誤差約 4–5°，越接近正面誤差越大。</p>
         </Metric>}
         {frameSide && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} oblique={frameOblique} />}

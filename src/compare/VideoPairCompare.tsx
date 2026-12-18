@@ -506,7 +506,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
             if (playing) { setPhase(livePhaseRef.current); setPlaying(false); }
             else { setPlaybackError(false); setReadyPhase(null); setLivePhase(phase>=100?0:phase); setPlaying(true); }
           }}>{playing?'暫停對照':'播放對照'}</button>
-          <label className="pair-speed">對照速度<select aria-label="對照速度" value={speed} onChange={e=>{
+          <label className="pair-speed">播放速度<select aria-label="播放速度" value={speed} onChange={e=>{
             const next = Number(e.currentTarget.value) as ReviewSpeed;
             speedRef.current = next; setSpeed(next);
           }}><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1">正常</option></select></label>
@@ -594,8 +594,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       <div className="compare-actions pair-primary">
         {progress ? <button className="secondary" onClick={()=>{running.current?.abort(); setCancelled(true);}}>取消分析</button> :
           <button className="primary" disabled={!clips.before || !clips.after} onClick={()=>void start()}>{sessions?'重新分析':'分析並比較'}</button>}
-        <label>比較側別<select aria-label="比較哪一側膝蓋" value={side} disabled={!!progress}
-          onChange={e=>chooseSide(e.currentTarget.value as AnatomicalSide)}><option value="left">身體左側</option><option value="right">身體右側</option></select></label>
+        <label>比較哪一邊<select aria-label="比較哪一側膝蓋" value={side} disabled={!!progress}
+          onChange={e=>chooseSide(e.currentTarget.value as AnatomicalSide)}><option value="left">左邊</option><option value="right">右邊</option></select></label>
       </div>
       {progress && <AnalysisProgress phase={progress.detail} done={progress.done} total={progress.total}/>}
       {elapsed !== null && <p className="small muted">{reused

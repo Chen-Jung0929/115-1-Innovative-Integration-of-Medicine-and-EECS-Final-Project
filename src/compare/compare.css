@@ -10,8 +10,8 @@
 .compare-range label { flex: 1 1 6rem; margin-bottom: 0; }
 .compare-range input { width: 100%; }
 .compare-measure { margin-top: 8px; }
-.compare-legend span::before { content: ''; display: inline-block; width: 1.5rem; margin-right: .4rem; vertical-align: middle; border-top: 3px solid #0071c2; }
-.compare-legend span + span::before { border-top: 3px dashed #cf5a13; }
+.compare-legend span::before { content: ''; display: inline-block; width: 1.5rem; margin-right: .4rem; vertical-align: middle; border-top: 3px solid #7a8494; }
+.compare-legend span + span::before { border-top: 3px dashed #0c9a86; }
 .pre-post td { font-variant-numeric: tabular-nums; }
 .compare-warning { background: var(--note-soft); color: var(--note); padding: .4rem .8rem; border-radius: 6px; }
 @media (max-width: 640px) {
@@ -32,8 +32,8 @@
   .heavy-preload[data-loading=true] button { padding-inline: 9px; }
 }
 .pair-workflow .pair-slot { padding: 10px; }
-.pair-slot.before { border-top: 3px solid #0071c2; }
-.pair-slot.after { border-top: 3px solid #cf5a13; }
+.pair-slot.before { border-top: 3px solid #7a8494; }
+.pair-slot.after { border-top: 3px solid #0c9a86; }
 .pair-sources { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
 .pair-sources select { margin-bottom: 0; }
 .pair-sources .file-btn { padding-inline: 12px; }
@@ -74,6 +74,7 @@
 .pair-scrub .compare-actions { gap: 6px 10px; }
 .pair-scrub .compare-actions label { display: flex; align-items: center; gap: 6px; margin: 0; }
 .pair-scrub .compare-actions button, .pair-speed select { padding: .35rem .65rem; }
+.pair-speed select { min-width: 5.2em; }
 .pair-scrub input[type=range] { display: block; width: 100%; }
 .pair-scrub output { font-variant-numeric: tabular-nums; font-weight: 700; }
 .compare-workflow-switch { margin: 12px 0; }

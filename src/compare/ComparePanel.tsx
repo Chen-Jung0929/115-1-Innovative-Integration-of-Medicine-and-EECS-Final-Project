@@ -120,7 +120,7 @@ function Results({ report, preview, directionShown = false }: { report: Report; 
           {alignment.event && (alignment.method === 'event' || alignment.method === 'auto-squat') && <ReferenceLine x={50} stroke="var(--muted)" strokeDasharray="2 3" label={{ value: alignment.event!.name, position: 'insideTopRight' }}/>}
           <YAxis width={42} unit="°" domain={['auto','auto']}/>
           {(['before','after'] as const).map(role => <Line key={role} data={data[role]} dataKey="deg" name={names[role]}
-            stroke={role === 'before' ? '#0071c2' : '#cf5a13'} strokeDasharray={role === 'after' ? '6 3' : 'none'}
+            stroke={role === 'before' ? '#7a8494' : '#0c9a86'} strokeDasharray={role === 'after' ? '6 3' : 'none'}
             strokeWidth={2} dot={{ r: 1.6 }} connectNulls={false} isAnimationActive={false}/>)}
         </LineChart></ResponsiveContainer>
       </div>
@@ -187,8 +187,8 @@ export const ComparePanel = memo(function ComparePanel({ active, recent, notice,
           update={slot => setSlots(prev => ({ ...prev, [role]: slot }))}/>)}</div>
       <div className="compare-measure"><label>比較角度<select disabled={automatic} value={joint} onChange={e => { setJoint(e.target.value as Joint); clearMarks(); }}>
         {Object.entries(joints).map(([k,v]) => <option value={k} key={k}>{v}</option>)}</select></label>
-        <label>側別<select disabled={joint === 'trunkLean'} value={joint === 'trunkLean' ? 'midline' : side} onChange={e => { setSide(e.target.value as AnatomicalSide); clearMarks(); }}>
-          {joint === 'trunkLean' ? <option value="midline">中線</option> : <><option value="left">身體左側</option><option value="right">身體右側</option></>}</select></label>
+        <label>比較哪一邊<select disabled={joint === 'trunkLean'} value={joint === 'trunkLean' ? 'midline' : side} onChange={e => { setSide(e.target.value as AnatomicalSide); clearMarks(); }}>
+          {joint === 'trunkLean' ? <option value="midline">中線</option> : <><option value="left">左邊</option><option value="right">右邊</option></>}</select></label>
         <label>比較時間軸<select value={method} onChange={e => { const next = e.target.value as AxisMethod; setMethod(next); if (next === 'auto-squat') setJoint('knee'); }}>
           {(Object.keys(axisNames) as AxisMethod[]).map(m => <option key={m} value={m}>{axisNames[m]}</option>)}</select></label>
       </div>
