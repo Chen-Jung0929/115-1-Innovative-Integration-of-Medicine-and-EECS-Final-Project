@@ -7,9 +7,10 @@ type Item = [text: string, color: string, dashed: boolean];
  * Colour key under the video: four meanings always in sight, each line's name one tap away.
  * `checks`: the squat check lines are drawn; `standing`: only the baseline and toe lines of them (live page); `guides`: the Beta lines are drawn; `pelvis`: which estimated pelvis points.
  */
-export function LineLegend({ view, checks = true, standing = false, guides = false, live = false, oldBaseline = false, pelvis, names = false, onNames }: {
+export function LineLegend({ view, checks = true, standing = false, guides = false, live = false, oldBaseline = false, pelvis, names = false, onNames, onStanding }: {
   view: ViewKind | null | undefined; checks?: boolean; standing?: boolean; guides?: boolean; live?: boolean; oldBaseline?: boolean; pelvis?: 'side' | 'frontal' | undefined;
   /** Line names written on the picture, and the switch for it (left out where the overlay cannot show them). */ names?: boolean; onNames?: (on: boolean) => void;
+  /** Switch for the baseline and toe lines (live page; left out where the view has none). */ onStanding?: ((on: boolean) => void) | undefined;
 }) {
   const side = view === 'side', items: Item[] = [];
   if (side) items.push([checks ? '上身（髖到肩）和小腿' : '上身（髖到肩）', BODY, false]);
@@ -35,6 +36,7 @@ export function LineLegend({ view, checks = true, standing = false, guides = fal
     {onNames && <p>平常只寫偏掉的地方。打開「顯示全部文字」會寫出每條線的名稱和數值。</p>}
   </details>
     {onNames && <label className="switch"><input type="checkbox" role="switch" checked={names} onChange={e => onNames(e.target.checked)} /><span>顯示全部文字</span></label>}
+    {onStanding && <label className="switch standing-switch"><input type="checkbox" role="switch" checked={standing} onChange={e => onStanding(e.target.checked)} /><span>基準線和腳尖線</span></label>}
     {guides && <p className="small muted">Beta 參考線是畫面估計，僅供參考。{live && '光線不足或腿和背景分不開時會跳動。'}</p>}
   </div>;
 }

@@ -241,6 +241,11 @@ test('@smoke desktop live Full draws team markers with a mirrorable reference ov
   const stage = page.locator('.video-stage.mirrored:visible');
   await expectPainted(stage.locator('canvas.body-reference-layer'));
   await expectPainted(stage.locator('canvas.pelvis-layer[data-model-source="student"]'));
+  // The baseline and toe lines have their own switch; the body lines stay.
+  const standing = page.getByRole('switch', { name: '基準線和腳尖線', exact: true });
+  await expect(standing).toBeChecked();
+  await standing.uncheck();
+  await expectPainted(stage.locator('canvas.body-reference-layer'));
   await openFold(page, '更多設定');
   await page.getByRole('switch', { name: '參考線', exact: true }).uncheck();
   await expect(stage.locator('canvas.reference-layer')).toHaveCount(0);

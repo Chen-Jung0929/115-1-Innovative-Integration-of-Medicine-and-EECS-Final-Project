@@ -23,7 +23,7 @@
 
 補看不改寫影片，也不補建即時量測段。整片視角不明時依當格判斷。看到「播放到約」表示瀏覽器未提供該格的回放時間戳。停判時沒有標線，請展開「分析完成摘要」核對可用區間。若動作不完整，請重錄並等到「量測中」才開始。詳見[錄影補看驗證](docs/updates/iteration-57-recording-review.md)與[逐格時間](docs/updates/iteration-56-review-view-fallback.md)。
 
-紫線呈現模型估計位置。兩點靠近時圓圈會縮小，投影距離不到一個來源像素時只標位置，無法判讀連線方向。骨盆前傾變化在側面與斜角顯示，斜角僅供參考。標記跟著畫面標籤的拍攝方向：側面是近側 ASIS、PSIS、C7，正面與斜前方是兩側 ASIS。即時鏡頭的正面與側面也會畫基準線（站直不動約 1 秒後出現）和腳尖線，斜角不畫；可用「深蹲提示」或「參考線」關掉。詳見[視角規則](docs/updates/frontal-asis-display.md)與[第 55 輪驗證](docs/updates/iteration-55-pelvis-marker-spacing.md)。
+紫線呈現模型估計位置。兩點靠近時圓圈會縮小，投影距離不到一個來源像素時只標位置，無法判讀連線方向。骨盆前傾變化在側面與斜角顯示，斜角僅供參考。標記跟著畫面標籤的拍攝方向：側面是近側 ASIS、PSIS、C7，正面與斜前方是兩側 ASIS。即時鏡頭的正面與側面也會畫基準線（站直不動約 1 秒後出現）和腳尖線，斜角不畫；覺得亂可關掉影片下方的「基準線和腳尖線」。詳見[視角規則](docs/updates/frontal-asis-display.md)與[第 55 輪驗證](docs/updates/iteration-55-pelvis-marker-spacing.md)。
 
 ## 治療師參考線（Beta）
 
