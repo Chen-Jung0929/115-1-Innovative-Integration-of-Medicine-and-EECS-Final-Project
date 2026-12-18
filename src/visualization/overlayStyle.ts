@@ -36,11 +36,24 @@ function pill(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h:
   ctx.fill();
 }
 
-/** White text on a dark rounded plate (red plate = alert). */
-export function tagAt(ctx: CanvasRenderingContext2D, text: string, box: { x: number; y: number; w: number; h: number }, unit: number, alert: boolean) {
+/**
+ * A word on the video, styled by what it is (ADR-165). Its colour is the colour of the line or mark it names, so the eye
+ * pairs them without hunting:
+ * - alert: white on a red plate (past a limit; the only filled plate, so it is seen first);
+ * - note: text in the line's colour on a dark plate with a border of the same colour (worth a look, Beta);
+ * - name: text in the line's colour with a dark outline and no plate (just says what the line is).
+ */
+export function tagAt(ctx: CanvasRenderingContext2D, text: string, box: { x: number; y: number; w: number; h: number }, unit: number, kind: 'alert' | 'note' | 'name', color: string = BODY) {
   ctx.font = tagFont(unit); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  pill(ctx, box.x, box.y, box.w, box.h, unit * 2, alert ? 'rgba(200,30,22,.92)' : 'rgba(0,0,0,.66)');
-  ctx.fillStyle = '#fff'; ctx.fillText(text, box.x + unit * 1.5, box.y + box.h / 2 + unit * 0.2);
+  const x = box.x + (kind === 'name' ? unit * 0.75 : unit * 1.5), y = box.y + box.h / 2 + unit * 0.2;
+  if (kind === 'alert') { pill(ctx, box.x, box.y, box.w, box.h, unit * 2, 'rgba(200,30,22,.92)'); ctx.fillStyle = '#fff'; ctx.fillText(text, x, y); return; }
+  if (kind === 'note') {
+    pill(ctx, box.x, box.y, box.w, box.h, unit * 2, 'rgba(0,0,0,.72)');
+    ctx.strokeStyle = color; ctx.lineWidth = unit * 0.5; ctx.stroke();
+    ctx.fillStyle = color; ctx.fillText(text, x, y); return;
+  }
+  ctx.save(); ctx.lineJoin = 'round'; ctx.miterLimit = 2; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.lineWidth = unit * 1.3;
+  ctx.strokeText(text, x, y); ctx.fillStyle = color; ctx.fillText(text, x, y); ctx.restore();
 }
 
 /** How far the knee is off its toe line, as a filled wedge from the toe to the knee: the size of the fault is the size of the shape. */

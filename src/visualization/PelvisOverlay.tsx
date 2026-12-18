@@ -284,7 +284,7 @@ export function PelvisOverlay({ sample, points, width, height, board, mirrored =
     const at = marks.map(([name, p]) => ({ name, p: flip(p) })), mid = (at[0]!.p.x + at[1]!.p.x) / 2, forward = Math.sign(at[0]!.p.x - at[1]!.p.x) || 1;
     const words = !names ? [] : at.map(({ name, p }): Word => {
       const right = name === 'C7' ? forward < 0 : p.x >= mid;
-      return { text: name, at: { x: p.x + (right ? 5 : -5) * unit, y: p.y }, align: right ? 'left' : 'right', level: 'name', point: true };
+      return { text: name, at: { x: p.x + (right ? 5 : -5) * unit, y: p.y }, align: right ? 'left' : 'right', level: 'name', point: true, color: EST };
     });
     board.set('pelvis', { words, marks: at.map(m => m.p) });
     return () => { board.delete('pelvis'); };
