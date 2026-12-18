@@ -5,12 +5,12 @@ import { flexionProxy, kneeAngle, sourcePoint, type Point } from '../biomechanic
 import { classifyView, LATERAL_INDICES, measureLateral, measureSidePlumb, nearSide, sideAnchor, type ViewKind } from '../biomechanics/lateral';
 import { createBaselineAnchor } from './baseline';
 import { createFootHold, FOOT_POINTS, withHeldFoot } from './footHold';
-import { SIDE_BASELINE_POLICY, STANDING_MAX_KNEE_FLEXION_DEG } from './frontalTimeline';
+import { neutralFrom, SIDE_BASELINE_POLICY, STANDING_MAX_KNEE_FLEXION_DEG, type Neutral } from './frontalTimeline';
 
 /**
  * Reference lines of the live picture besides the plain body lines (live-standing-lines-v2, ADR-173), by the same rules as an
  * uploaded squat: the baseline locks after about a second of standing still and stays while the body moves; a toe line
- * needs a clearly visible foot. Drawing only: no prompt or export reads them.
+ * needs a clearly visible foot. The live prompts read the standing values (ADR-175); no export does.
  */
 export interface LiveLines {
   /** Vertical baseline from the top of the picture to the feet; `old` = the feet have just left it. Null until locked. */
@@ -19,14 +19,22 @@ export interface LiveLines {
   toes: { x: number; y: number; kneeY: number; out: number }[];
   /** Front view: how the shoulder and hip lines sloped while standing (degrees, + = the person's left lower). */
   standing?: { shoulderDeg: number; hipDeg: number; leftDir: number } | undefined;
+  /** Front view: this person's own standing values, which the head, shoulder, trunk and pelvis prompts are judged against. */
+  neutral?: Neutral | undefined;
+  /** Front view: the hips are clearly lower over the heels than when standing (LOWERED_SHARE). */
+  lowered?: boolean | undefined;
   /** Side view: shoulder ahead of the baseline and knee ahead of the toe, in shank lengths; null when not measurable. */
   side?: { near: 'left' | 'right'; facing: number; shoulderAhead: number | null; kneePast: number | null } | undefined;
 }
 
+/** Front view: hips this much lower over the heels than when standing = squatting (暫定). Knee bend is under-read from the front. */
+export const LOWERED_SHARE = 0.95;
+
 /** Feed every measured frame in camera time, also while waiting to start, so the line is there when measuring begins. */
 export function createLiveLines(width: number, height: number, holdFeet = true) {
   const front = createBaselineAnchor(), side = createBaselineAnchor(SIDE_BASELINE_POLICY), foot = createFootHold(width, height);
-  let tilts: { timeMs: number; shoulder: number; hip: number }[] = [], lockedAt: number | null = null, standing: { shoulderDeg: number; hipDeg: number } | null = null;
+  let upright: { timeMs: number; landmarks: readonly Landmark[] }[] = [], lockedAt: number | null = null, neutral: Neutral | null = null, standingHeight = 0;
+  const hipHeight = (lm: readonly Landmark[]): number | null => { const b = frontalFrame(lm, width, height), h = heelMidpoint(lm, width, height); return typeof b === 'string' || typeof h === 'string' ? null : h.y - b.hipMid.y; };
   return (timeMs: number, landmarks: readonly Landmark[] | null, view: ViewKind | null): LiveLines | null => {
     const at = (lm: readonly Landmark[], i: number): Point | null => { const p = sourcePoint(lm, i, width, height); return typeof p === 'string' ? null : p; };
     const isFront = !!landmarks && view === 'frontal', isSide = !!landmarks && view === 'side';
@@ -39,15 +47,13 @@ export function createLiveLines(width: number, height: number, holdFeet = true) 
       centerX: body && (body.shoulderMid.x + body.hipMid.x) / 2, standing: straight(flex('left')) && straight(flex('right')) });
 
     // The slopes of the same second that set the baseline, as on an uploaded clip.
-    if (body && straight(flex('left')) && straight(flex('right'))) {
-      const m = measureFrontal(landmarks!, width, height, null);
-      if (m.shoulderTilt.valid && m.pelvisTilt.valid) tilts = [...tilts.filter(q => timeMs - q.timeMs <= 1000), { timeMs, shoulder: m.shoulderTilt.value, hip: m.pelvisTilt.value }];
-    }
-    if (frontLine.state !== 'locked') { standing = null; lockedAt = null; }
+    if (body && straight(flex('left')) && straight(flex('right'))) upright = [...upright.filter(q => timeMs - q.timeMs <= 1000), { timeMs, landmarks: landmarks! }];
+    if (frontLine.state !== 'locked') { neutral = null; lockedAt = null; }
     else if (frontLine.lockedAtMs !== lockedAt) {
       lockedAt = frontLine.lockedAtMs;
-      const mean = (k: 'shoulder' | 'hip') => tilts.reduce((sum, q) => sum + q[k], 0) / tilts.length;
-      standing = tilts.length ? { shoulderDeg: mean('shoulder'), hipDeg: mean('hip') } : null;
+      neutral = neutralFrom(upright.map(q => measureFrontal(q.landmarks, width, height, frontLine.x)));
+      const heights = upright.map(q => hipHeight(q.landmarks)).filter(h => h !== null);
+      standingHeight = heights.reduce((sum, h) => sum + h, 0) / heights.length;
     }
 
     const near = isSide ? nearSide(landmarks) : null, nearFlex = near && flex(near);
@@ -62,7 +68,8 @@ export function createLiveLines(width: number, height: number, holdFeet = true) 
         const t = footInView(landmarks, s) ? at(landmarks, toe) : null, k = at(landmarks, knee);
         return t && k ? [{ x: t.x, y: t.y, kneeY: k.y, out: Math.sign((landmarks[hip]?.x ?? 0) - (landmarks[other]?.x ?? 0)) || 1 }] : [];
       });
-      return { baseline: frontLine.state === 'locked' ? { x: frontLine.x, footY: frontLine.heelY, old: front.away() } : null, toes, standing: standing && body ? { ...standing, leftDir: body.leftDir } : undefined };
+      return { baseline: frontLine.state === 'locked' ? { x: frontLine.x, footY: frontLine.heelY, old: front.away() } : null, toes, 
+        ...(neutral && body ? { standing: { shoulderDeg: neutral.shoulderTilt, hipDeg: neutral.pelvisTilt, leftDir: body.leftDir }, neutral, lowered: (hipHeight(landmarks) ?? Infinity) < standingHeight * LOWERED_SHARE } : {}) };
     }
     // Facing the camera while the label still says side; only upright, a deep squat widens the shoulders by itself.
     if (near && landmarks && straight(nearFlex) && classifyView(landmarks, width, height) === 'frontal') return null;

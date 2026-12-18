@@ -517,7 +517,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     latest.current = overlayFrames.current!(next, shownView.current, standing);
     setFrame(latest.current); setLiveNotice(held);
     setDeep(deepHold.current.update(next.sourceTimeMs, squatRef.current && shownView.current === 'side' && next.tracking.accepted && deepEnough(measureLateral(next.landmarks, c.width, c.height))) ?? false);
-    setCues(squatRef.current ? cueShow.current(next.sourceTimeMs, liveChecks.current?.(next, shownView.current) ?? []) : []);
+    setCues(squatRef.current ? cueShow.current(next.sourceTimeMs, liveChecks.current?.(next, shownView.current, standing) ?? []) : []);
     const pw = pelvicRef.current.weights;
     if (!pelvicTracker.current && pw && pw !== 'error') pelvicTracker.current = createPelvicTracker(pw, pelvicRef.current.body);
     if (pelvicTracker.current) {

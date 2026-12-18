@@ -51,7 +51,7 @@ export const OBLIQUE_SPLIT_RATIO = (LATERAL_POLICY.sideMaxRatio + LATERAL_POLICY
  * "HipWidths" fields are measured in SHANK lengths (≈ 2 hip widths): lock tolerance 0.08 (frontal 0.15),
  * relock distance 0.2 (frontal 0.35). Provisional.
  */
-export const SIDE_BASELINE_POLICY: BaselinePolicy = { ...BASELINE_POLICY, version: 'side-ankle-baseline-lock-v1', lockToleranceHipWidths: 0.08, relockDistanceHipWidths: 0.2 };
+export const SIDE_BASELINE_POLICY: BaselinePolicy = { ...BASELINE_POLICY, version: 'side-ankle-baseline-lock-v1', lockToleranceHipWidths: 0.08, relockDistanceHipWidths: 0.2, followMs: 0 };
 const SEARCHING: BaselineState = { state: 'searching', x: null, heelY: null, lockedAtMs: null };
 export const OFFLINE_CALIBRATION = { version: 'offline-standing-calibration-v1', relaxedMaxKneeFlexionDeg: 35, minSamples: 3 } as const;
 
@@ -387,7 +387,7 @@ function uprightMedianRatio(samples: readonly Sample[], width: number, height: n
 }
 
 /** Mean standing tilt per metric; a metric without any valid standing value stays uncalibrated. */
-function neutralFrom(ms: FrontalMetrics[]): Neutral | null {
+export function neutralFrom(ms: FrontalMetrics[]): Neutral | null {
   const out = {} as Neutral;
   for (const k of TILTS) {
     const vals = ms.map(m => m[k]).filter(v => v.valid).map(v => v.value!);
@@ -398,7 +398,7 @@ function neutralFrom(ms: FrontalMetrics[]): Neutral | null {
   }
   return out;
 }
-function relative(m: FrontalMetrics, n: Neutral | null): FrontalMetrics {
+export function relative(m: FrontalMetrics, n: Neutral | null): FrontalMetrics {
   const out = { ...m };
   for (const k of TILTS) {
     const v = m[k];
