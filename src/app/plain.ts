@@ -34,7 +34,7 @@ const PLAIN: Record<InvalidReason, string> = {
   'out-of-range-confidence': '這個關節看不準',
   'degenerate-geometry': '關節疊在一起，算不出來',
   'out-of-frame': '關節在畫面外',
-  'unsupported-view': '這個角度不適用（請換正面或側面拍）',
+  'unsupported-view': '這個拍攝角度量不到',
   'joint-landmark-invalid': '這個關節位置不合理',
   'joint-temporal-discontinuity': '關節位置突然跳動',
   'joint-recovery-pending': '剛找到人，確認中',

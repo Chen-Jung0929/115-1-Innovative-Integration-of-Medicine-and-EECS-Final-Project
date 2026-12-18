@@ -341,21 +341,18 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .body-size input { width: 6em; }
 
 /* Measuring starts by itself: see-through white ring and tick in the middle, about a second */
-.pg-hold { opacity: .54; } .start-cue text { opacity: .85; }
-.pg-hold, .start-cue text { filter: drop-shadow(0 0 4px rgba(0,0,0,.6)) drop-shadow(0 1px 2px rgba(0,0,0,.45)); }
+.pg-hold { opacity: .54; } .live-words { opacity: .88; text-anchor: middle; font-weight: 600; fill: #fff; stroke: none; }
+.pg-hold { filter: drop-shadow(0 0 4px rgba(0,0,0,.6)) drop-shadow(0 1px 2px rgba(0,0,0,.45)); }
+/* Small words on a white wall need a tighter edge than the ring. */
+.live-words { filter: drop-shadow(0 0 1.5px rgba(0,0,0,.7)) drop-shadow(0 0 5px rgba(0,0,0,.6)); }
 .start-cue { position: absolute; inset: 0; z-index: 4; pointer-events: none; animation: start-cue 1.5s linear both; }
 .start-cue svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.start-cue text { text-anchor: middle; font-weight: 600; fill: #fff; }
-.start-cue-text { position: absolute; left: 50%; bottom: 8%; transform: translateX(-50%); white-space: nowrap; padding: 6px 16px; border-radius: 14px; background: rgba(28,28,30,.7); color: #fff; font-size: clamp(1.4rem, 3.6vw, 2.2rem); font-weight: 700; line-height: 1.25; }
 .start-tick { stroke-dasharray: 1; animation: start-tick .3s ease-out both; }
 @keyframes start-cue { 0%, 78% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes start-tick { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 /* ADR-168: one instruction at a time over the live picture, before measuring */
 .position-guide { position: absolute; inset: 0; z-index: 3; pointer-events: none; line-height: 1.25; }
 .position-guide svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.position-guide p { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 16px); margin: 0; padding: 8px 18px; border-radius: 14px;
-  background: rgba(28,28,30,.78); color: #fff; text-align: center; font-size: clamp(1.7rem, 4.4vw, 2.6rem); font-weight: 700; }
-.position-guide p span { display: block; font-size: .6em; font-weight: 600; opacity: .92; }
 .position-guide g[class], .pg-pulse { transform-box: fill-box; transform-origin: center; }
 .pg-move { --far: translateY(calc(var(--u) * -22)) scale(.3); --near: translateY(calc(var(--u) * 34)) scale(1.25); opacity: 0; animation: pg-move 2.4s linear infinite, pg-fade 2.4s linear infinite; }
 .pg-back { --from: var(--near); --to: var(--far); animation-timing-function: cubic-bezier(.25,.6,.6,1), linear; }
@@ -363,13 +360,10 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .pg-left { --from: translateX(calc(var(--u) * 32)); --to: translateX(calc(var(--u) * -32)); }
 .pg-right { --from: translateX(calc(var(--u) * -32)); --to: translateX(calc(var(--u) * 32)); }
 .pg-step1 { animation-delay: -.8s; } .pg-step2 { animation-delay: -1.6s; }
-.pg-turn-base { opacity: .54; }
-.pg-turn-run { stroke-dasharray: 22 100; animation: pg-run 1.5s linear infinite; }
 .pg-pulse { animation: pg-pulse 1.4s ease-in-out infinite; }
 .pg-ring { transition: stroke-dashoffset .15s linear; }
 @keyframes pg-move { from { transform: var(--from); } to { transform: var(--to); } }
 @keyframes pg-fade { 0%, 100% { opacity: 0; } 18%, 75% { opacity: .6; } }
-@keyframes pg-run { from { stroke-dashoffset: 22; } to { stroke-dashoffset: -100; } }
 @keyframes pg-pulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
 .cue-circles { z-index: 2; }
 @media (prefers-reduced-motion: reduce) {
@@ -377,7 +371,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .pg-move { animation: none; opacity: .6; }
   .pg-back.pg-step0, .pg-closer.pg-step0 { transform: translateY(calc(var(--u) * 28)) scale(1.1); } .pg-back.pg-step1, .pg-closer.pg-step1 { transform: translateY(calc(var(--u) * 6)) scale(.7); } .pg-back.pg-step2, .pg-closer.pg-step2 { transform: translateY(calc(var(--u) * -8)) scale(.42); }
   .pg-left.pg-step0, .pg-right.pg-step0 { transform: translateX(calc(var(--u) * -17)); } .pg-left.pg-step2, .pg-right.pg-step2 { transform: translateX(calc(var(--u) * 17)); }
-  .pg-turn-run { display: none; }
   .pg-ring { transition: none; }
 }
 .excluded-list ul { margin: 6px 0 0; padding-left: 1.2em; }

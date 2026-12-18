@@ -27,7 +27,7 @@ import { PelvisOverlay, pelvisPointsForFrame } from '../visualization/PelvisOver
 import { CueCircles } from '../visualization/CueCircles';
 import { angleModelVariant } from './studentAsset';
 import { createCueShow, createLiveChecks } from '../motion/liveChecks';
-import { POSITION_POLICY, createStartTimer, hintGroup, positionHint, type PositionHint, type PositionKind } from '../motion/livePosition';
+import { POSITION_POLICY, createStartTimer, positionHint, type PositionHint, type PositionKind } from '../motion/livePosition';
 import type { Cue } from '../motion/frontalCues';
 import { PositionGuide, StartCue, positionText } from './PositionGuide';
 import { createLiveOverlayFrames, createRecordingLayer, type LiveOverlayFrame, type RecordingStyle } from '../visualization/recordingLayer';
@@ -189,7 +189,6 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const shownView = useRef<ViewKind | null>(null);
   // ADR-168: what to fix before measuring, and the squat prompts while measuring.
   const hintHold = useRef(createViewHold<PositionKind>(POSITION_POLICY.holdMs));
-  const shownHint = useRef<PositionKind | null>(null);
   const startTimer = useRef(createStartTimer());
   const [hint, setHint] = useState<PositionHint | null>(null);
   const [cues, setCues] = useState<Cue[]>([]);
@@ -417,7 +416,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   function clearStaleFrame() {
     latest.current = undefined;
     if (!analyzer.current) gate.current?.reset();
-    setFrameStalled(true); setFrame(undefined); setReady(null); setStartCue(0); viewHold.current.reset(); shownView.current = null; setCameraView(null); hintHold.current.reset(); startTimer.current.reset(); setHint(null); setCues([]);
+    setFrameStalled(true); setFrame(undefined); setReady(null); viewHold.current.reset(); shownView.current = null; setCameraView(null); hintHold.current.reset(); startTimer.current.reset(); setHint(null); setCues([]);
     setLivePelvic(null); setLivePerf(null); setRecent([]); setReconnected(false);
   }
 
@@ -463,13 +462,11 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     if (!current) {
       const r = gate.current?.observe(candidates, t) ?? null;
       // ADR-168: one hint at a time; it must last 0.4 s before it replaces the one on the picture.
-      const next = r && positionHint(candidates, r, shownView.current, c.width, c.height, squatRef.current && !!bent, squatRef.current, shownHint.current ?? undefined);
-      // No 'stand still' until the angle is known, or it would flip to 'turn' half a second later.
-      const kind = hintHold.current.update(t, !next || (next.kind === 'hold' && !shownView.current) ? null : hintGroup(next.kind));
-      const same = next && kind === hintGroup(next.kind);
-      if (same) shownHint.current = next.kind; else if (!kind) shownHint.current = null;
-      setHint(old => same ? next : kind && old && hintGroup(old.kind) === kind ? old : null);
-      const timer = r && next && startTimer.current.update(t, kind, hintGroup(next.kind), r, shownView.current);
+      const next = r && positionHint(candidates, r, c.width, c.height, squatRef.current && !!bent);
+      // No 'stand still' until the angle is known: the tick needs it.
+      const kind = hintHold.current.update(t, !next || (next.kind === 'hold' && !shownView.current) ? null : next.kind);
+      setHint(old => next && kind === next.kind ? next : kind && old?.kind === kind ? old : null);
+      const timer = r && next && startTimer.current.update(t, kind, next.kind, r, shownView.current);
       setReady(r && timer ? { ...r, heldMs: timer.heldMs } : r);
       if (!r || !timer?.start) return;
       setHint(null); hintHold.current.reset(); startTimer.current.reset(); setStartGood(timer.good);
@@ -783,7 +780,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           {!frameStalled && <Overlay sample={sample} width={size.width} height={size.height} side={side} muted={showReferenceLines} />}
           {showReferenceLines && <BodyReferenceOverlay sample={sample} width={size.width} height={size.height} />}
           {guideFrame && <GuideOverlay sample={sample} frame={guideFrame} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} bodyNames held={guideHeld} />}
-          {live && !frameStalled && measuring && !(startCue > 0 && startGood && pill?.tone === 'ok') && <StatusPill pill={pill} />}
+          {live && !frameStalled && measuring && !(startCue > 0 && startGood && !liveNotice && pill?.tone === 'wait') && <StatusPill pill={pill} />}
           {live && !frameStalled && measuring && pill?.tone === 'bad' && sample && <CueCircles cues={cues} landmarks={sample.landmarks} width={size.width} height={size.height} />}
           {live && !frameStalled && !measuring && hint && <PositionGuide hint={hint} held={(ready?.heldMs ?? 0) / READY_POLICY.holdMs} width={size.width} height={size.height} mirrored={mirrored} />}
           {live && measuring && startCue > 0 && <StartCue key={startCue} squat={squatCues} good={startGood} width={size.width} height={size.height} onDone={() => setStartCue(0)} />}
@@ -806,7 +803,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {(['left', 'right'] as const).filter(s => side === 'both' || side === s).map(s => {
           const angle = sample?.[s];
           const f = sample ? clinicalFlexion(sample.landmarks, size.width, size.height, 'knee', s, angle) : null;
-          return <Metric key={s} name={`${s === 'left' ? '左' : '右'}膝彎曲`} value={showClinicalFlexion(f)} note={angle?.valid ? (cameraView && cameraView !== 'side' ? '從側面才量得準' : '') : sample ? plainReason(angle, true, liveNotice) : frameStalled ? '畫面卡住了' : '尚未量到'}>
+          return <Metric key={s} name={`${s === 'left' ? '左' : '右'}膝彎曲`} value={showClinicalFlexion(f)} note={angle?.valid ? (cameraView && cameraView !== 'side' ? '不是側面，誤差較大' : '') : sample ? plainReason(angle, true, liveNotice) : frameStalled ? '畫面卡住了' : '尚未量到'}>
             <p>膝彎曲（臨床習慣：站直 0°、彎曲為正、過伸為負）：側面拍攝時依個案面向分正負，其他拍攝角度不分正負（= 180° − 膝角）。數值：{clinicalFlexionDetail(f)}。膝角 = 髖–膝–踝在膝蓋的夾角（影像平面，0–180°），內角：{showAngle(angle)}。暫定屈曲 proxy：{angle?.valid ? `${flexionProxy(angle)!.toFixed(1)}°` : 'N/A'}</p><p>本段有效比例：{pct(s)}</p></Metric>;
         })}
       </div>{live && livePelvic?.side && <div className="measurements"><PelvicMetric point={livePelvic.point} state={pelvicWeights === 'error' ? 'error' : 'ready'} body={body} onBody={onBody} oblique={obliqueView.current} /></div>}</div></div></div>
@@ -873,7 +870,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       <p>影像只在本機處理，不會上傳。分頁暫存最近 {MAX_KEPT_SEGMENTS} 段量測與 {MAX_RECORDINGS} 次錄影。每次最多錄 {MAX_RECORDING_MS / 60000} 分鐘，超過約 {RECORDING_BUDGET_BYTES / 1024 / 1024} MB 會先釋放舊錄影。請在關閉或重整前下載。</p>
       <p>即時顯示 2D 膝彎曲，目標每秒 {LIVE_SAMPLING_HZ} 次。側面可辨別方向時，過伸顯示負值。左右依個案身體，鏡像只改變畫面。N/A 代表無有效量測，曲線斷開。</p>
       <p>量測時超過 {STALL_THRESHOLD_MS / 1000} 秒沒有新影格，暫停顯示角度和標線。影格接回後，各膝分別判定。停止後可展開「查看卡住的時間」核對接回的首筆取樣。</p>
-      <p>開啟「參考線」後，量測時會以紫色標出團隊模型估計的 C7、ASIS、PSIS 和骨盆線；正面或斜前方拍時看不到背後，只標兩側 ASIS。追蹤中斷時暫停顯示。骨盆前傾變化只在側面估計。</p>
+      <p>開啟「參考線」後，量測時會以紫色標出團隊模型估計的 C7、ASIS、PSIS 和骨盆線；正面或斜前方拍時看不到背後，只標兩側 ASIS。追蹤中斷時暫停顯示。骨盆前傾變化在側面和斜角估計，斜角僅供參考。</p>
       <p>開鏡前勾選「錄下整段影片」，在「更多設定」開啟「參考線」和「同時錄含骨架影片」。停止後按「看含骨架」或「下載含骨架」。錄影保留鏡頭原方向，前後測使用無標線的原片。</p>
       <p>沒錄到標線時，按「單片分析」重新分析原片。預設只看標線與膝角，在「動作檢查」選深蹲或坐到站即可切換讀值。</p>
       <p>3D 骨架可拖曳旋轉，藍色為左側、橘色為右側。骨骼外形取自 OpenSim，僅用於顯示。手機俯角可協助修正顯示方向。研究 JSON 含原始點位和效能紀錄。</p>

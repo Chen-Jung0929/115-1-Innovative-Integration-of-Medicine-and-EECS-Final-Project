@@ -18,20 +18,20 @@ const rest = ({ id, text }: Pick<Cue, 'id' | 'text'>) => {
 export interface Pill { tone: 'ok' | 'warn' | 'bad' | 'wait'; text: string; detail?: string }
 
 /** Where the big knee and hip numbers of an oblique or unclear clip come from. In the lab, from cameras placed at ±45°, the angle model is about as good as from the side (ADR-114, 115); the 3D fallback is not. */
-const SOURCE: Record<FlexionSource, string> = { model: '膝、髖角度是估計值', '3d': '膝、髖角度誤差較大，僅供參考', '2d': '膝、髖角度會不準，請改拍側面' };
+const SOURCE: Record<FlexionSource, string> = { model: '膝、髖角度是估計值', '3d': '膝、髖角度誤差較大，僅供參考', '2d': '膝、髖角度會不準，僅供參考' };
 
 /**
- * Live camera: only some checks run there (ADR-168), so red names what they found, and green only says that the camera
- * angle is fine. Never green while the person is not found or is cut off: standing back into the picture comes before turning.
+ * Live camera: only some checks run there (ADR-168), so red names what they found and nothing is ever green. Otherwise
+ * it only names the camera angle: which one to use depends on what the therapist wants to look at.
  */
 export function livePill(view: ViewKind | null, cues: readonly Pick<Cue, 'id' | 'text'>[] = [], notice?: Pick<TrackingNotice, 'cause' | 'blocking'> | null, squat = true): Pill | null {
   const why = notice && TRACKING_TEXT[notice.cause];
   if (why && notice.blocking) return { tone: 'wait', text: why.problem, detail: why.live };
   if (why && (view === 'oblique' || !cues.length)) return { tone: 'warn', text: `⚠ ${why.problem}`, detail: why.live };
   if (!view) return null;
-  // The live numbers are 2D only, and those are far off from an oblique angle (ADR-113).
-  if (view === 'oblique') return { tone: 'warn', text: '⚠ 斜著站，角度會不準', detail: squat ? '看彎曲角度請側身，看膝蓋往內請正對鏡頭' : '請轉成側身' };
-  return (cues.length ? badPill(NAMES[view], cues, why?.problem) : { tone: 'ok', text: '✓ 站的方向可以', detail: NAMES[view] });
+  if (cues.length && view !== 'oblique') return badPill(NAMES[view], cues, why?.problem);
+  // The live numbers are 2D only: clearly worse from any angle but the side (ADR-113). The squat prompts need the front or the side.
+  return { tone: 'wait', text: NAMES[view], ...(view !== 'side' && { detail: `彎曲角度僅供參考${view === 'oblique' && squat ? '・不提示姿勢問題' : ''}` }) };
 }
 
 const plainCue = ({ id, text }: Pick<Cue, 'id' | 'text'>) => PLAIN_CUE[id] ?? text.replace(/（.*）$/, '');

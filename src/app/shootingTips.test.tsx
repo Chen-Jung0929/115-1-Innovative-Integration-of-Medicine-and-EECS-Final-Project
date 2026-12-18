@@ -19,6 +19,6 @@ describe('filming tips (ADR-098)', () => {
   });
   it('a subset can be shown', () => {
     const html = renderToStaticMarkup(<ShootingTips ids={LIVE_TIP_IDS} />);
-    expect(html).not.toContain('從正面拍'); expect(html).toContain('正側面');
+    expect(html).toContain('從正面或斜前方拍都可以'); expect(html).toContain('正側面');
   });
 });

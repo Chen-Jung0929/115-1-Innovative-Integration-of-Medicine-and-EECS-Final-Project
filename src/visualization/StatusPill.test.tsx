@@ -35,8 +35,8 @@ it('names the first problem in plain words, then everything else that was found'
   expect(pill({ frame: { ...frame, cues: [cue('膝蓋超過腳尖太多'), cue('上身前傾太多')] } })).toEqual({ tone: 'bad', text: '⚠ 膝蓋超過腳尖太多', detail: '正面拍攝・還有：上身前傾太多' });
   expect(pill({ frame: { ...frame, manual: true, cues: [cue('上身前傾太多')] }, notice: { cause: 'feet-cut', blocking: false, locked: false, text: '' } })!.detail).toBe('正面拍攝（手動）・腳沒有完整入鏡');
   expect(livePill('side', [cue('上身前傾太多')])).toEqual({ tone: 'bad', text: '⚠ 上身前傾太多', detail: '側面拍攝' });
-  expect(livePill('oblique', [cue('上身前傾太多')])!.tone).toBe('warn');
-  // Never green, and stepping back comes before turning, while the person is not found or is cut off.
+  expect(livePill('oblique', [cue('上身前傾太多')])!.tone).toBe('wait');
+  // Never green, and the fix comes first, while the person is not found or is cut off.
   expect(livePill('side', [], { cause: 'no-person', blocking: true })).toMatchObject({ tone: 'wait', text: '看不到人' });
   expect(livePill(null, [], { cause: 'no-person', blocking: true })!.tone).toBe('wait');
   expect(livePill(null)).toBeNull();
@@ -47,16 +47,18 @@ it('names the first problem in plain words, then everything else that was found'
   expect(pill({ frame: { ...frame, cues: [cue('頭偏離中線（往左）'), { ...cue('髖關節連線往左傾（兩側髖關節不等高）'), id: 'pelvis' }] } })!.detail).toContain('還有：兩邊髖部不一樣高，左邊比較低');
 });
 it('an uploaded oblique or unclear clip is neutral: where the angles come from, no posture result', () => {
-  for (const view of ['oblique', null] as const) for (const cues of [[], [cue('上身前傾太多')]]) for (const [flexion, says] of [['model', '是估計值'], ['3d', '誤差較大，僅供參考'], ['2d', '會不準，請改拍側面']] as const) {
+  for (const view of ['oblique', null] as const) for (const cues of [[], [cue('上身前傾太多')]]) for (const [flexion, says] of [['model', '是估計值'], ['3d', '誤差較大，僅供參考'], ['2d', '會不準，僅供參考']] as const) {
     const p = pill({ view, flexion, frame: { ...frame, cues } })!;
     expect(p).toMatchObject({ tone: 'wait', text: view ? '斜角拍攝' : '看不出拍攝角度' });
     expect(p.detail).toContain(says);
     expect(p.detail).not.toContain('上身前傾');
   }
-  expect(livePill('oblique')).toEqual({ tone: 'warn', text: '⚠ 斜著站，角度會不準', detail: '看彎曲角度請側身，看膝蓋往內請正對鏡頭' });
-  expect(livePill('oblique', [], null, false)!.detail).toBe('請轉成側身');
-  expect(livePill('side')).toEqual({ tone: 'ok', text: '✓ 站的方向可以', detail: '側面拍攝' });
-  expect(renderToStaticMarkup(<StatusPill pill={livePill('oblique')} />)).toContain('status-pill warn');
+  // Live: names the angle only. No angle is called right or wrong, and nobody is told to turn.
+  expect(livePill('side')).toEqual({ tone: 'wait', text: '側面拍攝' });
+  expect(livePill('frontal')).toEqual({ tone: 'wait', text: '正面拍攝', detail: '彎曲角度僅供參考' });
+  expect(livePill('oblique')).toEqual({ tone: 'wait', text: '斜角拍攝', detail: '彎曲角度僅供參考・不提示姿勢問題' });
+  expect(livePill('oblique', [], null, false)!.detail).toBe('彎曲角度僅供參考');
+  expect(renderToStaticMarkup(<StatusPill pill={livePill('oblique')} />)).toContain('status-pill wait');
   expect(renderToStaticMarkup(<StatusPill pill={null} />)).toBe('');
 });
 it('live: shows and switches a view only after it holds 600 ms', () => {
