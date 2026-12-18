@@ -73,7 +73,7 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
     stroke(ls, rs, BODY);
     stroke(lh, rh, BODY);
     for (const [a, b, text] of [[ls, rs, '肩線'], [lh, rh, '髖關節連線']] as const) {
-      if (typeof a !== 'string' && typeof b !== 'string') { const end = a.x > b.x ? a : b; name(text, { x: end.x + gap * 5, y: end.y }, end, 'left', { ends: [a, b] }); }
+      if (typeof a !== 'string' && typeof b !== 'string') { const end = a.x > b.x ? a : b; name(text, { x: end.x + gap * 5, y: end.y }, end, 'left', text === '肩線' ? { ends: [a, b] } : {}); }
     }
     if (typeof ls !== 'string' && typeof rs !== 'string' && typeof lh !== 'string' && typeof rh !== 'string') {
       const top = midpoint(ls, rs), low = midpoint(lh, rh), part = { x: top.x + (low.x - top.x) * 0.4, y: top.y + (low.y - top.y) * 0.4 };

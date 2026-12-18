@@ -425,7 +425,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   function clearStaleFrame() {
     latest.current = undefined;
     if (!analyzer.current) gate.current?.reset();
-    setFrameStalled(true); setFrame(undefined); setReady(null); viewHold.current.reset(); shownView.current = null; setCameraView(null); hintHold.current.reset(); startTimer.current.reset(); setHint(null); setCues([]);
+    setFrameStalled(true); setFrame(undefined); setReady(null); viewHold.current.pause(); shownView.current = null; setCameraView(null); hintHold.current.reset(); startTimer.current.reset(); setHint(null); setCues([]);
     setLivePelvic(null); setLivePerf(null); setRecent([]); setReconnected(false);
   }
 

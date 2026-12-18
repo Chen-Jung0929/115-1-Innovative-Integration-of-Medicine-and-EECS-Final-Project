@@ -132,7 +132,7 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
       line(f.hipMid, f.shoulderMid, hot.has('trunk') ? ALERT : BODY, wide('trunk'));
       const rightEnd = (a: Point, c: Point) => a.x > c.x ? a : c, sEnd = rightEnd(s1, s2), hEnd = rightEnd(p1, p2);
       say(hot.has('shoulder') ? '兩肩不平' : undefined, '肩線', { x: sEnd.x + unit * 2, y: sEnd.y }, 'left', sEnd, { ends: [s1, s2] });
-      say(cue('pelvis') ? '兩側髖不等高' : undefined, '髖關節連線', { x: hEnd.x + unit * 2, y: hEnd.y }, 'left', hEnd, { ends: [p1, p2] });
+      say(cue('pelvis') ? '兩側髖不等高' : undefined, '髖關節連線', { x: hEnd.x + unit * 2, y: hEnd.y }, 'left', hEnd);
       const middle = { x: f.shoulderMid.x + (f.hipMid.x - f.shoulderMid.x) * 0.4, y: f.shoulderMid.y + (f.hipMid.y - f.shoulderMid.y) * 0.4 };
       say(cue('trunk') ? '上身側傾' : cue('shift') ? '骨盆偏一邊' : undefined, '身體中線', { x: middle.x - unit * 4, y: middle.y }, 'right', middle, { slope: Math.abs(f.hipMid.y - f.shoulderMid.y) < 1 ? 0 : Math.max(-2, Math.min(2, (f.hipMid.x - f.shoulderMid.x) / (f.hipMid.y - f.shoulderMid.y))), run: Math.abs(f.hipMid.y - f.shoulderMid.y) * 0.35 });
       dot(f.shoulderMid, BODY); // left–right stand-in for 胸骨上緣 (height not verified; ~1–4 cm below sternum markers in mocap)

@@ -12,6 +12,19 @@ describe('live camera view', () => {
     // Rising again looks more diagonal for a moment.
     for (let i = 0; i < 8; i++) expect(view.update(15000 + i * 100, { ratio: 0.24, yaw: 62 })).toBe('side');
   });
+  it('a stalled picture does not give the limit a second chance', () => {
+    const view = createLiveView();
+    for (let t = 0; t <= 2000; t += 100) view.update(t, { ratio: 0.22, yaw: 66 });
+    view.pause(); expect(view.bent()).toBeNull();
+    for (let t = 5000; t <= 6000; t += 100) view.update(t, { ratio: 0.23, yaw: 63 });
+    expect(view.bent()).toBe('side');
+    view.pause();
+    for (let t = 9000; t <= 9700; t += 100) view.update(t, { ratio: 0.45, yaw: 45 });
+    expect(view.bent()).toBe('side');
+    view.reset();
+    for (let t = 17000; t <= 18000; t += 100) view.update(t, { ratio: 0.23, yaw: 63 });
+    expect(view.bent()).toBe('oblique');
+  });
   it('turning the body changes the label', () => {
     const view = createLiveView();
     for (let t = 0; t <= 2000; t += 100) view.update(t, { ratio: 0.15, yaw: 80 });
