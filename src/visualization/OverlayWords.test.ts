@@ -20,7 +20,7 @@ describe('words on the video', () => {
   });
   it('keeps every word out from under the status label; the name of a vertical line starts just below it', () => {
     const pill = { x: 8, y: 8, w: 200, h: 60 };
-    const words: Word[] = [{ ...word('基準線', 120, 15, 'name'), slides: true }, word('肩線', 100, 40, 'name'), word('上身側傾', 60, 50, 'alert')];
+    const words: Word[] = [{ ...word('基準線', 120, 15, 'name'), slides: true }, word('肩線', 100, 60, 'name'), word('上身側傾', 60, 50, 'alert')];
     const out = placeWords([{ words, marks: [] }], t => t.length * 12, W, H, U, pill);
     expect(out).toHaveLength(3);
     for (const p of out) expect(apart(p, pill), p.word.text).toBe(true);
@@ -40,5 +40,17 @@ describe('words on the video', () => {
   it('a crowd of names drops some, never a warning', () => {
     const out = place([...Array.from({ length: 60 }, (_, i) => word(`線${i}`, 200, 300, 'name')), word('左膝往內', 200, 300, 'alert')]);
     expect(out.length).toBeLessThan(61); expect(out.some(p => p.word.text === '左膝往內')).toBe(true);
+  });
+  it('keeps every word near its part: a name with no free spot close by is left out, a moved word gets a leader (ADR-165)', () => {
+    const out = place([word('上身前傾 46°', 200, 300, 'alert'), word('左膝往內', 200, 300, 'alert'), word('右膝往內', 200, 300, 'alert'), word('上身側傾', 200, 300, 'alert'), word('兩肩不平', 200, 300, 'alert')], [word('垂直線', 200, 300, 'name')]);
+    const name = out.find(p => p.word.text === '垂直線');
+    expect(name).toBeDefined(); expect(Math.abs(name!.y + name!.h / 2 - 300)).toBeLessThan(U * 7 * 3 + U * 7);
+    out.filter(p => Math.hypot(Math.max(p.x - 200, 0, 200 - p.x - p.w), Math.max(p.y - 300, 0, 300 - p.y - p.h)) > U * 4).forEach(p => expect(p.leader, p.word.text).toBe(true));
+  });
+  it('a word on a slanted line slides along the line when its spot is taken (ADR-165)', () => {
+    const blocker = word('上身側傾', 200, 300, 'alert', 'center'), lean: Word = { ...word('上身前傾 49°', 200, 300, 'alert', 'center'), slope: 1 };
+    const p = place([blocker], [lean]).find(q => q.word.text === '上身前傾 49°')!;
+    const dy = p.y + p.h / 2 - 300, dx = p.x + p.w / 2 - 200;
+    expect(Math.abs(dy)).toBeGreaterThan(0); expect(dx).toBeCloseTo(dy, 0);
   });
 });
