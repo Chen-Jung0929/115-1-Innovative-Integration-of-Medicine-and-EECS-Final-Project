@@ -46,6 +46,8 @@ type Pair<T> = Record<Role, T>;
 /** `rejected`: measured but not trusted; only the label uses it, to say why. */
 interface ViewedFrame { sample?: Sample | undefined; drawn?: Sample | undefined; rejected?: Sample | undefined }
 const sideLabel = { left: '左膝', right: '右膝' };
+/** The change is taken from the shown numbers, so that the row adds up. */
+const tenth = (v: number) => Math.round(v * 10) / 10;
 const tenths = (v: number | null, signed = false) => v === null ? 'N/A' : `${signed && v >= .05 ? '+' : ''}${(Math.round(v * 10) / 10 || 0).toFixed(1)}°`.replace('-', '−');
 const message = (e: unknown) => e instanceof Error ? e.message : '影片無法處理，請換片再試。';
 
@@ -639,7 +641,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         <thead><tr>{['角度','前測','後測','後測 − 前測'].map(h => <th key={h} scope="col">{h}</th>)}</tr></thead>
         <tbody>{bottom.map(r => <tr key={r.key}><th scope="row">{r.key === 'hip' ? `${side === 'left' ? '左' : '右'}${joints.hip}${source ? SOURCE_SUFFIX[source] : ''}` : r.key === 'trunkLean' ? joints.trunkLean : '小腿前傾'}
           {(r.legs || (r.key === 'shank' && viewOf('before') === 'oblique')) && <span className="metric-note">{[r.legs, r.key === 'shank' && viewOf('before') === 'oblique' && OBLIQUE_NOTE].filter(Boolean).join('，')}</span>}</th>
-          <td>{tenths(r.before)}</td><td>{tenths(r.after)}</td><td>{tenths(r.change, true)}</td></tr>)}</tbody></table>}
+          <td>{tenths(r.before)}</td><td>{tenths(r.after)}</td><td>{tenths(r.change === null ? null : tenth(r.after!) - tenth(r.before!), true)}</td></tr>)}</tbody></table>}
       {set.before.repetitions.length !== set.after.repetitions.length &&
         <p className="small">前後測次數不同。整組各取中位數。</p>}
       {roles.some(role => set[role].repetitions.some(rep => rep.incomplete)) && <p className="small">{incompleteText(set)}</p>}
