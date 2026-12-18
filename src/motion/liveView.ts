@@ -6,11 +6,12 @@ import { CHECK_VIEW_POLICY, LATERAL_POLICY, type ViewKind } from '../biomechanic
  * seen on a person who stands still in that direction, it changes only when the numbers pass the limit by a margin: a camera
  * placed right on a limit must not flip between two labels, because the pelvis markers and the source of the angles follow
  * the label. While measuring, the camera stays put and the body moves: raising the arms, curling or sitting up turns the
- * shoulders in every repetition. A view then changes only after it has differed without a break for `measuringChangeMs`.
+ * shoulders in every repetition. A view then changes only after `measuringChangeMs` of upright time without one frame
+ * that agrees with the label; bent time does not count, but does not start the count again either.
  * Someone walking in or turning has not settled, so the plain limits apply until they stand.
  */
 export const LIVE_VIEW_POLICY = {
-  version: 'live-view-v1', windowMs: 2000, firstMs: 600, lostMs: 600, changeMs: 1000, measuringChangeMs: 3000, ratioMargin: 0.06, yawMarginDeg: 6,
+  version: 'live-view-v1', windowMs: 2000, firstMs: 600, lostMs: 600, changeMs: 1000, measuringChangeMs: 3000, maxStepMs: 300, ratioMargin: 0.06, yawMarginDeg: 6,
   /** Settled = over a full window the shoulder turn varied less than this (10th to 90th percentile). */
   settledYawDeg: 14, settledRatio: 0.15,
 } as const;
@@ -32,7 +33,7 @@ const spread = (v: number[]) => { const s = order(v); return s.length ? at(s, 0.
 
 export function createLiveView() {
   // `settled` outlives a stalled picture (the camera has usually not moved), but not a person who left.
-  let shown: ViewKind | null = null, settled: ViewKind | null = null, seen: { t: number; ratio: number; yaw: number | null }[] = [], lostSince: number | null = null, other: { view: ViewKind; since: number } | null = null;
+  let shown: ViewKind | null = null, settled: ViewKind | null = null, seen: { t: number; ratio: number; yaw: number | null }[] = [], lostSince: number | null = null, other: { view: ViewKind; heldMs: number } | null = null, lastT = -Infinity, inSegment = false;
   const clear = () => { shown = null; other = null; seen = []; lostSince = null; };
   return {
     /** One upright frame; null numbers when nobody usable is in the picture. */
@@ -42,7 +43,8 @@ export function createLiveView() {
         if (t - lostSince >= LIVE_VIEW_POLICY.lostMs) { const since = lostSince; clear(); settled = null; lostSince = since; }
         return shown;
       }
-      lostSince = null;
+      lostSince = null; inSegment = measuring;
+      const step = Math.min(Math.max(0, t - lastT), LIVE_VIEW_POLICY.maxStepMs); lastT = t;
       seen = [...seen.filter(s => t - s.t <= LIVE_VIEW_POLICY.windowMs), { t, ...numbers }];
       const age = t - seen[0]!.t;
       if (shown === null && age < LIVE_VIEW_POLICY.firstMs) return null;
@@ -57,14 +59,14 @@ export function createLiveView() {
       if (settled !== null && now !== settled && age < LIVE_VIEW_POLICY.changeMs) now = viewFromNumbers(ratio, yaw, settled, 2);
       // A clear turn changes the label at once; numbers just past a limit must last.
       if (shown === null || now === shown || (!measuring && viewFromNumbers(ratio, yaw, shown) !== shown)) other = null;
-      else if (other?.view !== now) { other = { view: now, since: t }; return shown; }
-      else if (t - other.since < (measuring ? LIVE_VIEW_POLICY.measuringChangeMs : LIVE_VIEW_POLICY.changeMs)) return shown;
+      else if (other?.view !== now) { other = { view: now, heldMs: 0 }; return shown; }
+      else if ((other.heldMs += step) < (measuring ? LIVE_VIEW_POLICY.measuringChangeMs : LIVE_VIEW_POLICY.changeMs)) return shown;
       else other = null;
       if (steady && age >= LIVE_VIEW_POLICY.windowMs * 0.9) settled = now;
       return shown = now;
     },
     /** A bent or lying frame keeps the view; that person is not lost. */
-    bent() { lostSince = null; other = null; return shown; },
+    bent(t: number) { lostSince = null; lastT = t; if (!inSegment) other = null; return shown; },
     /** Another view is waiting to replace the label: measuring must not start yet. */
     changing: () => other !== null,
     /** The picture stalled: show nothing until the person has been seen again. */

@@ -10,23 +10,23 @@ describe('live camera view', () => {
     const yaw = [69, 66, 65.5, 64.6, 66, 64.8, 65.2, 64.5, 66, 64.9, 64.7, 65.4];
     for (let i = 0; i < 120; i++) { const v = view.update(i * 100, { ratio: 0.21 + (i % 3) * 0.01, yaw: yaw[i % yaw.length]! }); if (v) seen.add(v); }
     expect([...seen]).toEqual(['side']);
-    expect(view.bent()).toBe('side');
+    expect(view.bent(0)).toBe('side');
     // Rising again looks more diagonal for a moment.
     for (let i = 0; i < 8; i++) expect(view.update(15000 + i * 100, { ratio: 0.24, yaw: 62 })).toBe('side');
   });
   it('a stalled picture does not give the limit a second chance', () => {
     const view = createLiveView();
     for (let t = 0; t <= 2000; t += 100) view.update(t, { ratio: 0.22, yaw: 66 });
-    expect(view.bent()).toBe('side');
-    view.pause(); expect(view.bent()).toBeNull();
+    expect(view.bent(0)).toBe('side');
+    view.pause(); expect(view.bent(0)).toBeNull();
     for (let t = 5000; t <= 6000; t += 100) view.update(t, { ratio: 0.23, yaw: 63 });
-    expect(view.bent()).toBe('side');
+    expect(view.bent(0)).toBe('side');
     view.pause();
     for (let t = 9000; t <= 9700; t += 100) view.update(t, { ratio: 0.38, yaw: 60 });
-    expect(view.bent()).toBe('side');
+    expect(view.bent(0)).toBe('side');
     view.reset();
     for (let t = 17000; t <= 18000; t += 100) view.update(t, { ratio: 0.23, yaw: 63 });
-    expect(view.bent()).toBe('oblique');
+    expect(view.bent(0)).toBe('oblique');
   });
   it('turning the body changes the label', () => {
     const view = createLiveView();
@@ -86,10 +86,21 @@ describe('live camera view', () => {
     for (let t = 3100; t <= 12000; t += 100) if (view.update(t, { ratio: 0.75, yaw: 5 }, true) === 'frontal') at ??= t;
     expect(at).toBeGreaterThan(5500); expect(at).toBeLessThan(8000);
   });
+  it('someone who turns and goes on squatting while measuring gets the new label', () => {
+    for (const standMs of [500, 1000, 2000]) {
+      const view = createLiveView(); hold(view, 0, 3000, 0.15, 80);
+      let at: number | null = null;
+      for (let t = 3100; t <= 60000 && at === null; t += 100) {
+        const bent = (t - 3100) % (standMs + 1500) >= standMs;
+        if ((bent ? view.bent(t) : view.update(t, { ratio: 0.75, yaw: 5 }, true)) === 'frontal') at = t;
+      }
+      expect(at).not.toBeNull(); expect(at).toBeLessThan(3100 + 22000);
+    }
+  });
   it('time spent bent does not count towards a change', () => {
     const view = createLiveView();
     hold(view, 0, 1100, 0.22, 67);
-    for (let i = 0; i < 4; i++) { view.bent(); expect(hold(view, 2000 + i * 2000, 2400 + i * 2000, 0.24, 62)).toBe('side'); }
+    for (let i = 0; i < 4; i++) { view.bent(1900 + i * 2000); expect(hold(view, 2000 + i * 2000, 2400 + i * 2000, 0.24, 62)).toBe('side'); }
   });
   it('after a stall a clearly different direction shows at once', () => {
     const view = createLiveView();
