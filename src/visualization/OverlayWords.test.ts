@@ -18,6 +18,21 @@ describe('words on the video', () => {
       expect(p.x).toBeGreaterThanOrEqual(0); expect(p.x + p.w).toBeLessThanOrEqual(W); expect(p.y).toBeGreaterThanOrEqual(0); expect(p.y + p.h).toBeLessThanOrEqual(H * 0.92);
     }
   });
+  it('keeps every word out from under the status label; the name of a vertical line starts just below it', () => {
+    const pill = { x: 8, y: 8, w: 200, h: 60 };
+    const words: Word[] = [{ ...word('基準線', 120, 15, 'name'), slides: true }, word('肩線', 100, 40, 'name'), word('上身側傾', 60, 50, 'alert')];
+    const out = placeWords([{ words, marks: [] }], t => t.length * 12, W, H, U, pill);
+    expect(out).toHaveLength(3);
+    for (const p of out) expect(apart(p, pill), p.word.text).toBe(true);
+    const line = out.find(p => p.word.slides)!;
+    expect(line.x).toBeCloseTo(120, 6); expect(line.y).toBeLessThan(pill.y + pill.h + 10); expect(line.leader).toBe(false);
+    // Beside the label there is room, so it stays at the top.
+    expect(placeWords([{ words: [{ ...word('基準線', 300, 15, 'name'), slides: true }], marks: [] }], t => t.length * 12, W, H, U, pill)[0]!.y).toBeLessThan(10);
+  });
+  it('a hint is larger than the other words and still fits across a narrow picture', () => {
+    const at = (unit: number) => placeWords([{ words: [word('請讓雙腳完整入鏡，並移開遮擋物', W / 2, H * .87, 'hint', 'center')], marks: [] }], t => t.length * unit * 5, W, H, unit)[0]!;
+    for (const unit of [W / 170, W / 170 * 1.6]) { const p = at(unit); expect(p.w).toBeLessThan(W * .95); expect(p.x + p.w / 2).toBeCloseTo(W / 2, 0); expect(p.h).toBeGreaterThan(W / 170 * 7 * 1.5); }
+  });
   it('avoids marks (joints, pelvis rings) when there is room beside them', () => {
     const [p] = placeWords([{ words: [word('重心', 200, 300, 'name')], marks: [{ x: 215, y: 300 }] }], t => t.length * 12, W, H, U);
     expect(apart(p!, { x: 215 - U, y: 300 - U, w: U * 2, h: U * 2 })).toBe(true);

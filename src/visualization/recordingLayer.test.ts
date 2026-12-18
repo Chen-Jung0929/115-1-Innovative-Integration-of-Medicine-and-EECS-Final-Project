@@ -84,6 +84,19 @@ describe('live annotated recording', () => {
     expect(labels(second({ ...front, sourceTimeMs: 0 }))).toEqual(two);
   });
 
+  it('follows the camera angle named on the picture, whatever a single deep frame looks like', () => {
+    const { sample: front, W, H } = recording('Cam2');
+    const at = (ms: number) => ({ ...front, sourceTimeMs: ms }), next = createLiveOverlayFrames(W, H);
+    expect(next(at(0), 'side').pelvisView).toBe('side');
+    expect(next(at(5000), 'side').pelvisView).toBe('side');
+    expect(next(at(5100), 'frontal').pelvisView).toBe('frontal');
+    // Oblique from the front: the two-ASIS drawing, after the usual hold.
+    const oblique = createLiveOverlayFrames(W, H);
+    expect(oblique(at(0), 'side').pelvisView).toBe('side');
+    expect(oblique(at(100), 'oblique').pelvisView).toBe('side');
+    expect(oblique(at(800), 'oblique').pelvisView).toBe('frontal');
+  });
+
   it('never composites a cached layer onto a rejected or manually invalidated observation', () => {
     const { sample, output, draw } = recording();
     draw(output, sample, style);

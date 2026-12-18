@@ -15,9 +15,9 @@ export interface LiveOverlayFrame {
  * A new segment always starts with its own camera view, even within the same file. */
 export function createLiveOverlayFrames(width: number, height: number) {
   const hold = createPelvisViewHold();
-  return (sample: Sample): LiveOverlayFrame => ({
+  return (sample: Sample, shown?: ViewKind | null): LiveOverlayFrame => ({
     sample,
-    pelvisView: canDrawPelvis(sample, width, height) ? hold(sample, width, height) : null,
+    pelvisView: canDrawPelvis(sample, width, height) ? hold(sample, width, height, shown) : null,
   });
 }
 

@@ -19,7 +19,7 @@ import type { LivePerformance } from '../domain/performance';
 import { flexionProxy, kneeAngle } from '../biomechanics/knee';
 import { downloadFile, toCsv } from '../export/csv';
 import { Overlay } from '../visualization/Overlay';
-import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
+import { BodyReferenceOverlay, referenceView } from '../visualization/BodyReferenceOverlay';
 import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { GuideOverlay, liveGuideFrame, useHeldGuides } from '../visualization/GuideOverlay';
 import { LineLegend } from '../visualization/LineLegend';
@@ -502,7 +502,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     perf.current?.sample(next.sampleIndex, inferenceMs, performance.now() - (meta.captureTime ?? meta.presentationTime), basis);
     if (next.sampleIndex % LIVE_SAMPLING_HZ === 0) setLivePerf(perf.current?.summary() ?? null);
     next.liveAngles = (liveAngles.current ??= newLiveAngles(c.width, c.height)).read(next, t, shownView.current);
-    latest.current = overlayFrames.current!(next);
+    latest.current = overlayFrames.current!(next, shownView.current);
     setFrame(latest.current); setLiveNotice(held);
     setCues(squatRef.current ? cueShow.current(next.sourceTimeMs, liveChecks.current?.(next, shownView.current) ?? []) : []);
     const pw = pelvicRef.current.weights;
@@ -510,7 +510,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     if (pelvicTracker.current) {
       // About 6 model steps per 10 Hz sample (≈2 ms on a desktop, measured in Node; phones are likely 3–5× slower).
       const tilt = pelvicTracker.current.push(next.sourceTimeMs, next.tracking.accepted ? next : null);
-      const v = classifyView(next.landmarks, runInfo.current?.width ?? 1, runInfo.current?.height ?? 1), now = v === 'side' || v === 'oblique', pv = pelvicView.current;
+      const v = shownView.current ?? classifyView(next.landmarks, runInfo.current?.width ?? 1, runInfo.current?.height ?? 1), now = v === 'side' || v === 'oblique', pv = pelvicView.current;
       if (now !== pv.cand) { pv.cand = now; pv.since = next.sourceTimeMs; }
       if (pv.cand !== pv.stable && next.sourceTimeMs - pv.since >= 600) pv.stable = pv.cand;
       const sideView = pv.stable;
@@ -670,7 +670,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   async function enableSensor() { const r = await requestOrientationPermission(); setSensor(r === 'granted' ? 'on' : r); }
 
   const live = state === 'live';
-  const pill = livePill(cameraView, cues, liveNotice, squatCues);
+  const pill = livePill(cameraView, cues, liveNotice, sample?.liveAngles?.source);
   // The picture sits below the settings card (a full screen down on a phone): bring it up once the camera is on.
   useEffect(() => {
     if (live) document.getElementById('live-view-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -796,8 +796,8 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           style={{ '--source-ratio': size.width / size.height } as CSSProperties} hidden={state === 'off'}>
           <video ref={video} playsInline muted aria-label="即時鏡頭畫面" />
           {!frameStalled && <Overlay sample={sample} width={size.width} height={size.height} side={side} muted={showReferenceLines} />}
-          {showReferenceLines && <BodyReferenceOverlay sample={sample} width={size.width} height={size.height} />}
-          {guideFrame && <GuideOverlay sample={sample} frame={guideFrame} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} bodyNames held={guideHeld} />}
+          {showReferenceLines && <BodyReferenceOverlay sample={sample} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} />}
+          {guideFrame && <GuideOverlay sample={sample} frame={guideFrame} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} held={guideHeld} />}
           {live && !frameStalled && measuring && !(startCue > 0 && startGood && !liveNotice && pill?.tone === 'wait') && <StatusPill pill={pill} />}
           {live && !frameStalled && measuring && pill?.tone === 'bad' && sample && <CueCircles cues={cues} landmarks={sample.landmarks} width={size.width} height={size.height} />}
           {live && !frameStalled && !measuring && hint && <PositionGuide hint={hint} held={(ready?.heldMs ?? 0) / READY_POLICY.holdMs} width={size.width} height={size.height} mirrored={mirrored} />}
@@ -812,7 +812,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {live && referenceLines && !markers.model && !markers.failed && <p role="status" className="small muted">載入團隊標線…</p>}
         {showReferenceLines && markers.model && sample?.tracking.accepted && !pelvisDrawing &&
           <p className="small muted">這一格無法估計骨盆標線</p>}
-        {(guideFrame || pelvisDrawing) && <LineLegend view={guideFrame?.view ?? pelvisDrawing?.kind} checks={false} guides={!!guideFrame && guideFrame.view !== 'oblique'} live pelvis={pelvisDrawing?.kind} names={lineNames} onNames={setLineNames} />}
+        {showReferenceLines && <LineLegend view={sample && referenceView(sample.landmarks, size.width, size.height)} checks={false} guides={!!guideFrame && guideFrame.view !== 'oblique'} live pelvis={pelvisDrawing?.kind} names={lineNames} onNames={setLineNames} />}
         {live && measuring && livePerf && <PerformanceDetails perf={livePerf} />}
       </div><div className="readout" data-sample-index={sample?.sampleIndex} data-source-time-ms={sample?.sourceTimeMs}>
         <div className="group"><h3 className="group-title">{liveAnglesTitle(sample?.liveAngles)}</h3>

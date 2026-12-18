@@ -35,6 +35,8 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
     };
     const dot = (p: Point, color: string, r = unit * 1.6) => { marks.push(p); ctx.fillStyle = color; ctx.strokeStyle = '#101b1e'; ctx.lineWidth = unit * 0.5; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); };
     const label = (text: string, at: Point, align: Word['align'] = 'left', level: Word['level'] = 'name') => { words.push({ text, at, align, level }); };
+    /** The name of a vertical line from the top of the picture. */
+    const topLabel = (text: string, x: number, level: Word['level'] = 'name') => { words.push({ text, at: { x: x + unit * 2, y: unit * 6 }, align: 'left', level, slides: true }); };
     const past = (alert: boolean) => alert ? 'alert' as const : 'name' as const;
     /** Line through `c` at `tiltDeg` (+ = person's left side lower), half-length `half`. */
     const tilted = (c: Point, tiltDeg: number, half: number, leftDir: number): [Point, Point] => {
@@ -46,7 +48,7 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
     const wide = (part: BodyPart, base = 1) => unit * base * (hot.has(part) ? 2 : 1);
     /** Field report 2026-12-14: a toe hidden by a desk was still drawn. Hide its line and ask for the feet instead. */
     // Above the video's own control bar, which covers roughly the bottom 8 % while it is shown.
-    const feetHint = () => label(FEET_HINT, { x: width / 2, y: height * 0.87 }, 'center', 'note');
+    const feetHint = () => label(FEET_HINT, { x: width / 2, y: height * 0.87 }, 'center', 'hint');
 
     // Side view (handout p.12): toe plumb line, trunk vs vertical, values next to the body.
     if (frame.view === 'side' && frame.lateral) {
@@ -61,12 +63,12 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
       const sb = frame.sideBaseline;
       if (sb.state === 'locked' && frame.sideFootAway) {
         line({ x: sb.x, y: 0 }, { x: sb.x, y: Math.min(height, sb.heelY + unit * 8) }, REF_OLD, unit * 0.9, [unit * 3, unit * 2.5]);
-        label(frame.sideCalibration === 'whole-video' ? WHOLE_VIDEO_AWAY : OLD_LABEL, { x: sb.x + unit * 2, y: unit * 6 }, 'left', 'note');
+        topLabel(frame.sideCalibration === 'whole-video' ? WHOLE_VIDEO_AWAY : OLD_LABEL, sb.x, 'note');
       } else if (sb.state === 'locked') {
         const bc = plumbHot ? ALERT : REF;
         // Prompted: thicker as well as red, so it does not rest on colour alone.
         line({ x: sb.x, y: 0 }, { x: sb.x, y: Math.min(height, sb.heelY + unit * 8) }, bc, plumbHot ? unit * 2 : unit * 1.1);
-        if (names) label('基準線', { x: sb.x + unit * 2, y: unit * 6 });
+        if (names) topLabel('基準線', sb.x);
         const ear = pt(SIDE_PLUMB_INDICES[lat.side].ear);
         if (ear) dot(ear, '#fff', unit * 1.6);
         const sh = frame.sidePlumb?.shoulder;
@@ -106,8 +108,8 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
     if (frame.view !== 'frontal' || typeof f === 'string') return clearBoard;
     // Vertical baseline, locked at the standing calibration.
     const b = frame.baseline;
-    if (b.state === 'locked' && frame.footAway) { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, REF_OLD, unit * 1, [unit * 3, unit * 2.5]); label(OLD_LABEL, { x: b.x + unit * 2, y: unit * 6 }, 'left', 'note'); }
-    else if (b.state === 'locked') { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, REF, unit * 1.2); if (names) label('基準線', { x: b.x + unit * 2, y: unit * 6 }); }
+    if (b.state === 'locked' && frame.footAway) { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, REF_OLD, unit * 1, [unit * 3, unit * 2.5]); topLabel(OLD_LABEL, b.x, 'note'); }
+    else if (b.state === 'locked') { line({ x: b.x, y: 0 }, { x: b.x, y: Math.min(height, b.heelY + unit * 4) }, REF, unit * 1.2); if (names) topLabel('基準線', b.x); }
 
     /** Beside its line: what is off (red) when prompted, else the line's name when asked for. */
     const say = (cue: string | undefined, name: string, at: Point, align: 'left' | 'right') => { const text = cue ?? (names ? name : null); if (text) label(text, at, align, past(!!cue)); };

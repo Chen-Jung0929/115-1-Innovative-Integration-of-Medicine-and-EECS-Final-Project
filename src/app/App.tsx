@@ -28,7 +28,7 @@ import { hipFlexionProxy } from '../biomechanics/posture';
 import { Metric } from './Metric';
 import { OBLIQUE_NOTE, PelvicMetric, usePelvicWeights } from './PelvicTilt';
 import { clampBody, pelvisAtTime, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
-import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
+import { BodyReferenceOverlay, referenceView } from '../visualization/BodyReferenceOverlay';
 import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame, pelvisViewForClip } from '../visualization/PelvisOverlay';
 import { angleModelVariant, loadAngleStudent, pelvisModelVariant, usePelvisStudent, type AngleModelVariant } from './studentAsset';
 import type { AngleStudentModel } from '../biomechanics/angleStudent';
@@ -137,7 +137,7 @@ export function App() {
   const showSquatLines = squatChecks && frontalView;
   const visibleChartMetric = squatChecks || chartMetric === 'knee3d' || chartMetric === 'kneeModel' ? chartMetric : 'knee';
   const [baselineSource,setBaselineSource]=useState<BaselineSource>('standing-trunk');
-  const [obliqueRef,setObliqueRef]=useState(true);
+  const [obliqueRef,setObliqueRef]=useState(false);
   const [viewChoice,setViewChoice]=useState<ViewChoice>('auto');
   /** Optional body size for the experimental pelvic tilt change (ADR-101); shared by video and camera. */
   const [body, setBody] = useState<BodySize>(() => clampBody({}));
@@ -510,7 +510,7 @@ export function App() {
             {/* Beta guides sit under the check lines, so no guide line crosses a value on the picture. */}
             {showReferenceLines && useSquatOverlay && moreGuides && <GuideOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} held={sample && guideHold?.get(sample.sampleIndex)} />}
             {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
-            {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} width={sourceWidth} height={sourceHeight} />}
+            {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
             {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
             {showReferenceLines && <OverlayWords board={wordBoard} width={sourceWidth} height={sourceHeight} />}
             {session && !selecting && pill?.tone === 'bad' && cue.frame && drawnFeet && <CueCircles cues={cue.frame.cues} landmarks={drawnFeet.landmarks} width={sourceWidth} height={sourceHeight} />}
@@ -520,7 +520,7 @@ export function App() {
         </VideoReview>
         {showReferenceLines && useSquatOverlay
           ? <LineLegend names={lineNames} onNames={setLineNames} view={frontalFrame?.view} guides={moreGuides && (frontalFrame?.view === 'side' || !frontalFrame?.approximate)} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />
-          : pelvisDrawing && <LineLegend names={lineNames} onNames={setLineNames} view={pelvisDrawing.kind} checks={false} pelvis={pelvisDrawing.kind} />}
+          : showReferenceLines && <LineLegend names={lineNames} onNames={setLineNames} view={drawn && referenceView(drawn.landmarks, sourceWidth, sourceHeight)} checks={false} pelvis={pelvisDrawing?.kind} />}
         {pelvisDrawing?.source === 'enhancer' && <p className="small muted">目前使用備用的骨盆估計。</p>}
         {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">找不到站穩的畫面，基準線用最接近站直的幾格。</p>}
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>

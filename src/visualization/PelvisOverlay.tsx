@@ -64,11 +64,15 @@ function frameLooksFrontal(sample: Sample, width: number, height: number): boole
  * Live camera and its annotated recording (ADR-142): there is no whole clip, so the two-ASIS vs ASIS/PSIS/C7 choice
  * follows the frames but only switches after the new reading has held for `holdMs`, so a body near the side/oblique
  * limit does not flip the drawing every frame. Returns the `view` to pass to `pelvisPointsForFrame`.
+ * `shown` is the camera angle named on the picture, read while the person is upright. Side and frontal decide the drawing
+ * at once, so the marks and the label always agree: a deep squat seen from the side can look frontal frame by frame.
  */
 export function createPelvisViewHold(holdMs = 600) {
   let stable: boolean | null = null, cand = false, since = 0;
-  return (sample: Sample, width: number, height: number): ViewKind => {
-    const now = frameLooksFrontal(sample, width, height), t = sample.sourceTimeMs;
+  return (sample: Sample, width: number, height: number, shown?: ViewKind | null): ViewKind => {
+    const t = sample.sourceTimeMs;
+    if (shown === 'side' || shown === 'frontal') { stable = cand = shown === 'frontal'; since = t; return shown; }
+    const now = shown === 'oblique' ? noseTowardCamera(sample.landmarks) ?? stable ?? true : frameLooksFrontal(sample, width, height);
     if (stable === null || t < since) { stable = cand = now; since = t; } // first frame, or a new segment restarted the clock
     if (now !== cand) { cand = now; since = t; }
     if (cand !== stable && t - since >= holdMs) stable = cand;

@@ -18,20 +18,19 @@ const rest = ({ id, text }: Pick<Cue, 'id' | 'text'>) => {
 export interface Pill { tone: 'ok' | 'warn' | 'bad' | 'wait'; text: string; detail?: string }
 
 /** Where the big knee and hip numbers of an oblique or unclear clip come from. In the lab, from cameras placed at ±45°, the angle model is about as good as from the side (ADR-114, 115). The 3D fallback says what it is, in the words of the live page (ADR-170). */
-const SOURCE: Record<FlexionSource, string> = { model: '膝、髖角度是估計值', '3d': '膝、髖角度是 3D 估計', '2d': '膝、髖角度僅供參考' };
+const SOURCE: Record<FlexionSource, string> = { model: '膝、髖由模型估計', '3d': '膝、髖是 3D 估計', '2d': '膝、髖角度僅供參考' };
 
 /**
  * Live camera: only some checks run there (ADR-168), so red names what they found and nothing is ever green. Otherwise
  * it only names the camera angle: which one to use depends on what the therapist wants to look at.
  */
-export function livePill(view: ViewKind | null, cues: readonly Pick<Cue, 'id' | 'text'>[] = [], notice?: Pick<TrackingNotice, 'cause' | 'blocking'> | null, squat = true): Pill | null {
+export function livePill(view: ViewKind | null, cues: readonly Pick<Cue, 'id' | 'text'>[] = [], notice?: Pick<TrackingNotice, 'cause' | 'blocking'> | null, flexion?: FlexionSource): Pill | null {
   const why = notice && TRACKING_TEXT[notice.cause];
   if (why && notice.blocking) return { tone: 'wait', text: why.problem, detail: why.live };
   if (why && (view === 'oblique' || !cues.length)) return { tone: 'warn', text: `⚠ ${why.problem}`, detail: why.live };
   if (!view) return null;
   if (cues.length && view !== 'oblique') return badPill(NAMES[view], cues, why?.problem);
-  // The knee number names its own source (2D or 3D, ADR-169). The squat prompts need the front or the side.
-  return { tone: 'wait', text: NAMES[view], ...(view === 'oblique' && squat && { detail: '不提示姿勢問題' }) };
+  return { tone: 'wait', text: NAMES[view], ...(view === 'oblique' && flexion && { detail: SOURCE[flexion] }) };
 }
 
 const plainCue = ({ id, text }: Pick<Cue, 'id' | 'text'>) => PLAIN_CUE[id] ?? text.replace(/（.*）$/, '');

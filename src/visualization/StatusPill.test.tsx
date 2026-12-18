@@ -47,7 +47,7 @@ it('names the first problem in plain words, then everything else that was found'
   expect(pill({ frame: { ...frame, cues: [cue('頭偏離中線（往左）'), { ...cue('髖關節連線往左傾（兩側髖關節不等高）'), id: 'pelvis' }] } })!.detail).toContain('還有：兩邊髖部不一樣高，左邊比較低');
 });
 it('an uploaded oblique or unclear clip is neutral: where the angles come from, no posture result', () => {
-  for (const view of ['oblique', null] as const) for (const cues of [[], [cue('上身前傾太多')]]) for (const [flexion, says] of [['model', '是估計值'], ['3d', '3D 估計'], ['2d', '僅供參考']] as const) {
+  for (const view of ['oblique', null] as const) for (const cues of [[], [cue('上身前傾太多')]]) for (const [flexion, says] of [['model', '由模型估計'], ['3d', '3D 估計'], ['2d', '僅供參考']] as const) {
     const p = pill({ view, flexion, frame: { ...frame, cues } })!;
     expect(p).toMatchObject({ tone: 'wait', text: view ? '斜角拍攝' : '看不出拍攝方向' });
     expect(p.detail).toContain(says);
@@ -56,8 +56,9 @@ it('an uploaded oblique or unclear clip is neutral: where the angles come from, 
   // Live: names the angle only. No angle is called right or wrong, and nobody is told to turn.
   expect(livePill('side')).toEqual({ tone: 'wait', text: '側面拍攝' });
   expect(livePill('frontal')).toEqual({ tone: 'wait', text: '正面拍攝' });
-  expect(livePill('oblique')).toEqual({ tone: 'wait', text: '斜角拍攝', detail: '不提示姿勢問題' });
-  expect(livePill('oblique', [], null, false)!.detail).toBeUndefined();
+  // The second line is the same on both pages.
+  for (const flexion of ['model', '3d'] as const) expect(livePill('oblique', [], null, flexion)).toEqual(pill({ view: 'oblique', flexion }));
+  expect(livePill('oblique')!.detail).toBeUndefined();
   expect(renderToStaticMarkup(<StatusPill pill={livePill('oblique')} />)).toContain('status-pill wait');
   expect(renderToStaticMarkup(<StatusPill pill={null} />)).toBe('');
 });
