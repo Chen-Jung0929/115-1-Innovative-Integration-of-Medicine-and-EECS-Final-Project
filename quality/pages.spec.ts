@@ -73,7 +73,7 @@ test('@smoke shank lean uses reliable side-view landmarks only', async ({ page }
   side[29] = { ...side[29]!, x: .37, y: .93 };
   side[31] = { ...side[31]!, x: .52, y: .93 };
   const occluded = side.map((point, i) => i === 27 || i === 28 ? { ...point, visibility: 0 } : point);
-  for (const [pose, expected] of [[side, '24°'], [syntheticPose(), 'N/A'], [occluded, 'N/A']] as const) {
+  for (const [pose, expected] of [[side, '24°'], [syntheticPose(), null], [occluded, 'N/A']] as const) {
     await page.goto('./');
     await mockInference(page, pose);
     await page.getByLabel('影片檔：').setInputFiles(video);
@@ -81,7 +81,9 @@ test('@smoke shank lean uses reliable side-view landmarks only', async ({ page }
     await page.getByRole('button', { name: '開始分析', exact: true }).click();
     await expect(page.getByText('分析完成；', { exact: false })).toBeVisible({ timeout: 25_000 });
     const metric = page.locator('.metric').filter({ has: page.getByRole('heading', { name: '小腿前傾' }) });
-    await expect(metric.locator('.angle')).toHaveText(expected);
+    // From the front the row is left out, as on the live page (ADR-174).
+    if (expected === null) await expect(metric).toHaveCount(0);
+    else await expect(metric.locator('.angle')).toHaveText(expected);
     const csv = await downloadText(page, /^下載 CSV$/);
     expect(csv.split('\n')[0]).not.toMatch(/tibia|shank/i);
   }
@@ -437,7 +439,8 @@ for (const { activity, label, pose } of [
       canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data.some((value, index) =>
         index % 4 === 3 && value > 0))).toBe(true);
     const posture = page.getByRole('heading', { name: /深蹲姿勢/ });
-    const lines = page.getByRole('switch', { name: '顯示標線' });
+    // Offered for squats only, with the check lines.
+    const lines = page.getByRole('switch', { name: '更多參考線 Beta' });
     const chart = page.getByLabel('曲線指標');
     const expectBasicReview = async () => {
       await expect(posture).toHaveCount(0);
