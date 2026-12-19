@@ -21,22 +21,25 @@ export const isAngle = (t: string | null | undefined): t is string => !!t?.endsW
 /**
  * ADR-185: the chosen angles, each a number at the opening of its small arc; the colour says whose it is (right orange, left
  * blue, trunk yellow), so no names. The values come from the page. From the side the two halves of the body lie over each
- * other: only the nearer one is marked. From the front the bend of knee and hip points at the camera: a number, no arc.
+ * other: only the nearer one is marked. From an angle the other leg stands in the
+ * opening, so knee and hip numbers go on the outer side of their joint, as from the front. From the front the bend of knee and hip points at the camera: a number, no arc.
  */
 export function angleWords(sample: Sample | undefined, angles: AngleTexts, chosen: ReadonlySet<AngleId>, width: number, height: number, shown?: ViewKind | null, unit = overlayUnit(width), /** Keeps a number on its side of the joint while the picture moves. */ hold: (key: string, sign: number) => number = (_, sign) => sign): Word[] {
   if (!sample?.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return [];
-  const { landmarks } = sample, view = referenceView(landmarks, width, height, shown), side = view === 'side', near = nearSide(landmarks), bends = side || view === 'oblique';
+  const { landmarks } = sample, view = referenceView(landmarks, width, height, shown), side = view === 'side', near: 'left' | 'right' = hold('近側', nearSide(landmarks) === 'left' ? 1 : -1) > 0 ? 'left' : 'right', bends = side || view === 'oblique';
   const at = (i: number): Point | null => { const p = sourcePoint(landmarks, i, width, height); return typeof p === 'string' ? null : p; };
   const middle = (i: number): Point | null => { if (side) return at(i + (near === 'left' ? 0 : 1)); const a = at(i), b = at(i + 1); return a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : null; };
   const to = (a: Point | null, b: Point | null): Point | null => { if (!a || !b) return null; const x = b.x - a.x, y = b.y - a.y, l = Math.hypot(x, y); return l > 1 ? { x: x / l, y: y / l } : null; };
   const front = Math.sign([0, 1].reduce((sum, i) => sum + (landmarks[31 + i]?.x ?? 0) - (landmarks[29 + i]?.x ?? 0), 0)) || 1, up = { x: 0, y: -1 }, words: Word[] = [];
   /** `open`: which way (left or right on the picture) the number goes while the bend is too small to have an opening. */
-  const mark = (about: string, text: string, p: Point | null, from: Point | null, body: Point | null, size: number, color: string, open: number, apart: readonly (Point | null)[] = []) => {
+  const mark = (about: string, text: string, p: Point | null, from: Point | null, body: Point | null, size: number, color: string, open: number, apart: readonly (Point | null)[] = [], /** From an angle: the outer side of the joint, the other leg takes the room at the opening. */ out?: number) => {
     if (!p || !from || !body) return;
     const r = unit * size, t = turn(from, body), has = Math.abs(t) * 180 / Math.PI >= LEAST_ARC_DEG, start = Math.atan2(body.y, body.x);
+    const arc = has ? { arc: { at: p, from, to: body, r, color } } : {};
+    if (out) { words.push({ ...number(about, text, p, r * .8, out > 0 ? 0 : Math.PI, about.endsWith('髖') ? -out : out, color), ...arc, ...(about.endsWith('髖') && { within: 1.2 }), apart: apart.filter(q => q !== null) }); return; }
     // Turning from the body towards the dashed line; nearly straight, towards the usual side.
     const sign = hold(about, has ? -Math.sign(t) : Math.sign(Math.cos(start + 1) - Math.cos(start - 1)) === open ? 1 : -1), half = Math.max(Math.abs(t) / 2, .95);
-    words.push({ ...number(about, text, p, r, start + sign * half, sign, color), ...(has && { arc: { at: p, from, to: body, r, color } }), apart: apart.filter(q => q !== null) });
+    words.push({ ...number(about, text, p, r, start + sign * half, sign, color), ...arc, apart: apart.filter(q => q !== null) });
   };
   /** Wanted at the middle of the opening; if taken, a little further out or turned further away from the body, never across. */
   const number = (about: string, text: string, p: Point, r: number, angle: number, away: number, color: string): Word => {
@@ -49,16 +52,20 @@ export function angleWords(sample: Sample | undefined, angles: AngleTexts, chose
     const has = (['left', 'right'] as const).filter(s => isAngle(angles[id]?.[s]));
     for (const s of side && has.length > 1 ? [near] : has) {
       const o = s === 'left' ? 0 : 1, p = at(joint + o), other = at(joint + 1 - o), color = o ? RIGHT : LEFT, text = angles[id]![s]!, about = `${o ? '右' : '左'}${name}`;
-      const same = (id === 'knee' ? [23] : id === 'hip' ? [25] : id === 'elbow' ? [11] : [13]).map(i => at(i + o));
+      const leg = id === 'knee' || id === 'hip', same: (Point | null)[] = (id === 'knee' ? [23] : id === 'hip' ? [25] : id === 'elbow' ? [11] : [13]).map(i => at(i + o));
+      if (leg && !side) same.push(at(23 + 1 - o), at(25 + 1 - o));
+      const out = leg && !side ? hold(`${about}外側`, p && other ? Math.sign(p.x - other.x) || 1 : o ? -1 : 1) : 0;
       // The upper arm is measured from the body's own side, the others from straight.
-      if (bends || id === 'elbow' || id === 'arm') mark(about, text, p, id === 'arm' ? to(p, at(above + o)) : to(at(above + o), p), to(p, at(below + o)), 4.8, color, id === 'knee' ? front : -front, same);
-      else if (p) { const out = hold(about, other ? Math.sign(p.x - other.x) || 1 : o ? -1 : 1); words.push({ ...number(about, text, p, unit * 2, out > 0 ? 0 : Math.PI, id === 'hip' ? -out : out, color), apart: same.flatMap(q => q ?? []) }); }
+      if (bends || id === 'elbow' || id === 'arm') mark(about, text, p, id === 'arm' ? to(p, at(above + o)) : to(at(above + o), p), to(p, at(below + o)), 4.8, color, id === 'knee' ? front : -front, same, out);
+      else if (p) words.push({ ...number(about, text, p, unit * 2, out > 0 ? 0 : Math.PI, id === 'hip' ? -out : out, color), apart: same.flatMap(q => q ?? []) });
     }
   }
   const shoulder = middle(11), hip = middle(23);
   if (chosen.has('trunk') && isAngle(angles.trunk)) mark('上身前傾', angles.trunk, hip, up, to(hip, shoulder), 8, TRUNK, -front);
   if (chosen.has('side-lean') && isAngle(angles['side-lean'])) mark('上身側彎', angles['side-lean'], hip, up, to(hip, shoulder), 8, TRUNK, -1);
   if (chosen.has('shank') && angles.shank && isAngle(angles.shank.text)) { const o = angles.shank.side === 'left' ? 0 : 1; mark('小腿前傾', angles.shank.text, at(27 + o), up, to(at(27 + o), at(25 + o)), 8, o ? RIGHT : LEFT, -front); }
+  // The trunk's number stays above the hips and its thin line starts on the trunk, or it would look like one of the hip's.
+  for (const w of words) if (w.color === TRUNK && w.part && hip && shoulder) { const on = to(hip, shoulder); if (on && on.y < -.5) { w.spots = w.spots!.map(q => ({ x: q.x, y: Math.min(q.y, hip.y - unit * 7) })); w.part = { x: hip.x + on.x * unit * 8, y: hip.y + on.y * unit * 8 }; } }
   // No arc can show these two, so they keep a word: a change since standing, and how straight the body is.
   const gap = unit * 5;
   if (chosen.has('pelvis') && isAngle(angles.pelvis) && hip) { const back = side ? -front : -1; words.push({ text: `骨盆 ${angles.pelvis}`, at: { x: hip.x + back * gap * 1.4, y: hip.y }, part: hip, align: back > 0 ? 'left' : 'right', level: 'name', color: EST, value: true, drop: .6, within: 2.2 }); }
@@ -86,6 +93,7 @@ export function AngleWords({ sample, angles: given, shown, width, height, board,
     const keep = steady.current, now = performance.now(), flip = (p: Point) => ({ x: width - p.x, y: p.y });
     const words = angleWords(sample, keep ? keep.numbers(given, now) : given, chosen, width, height, shown, overlayUnit(width) * textScale, keep ? (key, sign) => keep.side(key, sign, now) : undefined);
     // The trunk number is written here only, and not at all when it is not chosen.
+    if (!keep) for (const w of words) w.still = true;
     board.set('angles', { marks: [], hides: ['上身前傾'],
       words: !mirrored ? words : words.map(w => ({ ...w, at: flip(w.at), part: flip(w.part!), ...(w.spots && { spots: w.spots.map(flip) }), ...(w.apart && { apart: w.apart.map(flip) }), ...(w.clear && { clear: w.clear.map(([a, b]) => [flip(a), flip(b)] as const) }),
         ...(w.arc && { arc: { ...w.arc, at: flip(w.arc.at), from: { x: -w.arc.from.x, y: w.arc.from.y }, to: { x: -w.arc.to.x, y: w.arc.to.y } } }),

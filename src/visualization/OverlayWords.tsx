@@ -14,6 +14,8 @@ export interface Word {
   about?: string;
   /** Places to try for its middle, best first, instead of beside `at`: all on one side of the joint, so it never jumps across. */
   spots?: readonly Point[];
+  /** A paused picture: the best place for this frame, whatever came before. */
+  still?: boolean;
   /** The small arc this number belongs to: drawn only when the number is. */
   arc?: Arc;
   /** Wanted place: the text starts here (`left`), ends here (`right`) or is centred here. */
@@ -75,7 +77,7 @@ const touches = (a: Point, b: Point, box: Box) => {
 const shared = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 
 /** Where each word sat on the last frame, as the spot it took among its choices: beside its part `left`-th way out, `k` steps up or down. */
-export type WordMemory = Map<string, { left: number; k: number }>;
+export type WordMemory = Map<string, { left: number; k: number; /** Left out: frames still to wait, so it does not blink. */ wait?: number }>;
 /**
  * What it costs to leave last frame's spot (ADR-178). Each frame used to pick its best spot from scratch, so near a tie a word
  * jumped up and down while the body moved. A spot that now covers a joint or another word is given up at once.
@@ -85,6 +87,8 @@ const STAY = 110;
 /** Farthest a name may sit from its part, in word heights; past that it is left out (names are optional). */
 const NAME_REACH = 3;
 
+/** Frames an angle must have room again before it comes back, about half a second. */
+const BACK = 15;
 /**
  * Most important first; each word takes the free spot closest to where it wants to be (ADR-165: only a few steps away,
  * so a word stays next to its line). A name with no free spot nearby is left out; a moved word gets a leader line.
@@ -104,7 +108,7 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
     const across = word.align === 'center' ? here : word.align === 'right' ? x + unit * 10 : x - unit * 10 - w;
     const home = word.part ?? { x: word.align === 'left' ? x - unit * 2.5 : word.align === 'right' ? x + unit * 2.5 : x, y }, stop = unit * (word.point ? 3 : 0.8);
     // The same word whatever its number; two ASIS are told apart by their order.
-    const plain = `${word.about ?? ''}${word.text.replace(/[-−\d]+/g, '#')}|${word.align}`, count = (nth.get(plain) ?? 0) + 1, key = `${plain}|${count}`, last = memory?.get(key);
+    const plain = `${word.about ?? ''}${word.text.replace(/[-−\d]+/g, '#')}|${word.align}`, count = (nth.get(plain) ?? 0) + 1, key = `${plain}|${count}`, last = word.still ? undefined : memory?.get(key);
     nth.set(plain, count);
     type Spot = { box: Box; cost: number; hit: number; spoilt: boolean; leader: boolean; from: Point; to: Point; spot: { left: number; k: number } };
     let best: Spot | null = null, stayed: Spot | null = null;
@@ -112,8 +116,8 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
     const out = word.align === 'center' ? 0 : word.align === 'right' ? -unit : unit;
     // On a slanted line: on it, or just beside it.
     const sides = word.slope !== undefined && word.align === 'center' ? [here, here - w / 2 - unit * 3, here + w / 2 + unit * 3] : [here, here + out * 8, here + out * 16, ...(word.slope === undefined ? [] : [here + out * 24]), across];
-    const run = word.run ?? Infinity;
-    const tries = word.spots ? word.spots.map((p, i) => ({ way: i, k: 0, along: 0, slide: 0, left: p.x - w / 2, top: p.y - h / 2, extra: i * 3 })) : sides.flatMap((left, way) => (word.within === undefined ? [0, -1, 1, -2, 2, -3, 3] : /* Little room to move, so in small steps. */ [0, -0.25, 0.25, -0.5, 0.5, -0.75, 0.75, -1, 1]).map(k => {
+    const run = word.run ?? Infinity, was = word.spots && last ? word.spots[last.left] : undefined;
+    const tries = word.spots ? word.spots.map((p, i) => ({ way: i, k: 0, along: 0, slide: 0, left: p.x - w / 2, top: p.y - h / 2, extra: i * 3 + (was ? Math.hypot(p.x - was.x, p.y - was.y) / unit * 3 : 0) })) : sides.flatMap((left, way) => (word.within === undefined ? [0, -1, 1, -2, 2, -3, 3] : /* Little room to move, so in small steps. */ [0, -0.25, 0.25, -0.5, 0.5, -0.75, 0.75, -1, 1]).map(k => {
       const along = Math.max(-run, Math.min(run, k * step)), top = y - h / 2 + k * step;
       return { way, k, along, slide: along * (word.slope ?? 0), left, top, extra: Math.max(0, Math.abs(k * step) - run) / step * 120 + Math.abs(Math.max(unit, Math.min(bottom, top)) + h / 2 - y) / step * 22 + (left === across && left !== here ? 30 : Math.abs(left - here) / unit * 1.6) };
     }));
@@ -122,7 +126,7 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
       if (word.level === 'name' && word.slope !== undefined && !word.value && Math.abs(k * step) > run + step * 0.5) continue;
       const bx = Math.max(unit, Math.min(width - w - unit, left + slide)), by = Math.max(unit, Math.min(bottom, top)), box = { x: bx, y: by, w, h };
       const away = (q: Point) => Math.hypot(nearest(box, q).x - q.x, nearest(box, q).y - q.y);
-      if (word.within !== undefined && away({ x, y }) > h * word.within || word.apart?.some(q => away(q) < away(home))) continue;
+      if (word.within !== undefined && away(word.spots ? home : { x, y }) > h * word.within || word.apart?.some(q => away(q) < away(home))) continue;
       const hit = (placed.reduce((s, p) => s + shared(box, p), 0) + taken.reduce((s, p) => s + shared(box, p), 0) + (covered ? shared(box, covered) : 0)) / (w * h);
       const onBone = !!word.clear?.some(([a, b]) => touches(a, b, { x: bx + unit * .3, y: by + h * .12, w: w - unit * .6, h: h * .76 }));
       // Covering someone else's ring makes the word look like its name; covering a joint hides the skeleton (ADR-177), so the name of a line is then left out.
@@ -143,7 +147,10 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
     }
     // Not when last frame's spot now covers a joint or another word, or would leave the word out, while another spot is free.
     if (stayed && best && (!(stayed as Spot).spoilt || (best as Spot).spoilt) && (stayed as Spot).cost < (best as Spot).cost + STAY) best = stayed;
-    if (best && (best as Spot).hit === 0) memory?.set(key, (best as Spot).spot);
+    const free = best !== null && (best as Spot).hit === 0;
+    if (free && last?.wait) { memory!.set(key, { ...last, wait: last.wait - 1 }); continue; }
+    if (free) memory?.set(key, (best as Spot).spot);
+    else if (word.spots && !word.still) memory?.set(key, { left: last?.left ?? 0, k: 0, wait: BACK });
     if (!best || (best.hit > 0 && word.level === 'name')) continue;
     const b = best.box, far = Math.hypot(Math.max(b.x - x, 0, x - b.x - w), Math.max(b.y - y, 0, y - b.y - h));
     if (word.level === 'name' && !word.spots && far > h * NAME_REACH) continue;

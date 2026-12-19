@@ -34,6 +34,13 @@ describe('the arc at the joint (ADR-185)', () => {
       expect(l).toBeGreaterThan(arc!.r);
     }
   });
+  it('from an angle: arcs, with knee and hip numbers on the outer side of their own joint, trunk number above the hips', () => {
+    const p = humanPose(), put = (i: number, x: number, y: number) => { p[i] = { x, y, visibility: 1 } as Landmark; };
+    for (const [i, x, y] of [[11, .58, .3], [12, .48, .3], [23, .46, .5], [24, .38, .5], [25, .58, .6], [26, .44, .62], [27, .52, .75], [28, .38, .78]] as const) put(i, x, y);
+    const words = angleWords(makeSample({ landmarks: p }), { ...angles, hip: { left: '88°', right: '86°' } }, new Set(['knee', 'hip', 'trunk']), S, S, 'oblique', 5);
+    expect(words.map(w => [w.about, !!w.arc])).toEqual([['左髖', true], ['右髖', true], ['左膝', true], ['右膝', true], ['上身前傾', true]]);
+    for (const w of words) for (const q of w.spots!.slice(0, 5)) if (w.about === '上身前傾') expect(q.y).toBeLessThan(500); else expect(Math.sign(q.x - w.part!.x), w.about).toBe(w.about!.startsWith('左') ? 1 : -1);
+  });
   it('from the front: numbers for knee and hip, no arc', () => {
     const front = marks(angles, new Set(['knee', 'hip']), 'frontal');
     expect(front.map(w => w.text)).toEqual(['135°', '90°', '88°']);
