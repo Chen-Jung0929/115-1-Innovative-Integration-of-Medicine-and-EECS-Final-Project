@@ -298,7 +298,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .segmented { display: flex; }
   .segmented button { flex: 1; padding-inline: 6px; }
   .live-options, .activity-scope { gap: 12px 16px; }
-  .live-options label.compact, .activity-scope label.compact { flex-basis: 100%; }
+  .live-options label.compact, .activity-scope label.compact, .activity-scope > .activity-fix { flex-basis: 100%; }
+  .activity-fix label.compact { width: 100%; }
   .live-options label.compact select, .activity-scope label.compact select { min-width: 0; }
   .metric-row { gap: 8px; }
   .metric-value { max-width: 52%; }
