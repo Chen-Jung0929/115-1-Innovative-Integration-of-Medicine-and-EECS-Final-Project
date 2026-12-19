@@ -46,6 +46,14 @@ const nearest = (b: Box, p: Point): Point => ({ x: Math.max(b.x, Math.min(b.x + 
 const runsThrough = (a: Point, b: Point, box: Box) => [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].some(i => { const x = a.x + (b.x - a.x) * i / 10, y = a.y + (b.y - a.y) * i / 10; return x > box.x && x < box.x + box.w && y > box.y && y < box.y + box.h; });
 const shared = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 
+/** Where each word sat on the last frame, as the spot it took among its choices: beside its part `left`-th way out, `k` steps up or down. */
+export type WordMemory = Map<string, { left: number; k: number }>;
+/**
+ * What it costs to leave last frame's spot (ADR-178). Each frame used to pick its best spot from scratch, so near a tie a word
+ * jumped up and down while the body moved. Covering another word still costs far more, so it moves when it has to.
+ */
+const STAY = 110;
+
 /** Farthest a name may sit from its part, in word heights; past that it is left out (names are optional). */
 const NAME_REACH = 3;
 
@@ -53,8 +61,8 @@ const NAME_REACH = 3;
  * Most important first; each word takes the free spot closest to where it wants to be (ADR-165: only a few steps away,
  * so a word stays next to its line). A name with no free spot nearby is left out; a moved word gets a leader line.
  */
-export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string) => number, width: number, height: number, unit: number, /** The status label on the picture. */ covered: Box | null = null): PlacedWord[] {
-  const all = [...entries], marks = all.flatMap(e => [...e.marks.map(m => ({ ...m, named: !!e.named })), ...e.words.flatMap(w => (w.ends ?? []).map(m => ({ ...m, named: true })))]), step = unit * 7.8, r = unit * 3.4, placed: PlacedWord[] = [];
+export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string) => number, width: number, height: number, unit: number, /** The status label on the picture. */ covered: Box | null = null, /** Same map every frame keeps the words still; leave out to place one picture on its own. */ memory?: WordMemory): PlacedWord[] {
+  const all = [...entries], marks = all.flatMap(e => [...e.marks.map(m => ({ ...m, named: !!e.named })), ...e.words.flatMap(w => (w.ends ?? []).map(m => ({ ...m, named: true })))]), step = unit * 7.8, r = unit * 3.4, placed: PlacedWord[] = [], nth = new Map<string, number>();
   // The video's own control bar covers the bottom while it is shown.
   for (const word of all.flatMap(e => e.words).sort((a, b) => RANK[a.level] - RANK[b.level] || turn(a) - turn(b))) {
     const scale = word.level === 'hint' ? hintScale(unit, width) : 1, h = unit * 7 * scale, bottom = height * 0.91 - h;
@@ -66,12 +74,15 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
     const here = word.align === 'center' ? x - w / 2 : word.align === 'right' ? x - w : x;
     const across = word.align === 'center' ? here : word.align === 'right' ? x + unit * 10 : x - unit * 10 - w;
     const home = word.part ?? { x: word.align === 'left' ? x - unit * 2.5 : word.align === 'right' ? x + unit * 2.5 : x, y }, stop = unit * (word.point ? 3 : 0.8);
-    let best: { box: Box; cost: number; hit: number; leader: boolean; from: Point; to: Point } | null = null;
+    // The same word whatever its number; two ASIS are told apart by their order.
+    const plain = `${word.text.replace(/[-−\d]+/g, '#')}|${word.align}`, count = (nth.get(plain) ?? 0) + 1, key = `${plain}|${count}`, last = memory?.get(key);
+    nth.set(plain, count);
+    let best: { box: Box; cost: number; hit: number; leader: boolean; from: Point; to: Point; spot: { left: number; k: number } } | null = null;
     // Beside its part first, then a little further out on the same side, then across it.
     const out = word.align === 'center' ? 0 : word.align === 'right' ? -unit : unit;
     // On a slanted line: on it, or just beside it.
     const sides = word.slope !== undefined && word.align === 'center' ? [here, here - w / 2 - unit * 3, here + w / 2 + unit * 3] : [here, here + out * 8, here + out * 16, ...(word.slope === undefined ? [] : [here + out * 24]), across];
-    for (const left of sides) for (const k of [0, -1, 1, -2, 2, -3, 3]) {
+    for (const [way, left] of sides.entries()) for (const k of [0, -1, 1, -2, 2, -3, 3]) {
       const run = word.run ?? Infinity;
       // The name of a line down the body stays level with that line, or is left out: from above, its thin line would look like part of the body.
       if (word.level === 'name' && word.slope !== undefined && !word.value && Math.abs(k * step) > run + step * 0.5) continue;
@@ -87,9 +98,10 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
       const crossed = placed.some(p => (leader && runsThrough(from, to, p)) || (p.leader && runsThrough(p.from!, p.to!, box)));
       // Past someone else's ring or line end it would be read as theirs: a plain name is then left out.
       const passed = leader ? marks.filter(m => m.named && Math.hypot(m.x - part.x, m.y - part.y) > unit * 4 && runsThrough(from, to, { x: m.x - unit * 2, y: m.y - unit * 2, w: unit * 4, h: unit * 4 })).length : 0;
-      const cost = (crossed ? 500 : 0) + passed * 60 + (leader ? 12 + reach / unit * (word.point ? 4 : 2) : 0) + Math.max(0, Math.abs(k * step) - run) / step * 120 + (hit > 0 ? 1000 + hit * 1000 : 0) + onMarks + Math.abs(by + h / 2 - y) / step * 22 + (left === across && left !== here ? 30 : Math.abs(left - here) / unit * 1.6) + Math.abs(bx - left - slide) / unit * 2;
-      if (!best || cost < best.cost) best = { box, cost, hit: hit + (crossed || ((passed > 0 || onMarks >= 130) && !word.point && !word.value) ? 1 : 0), leader, from, to };
+      const cost = (crossed ? 500 : 0) + passed * 60 + (leader ? 12 + reach / unit * (word.point ? 4 : 2) : 0) + Math.max(0, Math.abs(k * step) - run) / step * 120 + (hit > 0 ? 1000 + hit * 1000 : 0) + onMarks + Math.abs(by + h / 2 - y) / step * 22 + (left === across && left !== here ? 30 : Math.abs(left - here) / unit * 1.6) + Math.abs(bx - left - slide) / unit * 2 + (last && (last.left !== way || last.k !== k) ? STAY : 0);
+      if (!best || cost < best.cost) best = { box, cost, hit: hit + (crossed || ((passed > 0 || onMarks >= 130) && !word.point && !word.value) ? 1 : 0), leader, from, to, spot: { left: way, k } };
     }
+    if (best) memory?.set(key, best.spot);
     if (!best || (best.hit > 0 && word.level === 'name')) continue;
     const b = best.box, far = Math.hypot(Math.max(b.x - x, 0, x - b.x - w), Math.max(b.y - y, 0, y - b.y - h));
     if (word.level === 'name' && far > h * NAME_REACH) continue;
@@ -109,14 +121,14 @@ function pillBox(canvas: HTMLCanvasElement, width: number, height: number): Box 
 
 /** Last of the overlays in the stage: effects run in order, so every line layer has filled the board by now. */
 export function OverlayWords({ board, width, height }: { board: WordBoard; width: number; height: number }) {
-  const ref = useRef<HTMLCanvasElement>(null), textScale = useTextScale(ref);
+  const ref = useRef<HTMLCanvasElement>(null), memory = useRef<WordMemory>(new Map()), textScale = useTextScale(ref);
   // No dependency list on purpose: the board is filled outside React, whenever the stage renders a new frame.
   useEffect(() => {
     const ctx = ref.current?.getContext('2d'); if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
     const unit = overlayUnit(width) * textScale;
     ctx.font = tagFont(unit);
-    const placed = placeWords(board.values(), t => ctx.measureText(t).width, width, height, unit, pillBox(ref.current!, width, height));
+    const placed = placeWords(board.values(), t => ctx.measureText(t).width, width, height, unit, pillBox(ref.current!, width, height), memory.current);
     // All leader lines first, so none runs across a word.
     for (const p of placed) if (p.leader) {
       // In the word's colour, so the line says which word it carries.

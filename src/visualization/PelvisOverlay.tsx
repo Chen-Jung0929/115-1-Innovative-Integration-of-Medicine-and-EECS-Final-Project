@@ -285,9 +285,12 @@ export function PelvisOverlay({ sample, points, width, height, board, mirrored =
     drawPelvis(ctx, sample, points, width, height, mirrored, false);
     const unit = overlayUnit(width), flip = (p: Point): Point => mirrored ? { x: width - p.x, y: p.y } : p;
     const marks: [string, Point][] = points.kind === 'frontal' ? [['ASIS', points.asisLeft], ['ASIS', points.asisRight]] : [['ASIS', points.asis], ['PSIS', points.psis], ...(points.c7 ? [['C7', points.c7] as [string, Point]] : [])];
-    const at = marks.map(([name, p]) => ({ name, p: flip(p) })), mid = (at[0]!.p.x + at[1]!.p.x) / 2, forward = Math.sign(at[0]!.p.x - at[1]!.p.x) || 1;
+    const at = marks.map(([name, p]) => ({ name, p: flip(p) })), mid = (at[0]!.p.x + at[1]!.p.x) / 2;
+    // The way the near foot points, not which mark is further left: deep in a squat the two marks pass each other and the names swapped sides.
+    const [, , , , heel, toe] = LATERAL_INDICES[nearSide(sample.landmarks)], foot = (sample.landmarks[toe]?.x ?? 0) - (sample.landmarks[heel]?.x ?? 0);
+    const forward = Math.sign(points.kind === 'side' && Math.abs(foot * width) > unit * 3 ? (mirrored ? -foot : foot) : at[0]!.p.x - at[1]!.p.x) || 1;
     const words = !names ? [] : at.map(({ name, p }): Word => {
-      const right = name === 'C7' ? forward < 0 : p.x >= mid;
+      const right = points.kind === 'frontal' ? p.x >= mid : name === 'ASIS' ? forward > 0 : forward < 0;
       return { text: name, at: { x: p.x + (right ? 5 : -5) * unit, y: p.y }, align: right ? 'left' : 'right', level: 'name', point: true, color: EST, part: p };
     });
     board.set('pelvis', { words, marks: at.map(m => m.p), named: true });
