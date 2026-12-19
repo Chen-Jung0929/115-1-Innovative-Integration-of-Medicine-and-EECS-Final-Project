@@ -84,6 +84,8 @@ const regression = import.meta.env.DEV && import.meta.env.MODE === 'regression';
 if (regression) void import('../validation/regression.css');
 const useWorkspace = regression ? useRegressionTools : () => null;
 
+/** A trunk further than this from the vertical on the picture, off the feet, is not squatting. */
+const LYING_TRUNK_DEG = 65;
 export function App() {
   const sourceFile=useRef<File|null>(null);
   const video = useRef<HTMLVideoElement>(null);
@@ -316,8 +318,9 @@ export function App() {
   const farLegLength = useMemo(() => nearLegLength(poses3d, farSide), [poses3d, farSide]);
   /** Not checked as a squat (ADR-180): the same lines as the live page for any movement. */
   const general = useMemo(() => !squatChecks && clipView && session && info ? clipLines(session.samples, info.width, info.height, clipView) : null, [squatChecks, clipView, session, info]);
-  /** Off the feet (push-up, lying), sample by sample; a squat never is. Nothing measured against the vertical means anything there. */
-  const lyingAt = useCallback((s: Sample | undefined) => !!s?.tracking.accepted && !!info && !squatAt(s.sourceTimeMs) && offFeet(s.landmarks, info.width, info.height),
+  /** Off the feet (push-up, lying), sample by sample. Within a squat stretch only a trunk near level counts: the end of a push-up can fall in it. Nothing measured against the vertical means anything there. */
+  const lyingAt = useCallback((s: Sample | undefined) => !!s?.tracking.accepted && !!info && offFeet(s.landmarks, info.width, info.height)
+    && (!squatAt(s.sourceTimeMs) || (s.posture?.raw.trunkLean.rawAngleDeg ?? 0) > LYING_TRUNK_DEG),
     // squatAt is rebuilt on every render; these are what it reads.
     [info, segments, chosenActivity, markerReview, liveUsedModel]);
   const lyingNow = lyingAt(sample);
