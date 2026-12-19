@@ -19,40 +19,42 @@ const sideways = () => {
   for (const i of [12, 14, 24, 26, 28, 30, 32]) p[i] = { ...p[i]!, x: .5, visibility: .6 };
   return p;
 };
+/** A number has no name on the picture; here its subject is put in front. */
+const full = (w: Word) => `${w.about ? `${w.about} ` : ''}${w.text}`;
 const legs: AngleTexts = { knee: { left: '85°', right: '84°' }, hip: { left: '89°', right: '−2°' } };
-const texts = (p: Landmark[], angles: AngleTexts, chosen: ReadonlySet<AngleId>, view: 'side' | 'frontal' | 'oblique') => angleWords(makeSample({ landmarks: p }), angles, chosen, W, H, view).map(w => w.text);
+const texts = (p: Landmark[], angles: AngleTexts, chosen: ReadonlySet<AngleId>, view: 'side' | 'frontal' | 'oblique') => angleWords(makeSample({ landmarks: p }), angles, chosen, W, H, view).map(full);
 const put = (p: Landmark[]) => placeWords([{ words: angleWords(makeSample({ landmarks: p }), legs, ALL, W, H, 'frontal'), marks: [23, 24, 25, 26].map(i => ({ x: p[i]!.x * W, y: p[i]!.y * H })) }], t => t.length * 16, W, H, 4);
 
 describe('angles beside the body (ADR-185)', () => {
   it('writes the page\'s own numbers, each on the outer side of its leg', () => {
     const words = angleWords(makeSample({ landmarks: facing() }), legs, ALL, W, H, 'frontal');
-    expect(words.map(w => [w.text, w.align])).toEqual([['左髖 89°', 'left'], ['右髖 −2°', 'right'], ['左膝 85°', 'left'], ['右膝 84°', 'right']]);
+    expect(words.map(w => [full(w), w.align])).toEqual([['左髖 89°', 'left'], ['右髖 −2°', 'right'], ['左膝 85°', 'left'], ['右膝 84°', 'right']]);
   });
   it('from the side writes the nearer half of the body only', () => {
-    expect(texts(sideways(), { ...legs, elbow: { left: '90°', right: '70°' } }, ALL, 'side')).toEqual(['髖 89°', '膝 85°', '手肘 90°']);
+    expect(texts(sideways(), { ...legs, elbow: { left: '90°', right: '70°' } }, ALL, 'side')).toEqual(['左髖 89°', '左膝 85°', '左手肘 90°']);
   });
   it('a body lying along the picture: each number is nearest to its own joint', () => {
     const p = facing();
     for (const s of [0, 1]) for (const [i, x, y] of [[11, .2, .5], [13, .24, .58], [23, .45, .53], [25, .62, .56], [27, .8, .58], [29, .82, .58], [31, .8, .6]] as const) p[i + s] = { ...v(x, y), visibility: s ? .6 : 1 };
     const words = angleWords(makeSample({ landmarks: p }), { ...legs, elbow: { left: '42°' }, 'body-line': '1°' }, ALL, W, H, 'side');
     const out = placeWords([{ words, marks: [] }], t => t.length * 16, W, H, 4);
-    expect(out.map(q => q.word.text).sort()).toEqual(['膝 85°', '手肘 42°', '身體直線 1°', '髖 89°'].sort());
+    expect(out.map(q => full(q.word)).sort()).toEqual(['左膝 85°', '左手肘 42°', '身體直線 1°', '左髖 89°'].sort());
     for (const q of out) {
       if (q.word.text.startsWith('身體')) continue;
       const away = (i: number) => { const x = p[i]!.x * W, y = p[i]!.y * H; return Math.hypot(Math.max(q.x - x, 0, x - q.x - q.w), Math.max(q.y - y, 0, y - q.y - q.h)); };
-      const own = q.word.text.startsWith('膝') ? 25 : q.word.text.startsWith('髖') ? 23 : 13;
+      const own = q.word.about === '左膝' ? 25 : q.word.about === '左髖' ? 23 : 13;
       for (const o of [11, 13, 23, 25]) if (o !== own) expect(away(own), q.word.text).toBeLessThan(away(o));
     }
   });
   it('writes the chosen ones only', () => {
     const all: AngleTexts = { ...legs, trunk: '46°', pelvis: '+5°', shank: { side: 'left', text: '20°' } };
-    expect(texts(facing(), all, ALL, 'oblique')).toEqual(['左髖 89°', '右髖 −2°', '左膝 85°', '右膝 84°', '上身前傾 46°', '小腿前傾 20°', '骨盆變化 +5°']);
+    expect(texts(facing(), all, ALL, 'oblique')).toEqual(['左髖 89°', '右髖 −2°', '左膝 85°', '右膝 84°', '上身前傾 46°', '小腿前傾 20°', '骨盆 +5°']);
     expect(texts(facing(), all, new Set(['trunk']), 'oblique')).toEqual(['上身前傾 46°']);
     expect(texts(facing(), all, new Set(), 'oblique')).toEqual([]);
   });
   it('leaves out what has no number, the side that is not shown, and a person who is not tracked', () => {
     const s = makeSample({ landmarks: facing() });
-    expect(angleWords(s, { knee: { left: 'N/A', right: '84°' }, hip: { right: null }, trunk: 'N/A', pelvis: null, shank: null }, ALL, W, H, 'oblique').map(w => w.text)).toEqual(['右膝 84°']);
+    expect(angleWords(s, { knee: { left: 'N/A', right: '84°' }, hip: { right: null }, trunk: 'N/A', pelvis: null, shank: null }, ALL, W, H, 'oblique').map(full)).toEqual(['右膝 84°']);
     expect(angleWords({ ...s, tracking: { ...s.tracking, accepted: false } }, legs, ALL, W, H, 'frontal')).toEqual([]);
     expect(angleWords(undefined, legs, ALL, W, H, 'frontal')).toEqual([]);
   });
@@ -62,7 +64,7 @@ describe('angles beside the body (ADR-185)', () => {
       const p = facing(hip, knee);
       for (const w of put(p)) {
         const away = (i: number) => { const x = p[i]!.x * W, y = p[i]!.y * H; return Math.hypot(Math.max(w.x - x, 0, x - w.x - w.w), Math.max(w.y - y, 0, y - w.y - w.h)); };
-        const left = w.word.text.startsWith('左'), own = (w.word.text.includes('髖') ? 23 : 25) + (left ? 0 : 1);
+        const left = w.word.about!.startsWith('左'), own = (w.word.about!.includes('髖') ? 23 : 25) + (left ? 0 : 1);
         for (const other of left ? [24, 26] : [23, 25]) expect(away(own), w.word.text).toBeLessThanOrEqual(away(other));
       }
     }
@@ -85,14 +87,14 @@ describe('the skeleton stays in sight', () => {
 
 describe('together with the names of the lines', () => {
   const word = (text: string, y: number, level: Word['level'] = 'name'): Word => ({ text, at: { x: 100, y }, align: 'left', level });
-  const placed = (lines: Word[], angles: Word[]) => placeWords([{ words: lines, marks: [] }, { words: angles, marks: [], hides: ['上身前傾', '身體中線'] }], t => t.length * 12, W, H, 4).map(p => p.word.text);
-  it('the number replaces the name of its line; other names stay', () => {
-    expect(placed([word('身體中線', 200), word('肩線', 400)], [word('上身前傾 46°', 200)]).sort()).toEqual(['上身前傾 46°', '肩線'].sort());
+  const placed = (lines: Word[], angles: Word[]) => placeWords([{ words: lines, marks: [] }, { words: angles, marks: [], hides: ['上身前傾'] }], t => t.length * 12, W, H, 4).map(p => p.word.text);
+  it('the number carries no name, so the name of its line stays', () => {
+    expect(placed([word('身體中線', 200), word('肩線', 400)], [{ ...word('46°', 300), about: '上身前傾' }]).sort()).toEqual(['46°', '身體中線', '肩線'].sort());
   });
   it('the line layer\'s own trunk number goes when it is not chosen, but a red warning always stays, and only once', () => {
     expect(placed([word('上身前傾 46°', 200)], [])).toEqual([]);
     expect(placed([word('上身前傾 54°', 200, 'alert')], [])).toEqual(['上身前傾 54°']);
-    expect(placed([word('上身前傾 54°', 200, 'alert')], [word('上身前傾 54°', 230)])).toEqual(['上身前傾 54°']);
+    expect(placed([word('上身前傾 54°', 200, 'alert')], [{ ...word('54°', 230), about: '上身前傾' }])).toEqual(['上身前傾 54°']);
   });
 });
 

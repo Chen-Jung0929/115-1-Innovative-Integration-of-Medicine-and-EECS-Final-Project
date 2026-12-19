@@ -563,7 +563,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
             {session && drawn && posture && pills[role]?.tone === 'bad' && <CueLines cues={posture.cues} landmarks={(sampleWithFootHold(drawn, posture.footHold) ?? drawn).landmarks} width={width} height={height}/>}
             {session && showLines && pelvis[role] && <PelvisOverlay sample={sampleWithFootHold(pelvis[role].sample, posture?.footHold) ?? pelvis[role].sample} points={pelvis[role].points} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
             {/* Only the compared leg. Also while playing: the value is the saved sample's, as on the upload page. */}
-            {session && frame && showLines && <AngleWords sample={drawn} shown={view} offer={anglesFor(view)} moving={playing} angles={{ knee: { [side]: showDegrees(frame.sample && readings?.[role].get(frame.sample.sourceTimeMs)) }, hip: { [side]: showDegrees(now?.hip[side]) }, trunk: showDegrees(now?.trunkLean), shank: now?.shank && { side: now.shank.side, text: showDegrees(now.shank.deg) } }} width={width} height={height} board={wordBoards[role]}/>}
+            {session && frame && showLines && <AngleWords sample={drawn} shown={view} moving={playing} angles={{ knee: { [side]: showDegrees(frame.sample && readings?.[role].get(frame.sample.sourceTimeMs)) }, hip: { [side]: showDegrees(now?.hip[side]) }, trunk: showDegrees(now?.trunkLean), shank: now?.shank && { side: now.shank.side, text: showDegrees(now.shank.deg) } }} width={width} height={height} board={wordBoards[role]}/>}
             {session && frame && showLines && <OverlayWords board={wordBoards[role]} width={width} height={height}/>}
             {session && <StatusPill pill={pills[role]}/>}
           </div>

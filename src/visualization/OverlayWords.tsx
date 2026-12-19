@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { Point } from '../biomechanics/knee';
+import { drawArcs, type Arc } from './angleArcs';
 import { ALERT, BODY, hintAt, overlayUnit, tagAt, tagFont, useRunning, useTextScale } from './overlayStyle';
 import { usePictureAngles } from './pictureAngles';
 
@@ -9,6 +10,10 @@ import { usePictureAngles } from './pictureAngles';
  */
 export interface Word {
   text: string;
+  /** What it is about, when the text does not start with that. */
+  about?: string;
+  /** The small arc this number belongs to: drawn only when the number is. */
+  arc?: Arc;
   /** Wanted place: the text starts here (`left`), ends here (`right`) or is centred here. */
   at: Point;
   align: 'left' | 'right' | 'center';
@@ -41,13 +46,14 @@ export interface Word {
   color?: string;
 }
 /** What one line layer puts on the board: its words, and the marks words should keep clear of. */
-export interface BoardEntry { words: readonly Word[]; marks: readonly Point[]; /** The marks have names of their own (ASIS, 重心): a word on top would look like that name. */ named?: boolean; /** Names and values the other layers leave to this one, by their first word; a warning stays and this layer's own goes. */ hides?: readonly string[]; /** Places this layer has drawn on itself. */ taken?: readonly Box[]; /** Numbers it already lists elsewhere on the picture: a warning about one then says only what is wrong, so two numbers never disagree. */ told?: readonly string[] }
+export interface BoardEntry { words: readonly Word[]; marks: readonly Point[]; /** The marks have names of their own (ASIS, 重心): a word on top would look like that name. */ named?: boolean; /** Names and values the other layers leave to this one, by their first word; a warning stays and this layer's own goes. */ hides?: readonly string[]; }
 export type WordBoard = Map<string, BoardEntry>;
 
-export interface Box { x: number; y: number; w: number; h: number }
+interface Box { x: number; y: number; w: number; h: number }
 export interface PlacedWord extends Box { word: Word; /** Moved away from its part: join them with a thin line. */ leader: boolean; /** Where that line runs, box to part. */ from?: Point; to?: Point }
 /** A name that must stay level with its slanted line has few places, so it chooses before names that can go anywhere. */
 const turn = (w: Word) => w.point ? 0 : w.value ? 1 : w.slope !== undefined || w.level !== 'name' ? 2 : 3;
+const nameOf = (w: Word) => w.about ?? w.text.split(' ')[0]!;
 const RANK = { hint: 0, alert: 0, note: 1, name: 2 } as const;
 /** Size of a hint next to the other words, kept narrow enough for one line on a phone. */
 const hintScale = (unit: number, width: number) => Math.min(1.8, width * 0.056 / (unit * 5));
@@ -82,8 +88,8 @@ const NAME_REACH = 3;
  * so a word stays next to its line). A name with no free spot nearby is left out; a moved word gets a leader line.
  */
 export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string) => number, width: number, height: number, unit: number, /** The status label on the picture. */ covered: Box | null = null, /** Same map every frame keeps the words still; leave out to place one picture on its own. */ memory?: WordMemory, /** Already written on the same picture by someone else. */ taken: readonly Box[] = []): PlacedWord[] {
-  const given = [...entries], warned = new Set(given.flatMap(e => e.words).filter(w => w.level === 'alert').map(w => w.text.split(' ')[0]!));
-  const all = given.map(e => ({ ...e, words: e.words.filter(w => w.level !== 'name' || !(e.hides ? warned.has(w.text.split(' ')[0]!) : given.some(o => o.hides?.includes(w.text.split(' ')[0]!)))) })), marks = all.flatMap(e => [...e.marks.map(m => ({ ...m, named: !!e.named })), ...e.words.flatMap(w => (w.ends ?? []).map(m => ({ ...m, named: true })))]), step = unit * 7.8, r = unit * 3.4, placed: PlacedWord[] = [], nth = new Map<string, number>();
+  const given = [...entries], warned = new Set(given.flatMap(e => e.words).filter(w => w.level === 'alert').map(w => nameOf(w)));
+  const all = given.map(e => ({ ...e, words: e.words.filter(w => w.level !== 'name' || !(e.hides ? warned.has(nameOf(w)) : given.some(o => o.hides?.includes(nameOf(w))))) })), marks = all.flatMap(e => [...e.marks.map(m => ({ ...m, named: !!e.named })), ...e.words.flatMap(w => (w.ends ?? []).map(m => ({ ...m, named: true })))]), step = unit * 7.8, r = unit * 3.4, placed: PlacedWord[] = [], nth = new Map<string, number>();
   // The video's own control bar covers the bottom while it is shown.
   for (const word of all.flatMap(e => e.words).sort((a, b) => RANK[a.level] - RANK[b.level] || turn(a) - turn(b))) {
     const scale = word.level === 'hint' ? hintScale(unit, width) : 1, h = unit * 7 * scale, bottom = height * 0.91 - h;
@@ -96,7 +102,7 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
     const across = word.align === 'center' ? here : word.align === 'right' ? x + unit * 10 : x - unit * 10 - w;
     const home = word.part ?? { x: word.align === 'left' ? x - unit * 2.5 : word.align === 'right' ? x + unit * 2.5 : x, y }, stop = unit * (word.point ? 3 : 0.8);
     // The same word whatever its number; two ASIS are told apart by their order.
-    const plain = `${word.text.replace(/[-−\d]+/g, '#')}|${word.align}`, count = (nth.get(plain) ?? 0) + 1, key = `${plain}|${count}`, last = memory?.get(key);
+    const plain = `${word.about ?? ''}${word.text.replace(/[-−\d]+/g, '#')}|${word.align}`, count = (nth.get(plain) ?? 0) + 1, key = `${plain}|${count}`, last = memory?.get(key);
     nth.set(plain, count);
     type Spot = { box: Box; cost: number; hit: number; spoilt: boolean; leader: boolean; from: Point; to: Point; spot: { left: number; k: number } };
     let best: Spot | null = null, stayed: Spot | null = null;
@@ -117,7 +123,7 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
       const onMarks = marks.filter(m => shared(box, { x: m.x - r, y: m.y - r, w: r * 2, h: r * 2 }) > 0).reduce((s, m) => s + (Math.hypot(m.x - home.x, m.y - home.y) < unit ? 90 : 130), 0);
       // On a slanted line the part moves with the word: the point of the line level with it.
       const part = word.slope !== undefined ? { x: home.x + slide, y: home.y + along } : home;
-      const from = nearest(box, part), reach = Math.hypot(part.x - from.x, part.y - from.y), leader = word.slope !== undefined ? reach > unit * (word.align === 'center' ? 5 : 7) : reach > unit * 7 || Math.hypot(nearest(box, { x, y }).x - x, nearest(box, { x, y }).y - y) > unit * 4;
+      const from = nearest(box, part), reach = Math.hypot(part.x - from.x, part.y - from.y), leader = word.slope !== undefined ? reach > unit * (word.align === 'center' ? 5 : 7) : reach > unit * (word.about ? 4.5 : 7) || Math.hypot(nearest(box, { x, y }).x - x, nearest(box, { x, y }).y - y) > unit * 4;
       const to = reach > stop ? { x: part.x + (from.x - part.x) * stop / reach, y: part.y + (from.y - part.y) * stop / reach } : from;
       // A thin line through another word, or a word on another word's thin line, pairs the wrong things.
       const crossed = placed.some(p => (leader && runsThrough(from, to, p)) || (p.leader && runsThrough(p.from!, p.to!, box)));
@@ -142,7 +148,7 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
 }
 
 /** Where the status label sits, in picture pixels with a little room around it; null when there is none. */
-export function pillBox(canvas: HTMLCanvasElement, width: number, height: number): Box | null {
+function pillBox(canvas: HTMLCanvasElement, width: number, height: number): Box | null {
   const pill = canvas.parentElement?.querySelector('.status-pill')?.getBoundingClientRect(), c = canvas.getBoundingClientRect();
   if (!pill || !(c.width > 0 && c.height > 0)) return null;
   const sx = width / c.width, sy = height / c.height, pad = 4;
@@ -150,6 +156,7 @@ export function pillBox(canvas: HTMLCanvasElement, width: number, height: number
 }
 
 export function paintWords(ctx: CanvasRenderingContext2D, placed: readonly PlacedWord[], unit: number, width: number) {
+  drawArcs(ctx, placed.flatMap(p => p.word.arc ?? []), unit);
   // All leader lines first, so none runs across a word.
   for (const p of placed) if (p.leader) {
     // In the word's colour, so the line says which word it carries.
@@ -170,8 +177,7 @@ export function OverlayWords({ board, width, height }: { board: WordBoard; width
     ctx.clearRect(0, 0, width, height);
     const unit = overlayUnit(width) * textScale;
     ctx.font = tagFont(unit);
-    const told = [...board.values()].flatMap(e => e.told ?? []), brief = (w: Word) => { const name = w.text.split(' ')[0]!; return w.level === 'alert' && told.includes(name) ? { ...w, text: `${name}太多` } : w; };
-    const placed = placeWords([...board.values()].map(e => told.length ? { ...e, words: e.words.map(brief) } : e), t => ctx.measureText(t).width, width, height, unit, pillBox(ref.current!, width, height), memory.current, [...board.values()].flatMap(e => e.taken ?? []));
+    const placed = placeWords(board.values(), t => ctx.measureText(t).width, width, height, unit, pillBox(ref.current!, width, height), memory.current);
     paintWords(ctx, placed, unit, width);
   });
   return <canvas ref={ref} width={width} height={height} className="words-layer" aria-hidden="true" />;

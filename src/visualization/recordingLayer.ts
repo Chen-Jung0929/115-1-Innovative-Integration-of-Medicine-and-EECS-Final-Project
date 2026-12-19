@@ -5,10 +5,11 @@ import type { ViewKind } from '../biomechanics/lateral';
 import type { LiveLines } from '../motion/liveLines';
 import { drawSkeleton } from './Overlay';
 import { drawBodyReferences } from './BodyReferenceOverlay';
-import { angleRows, createAngleTable, drawAngleTable } from './angleTable';
-import { liveAngleTexts } from './AngleWords';
-import { overlayUnit } from './overlayStyle';
-import { anglesFor, type AngleId } from './pictureAngles';
+import { angleArcs, createSteadyNumbers } from './angleArcs';
+import { angleWords, liveAngleTexts } from './AngleWords';
+import { paintWords, placeWords, type WordMemory } from './OverlayWords';
+import { overlayUnit, tagFont } from './overlayStyle';
+import type { AngleId } from './pictureAngles';
 import { canDrawPelvis, createPelvisViewHold, drawPelvis, pelvisPointsForFrame } from './PelvisOverlay';
 
 export interface LiveOverlayFrame {
@@ -51,7 +52,7 @@ export function createRecordingLayer(width: number, height: number) {
   layer.width = width; layer.height = height;
   const ctx = layer.getContext('2d');
   if (!ctx) return null;
-  const table = createAngleTable(), unit = overlayUnit(width);
+  const memory: WordMemory = new Map(), steady = createSteadyNumbers(), unit = overlayUnit(width);
   let last: LiveOverlayFrame | undefined;
   let previous: RecordingStyle | undefined;
   return (output: Pick<CanvasRenderingContext2D, 'drawImage'>, frame: LiveOverlayFrame, style: RecordingStyle) => {
@@ -70,14 +71,23 @@ export function createRecordingLayer(width: number, height: number) {
         // Mirror the live display only. The original and its annotated copy
         // share camera coordinates and the label text must read left to right.
         const points = pelvisView && pelvisPointsForFrame(sample, undefined, style.student, width, height, pelvisView);
-        // Always the table: a recording never stands still. The pelvis labels keep off it, and it keeps off the caption.
-        const box = style.angles && drawAngleTable(ctx, table, angleRows(liveAngleTexts(sample, style.side, frame.pelvis ?? null), style.angles, anglesFor(frame.shown, { pelvis: true }), sample, frame.shown === 'side'),
-          sample, width, height, unit, sample.sourceTimeMs, { covered: [{ x: 0, y: 0, w: width, h: unit * 10 }], bottom: .97 });
+        // Numbers first: the pelvis labels have more places to go. The text line along the top edge stays clear.
+        ctx.save();
+        ctx.font = tagFont(unit);
+        const rings = !points ? [] : points.kind === 'frontal' ? [points.asisLeft, points.asisRight] : [points.asis, points.psis, ...(points.c7 ? [points.c7] : [])];
+        const joints = [11, 12, 23, 24, 25, 26, 27, 28].flatMap(i => { const p = sample.landmarks[i]; return p && p.visibility >= .5 ? [{ x: p.x * width, y: p.y * height }] : []; });
+        // A recording never stands still, so its numbers change a few times a second, as in the live picture.
+        const angles = steady(liveAngleTexts(sample, style.side, frame.pelvis ?? null), sample.sourceTimeMs), arcs = style.angles ? angleArcs(sample, angles, style.angles, width, height, unit, frame.shown) : [];
+        const words = !style.angles ? [] : placeWords([
+          { words: angleWords(sample, angles, style.angles, width, height, frame.shown, arcs), marks: joints }, { words: [], marks: rings, named: true },
+        ], t => ctx.measureText(t).width, width, height, unit, null, memory, [{ x: 0, y: 0, w: width, h: unit * 10 }]);
+        ctx.restore();
         if (points) {
           ctx.save();
-          drawPelvis(ctx, sample, points, width, height, false, true, box ? [box] : []);
+          drawPelvis(ctx, sample, points, width, height, false, true, words);
           ctx.restore();
         }
+        ctx.save(); paintWords(ctx, words, unit, width); ctx.restore();
       }
       last = frame;
       previous = style;
