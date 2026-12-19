@@ -69,7 +69,7 @@ export function AngleChart({ samples, side, timeMs, metric = 'knee', poses, size
       <YAxis domain={spec.domain} label={{ value: spec.axis, angle: -90, position: 'insideLeft' }} /><Tooltip /><Legend verticalAlign="top" />
       {spec.bilateral && side !== 'right' && <Line dataKey="left" name={`左${name}`} stroke="#0071e3" dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />}
       {spec.bilateral && side !== 'left' && <Line dataKey="right" name={`右${name}`} stroke="#e8590c" dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />}
-      {!spec.bilateral && <Line dataKey="value" name={spec.label} stroke={caution ? '#e07b00' : '#5e5ce6'} dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />}
+      {!spec.bilateral && <Line dataKey="value" name={metric === 'trunkLean' && view === 'oblique' ? `${spec.label}（3D 估計）` : spec.label} stroke={caution ? '#e07b00' : '#5e5ce6'} dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />}
       {(metric === 'kneeToe' || metric === 'pelvicTilt' || ((metric === 'knee' || metric === 'kneeLive' || metric === 'hip' || metric === 'kneeModel' || metric === 'hipModel') && data.some(d => (d.left ?? 0) < 0 || (d.right ?? 0) < 0))) && <ReferenceLine y={0} stroke="#8a94a6" strokeDasharray="4 4" />}
       {timeMs !== null && <ReferenceLine x={timeMs / 1000} stroke="#4a5870" />}
     </LineChart></ResponsiveContainer>

@@ -38,7 +38,7 @@ export function LiveAnglesTable({ sample, side, notice, stalled, trunkHot = fals
           <th scope="row">{sides.length > 1 ? name : `${SIDE_NAME[sides[0]!]}${name}`}{note(joint) && <span className="metric-note">{note(joint)}</span>}</th>
           {sides.map(s => <td key={s}>{value(a?.[joint][s])}</td>)}
         </tr>)}
-        {(a?.view === 'side' || a?.view === 'oblique') && <tr className={trunkHot && a.trunkLean !== null ? 'warn' : undefined}><th scope="row">上身前傾{a.view === 'oblique' && a.trunkLean !== null && <span className="metric-note">3D 估計</span>}</th><td colSpan={sides.length}>{value(a.trunkLean)}</td></tr>}
+        {(a?.view === 'side' || a?.view === 'oblique') && <tr className={trunkHot && a.view === 'side' && a.trunkLean !== null ? 'warn' : undefined}><th scope="row">上身前傾{a.view === 'oblique' && a.trunkLean !== null && <span className="metric-note">3D 估計</span>}</th><td colSpan={sides.length}>{value(a.trunkLean)}</td></tr>}
         {(a?.view === 'side' || a?.view === 'oblique') && <tr>
           <th scope="row">小腿前傾{a.shankLean && <span className="metric-note">{SIDE_NAME[a.shankLean.side]}腳</span>}</th>
           <td colSpan={sides.length}>{value(a.shankLean?.deg)}</td></tr>}

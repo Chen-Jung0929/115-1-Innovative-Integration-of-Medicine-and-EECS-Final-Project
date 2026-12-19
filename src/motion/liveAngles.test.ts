@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { trunkLeanFrom } from './shownAngles';
+import { trunkLeanFrom, trunkNumberHot } from './shownAngles';
 import { sideViewPose } from '../test/fixtures';
 import { angleModel, blendedPose, facingPose, squatClip } from '../test/squatClip';
 import type { ViewKind } from '../biomechanics/lateral';
@@ -43,6 +43,11 @@ describe('live angles (ADR-169)', () => {
     }
   });
 
+  it('a trunk number is red from the side only, also while an oblique clip is checked with the side rules', () => {
+    const cues = [{ id: 'trunk-forward' as const }];
+    expect(trunkNumberHot('side', cues)).toBe(true); expect(trunkNumberHot('side', [])).toBe(false);
+    for (const view of ['oblique', 'frontal', null] as const) expect(trunkNumberHot(view, cues)).toBe(false);
+  });
   it('leans: both from the side and obliquely, none from the front; without 3D points an oblique trunk has none', () => {
     const analyzer = createLiveAnalyzer(1000, 1000, fullFrameSelection(1000, 1000)), knee = createLiveAngles(1000, 1000);
     let last!: NonNullable<ReturnType<typeof analyzer.step>>;
@@ -115,7 +120,7 @@ describe('live angles (ADR-169)', () => {
       const live = createLiveAngles(width, height, () => angleModel); for (let i = 0; i < 15; i++) live.warmUp(pose(0), i * 100, i > 0);
       const samples = clip.samples.map(s => ({ ...s, liveAngles: live.read(s, 1500 + s.sourceTimeMs, 'frontal') })), s = samples[20]!;
       expect(live.read({ ...s, tracking: { ...s.tracking, accepted: false } }, 99_000, 'frontal')).toMatchObject({ source: 'model', knee: { left: null, right: null }, hip: { left: null, right: null } });
-      const csv = toCsv({ ...clip, samples }); expect(csv).toContain('"model","frontal","live-angles-2d-side-model-or-3d-else-v2"');
+      const csv = toCsv({ ...clip, samples }); expect(csv).toContain('"model","frontal","live-angles-2d-side-model-or-3d-else-v3;oblique-trunk=trunk-lean-world-vertical-v1"');
     });
   });
 

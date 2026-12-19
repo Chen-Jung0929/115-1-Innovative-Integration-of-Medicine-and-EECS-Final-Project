@@ -1,6 +1,7 @@
 import type { LiveAngles, Sample } from '../domain/analysis';
 import { clinicalFlexion } from '../biomechanics/clinicalFlexion';
 import type { ViewKind } from '../biomechanics/lateral';
+import { trunkLeanFlagged } from './frontalCues';
 import { shankLean } from './frontalTimeline';
 import type { ModelFlexion } from './modelAngles';
 import { flexionSource, type FlexionSource } from './primaryAngle';
@@ -8,11 +9,13 @@ import { sessionFlexion, type SessionPoses } from './world3d';
 
 /** What a page showed for one sample. Live samples carry their own (`liveAngles`); uploads are worked out here for the CSV. */
 export type ShownAngles = Omit<LiveAngles, 'source'> & { source: FlexionSource };
-export const UPLOAD_ANGLES_VERSION = 'upload-angles-2d-side-model-or-3d-else-v1';
-
-/** Not from the front: no posture question there needs it. */
-export const trunkLeanShown = (view: ViewKind | null | undefined): boolean => view === 'side' || view === 'oblique';
 export const TRUNK_LEAN_3D_DEFINITION = 'trunk-lean-world-vertical-v1';
+export const UPLOAD_ANGLES_VERSION = `upload-angles-2d-side-model-or-3d-else-v2;oblique-trunk=${TRUNK_LEAN_3D_DEFINITION}`;
+
+/** Side and oblique. Left out from the front, where the lean is not what a front-view clip is filmed for. */
+export const trunkLeanShown = (view: ViewKind | null | undefined): boolean => view === 'side' || view === 'oblique';
+/** The trunk number is red only where it is the value the prompt is judged by: the picture, from the side. An oblique one is a 3D estimate and never judged. */
+export const trunkNumberHot = (view: ViewKind | null | undefined, cues: Parameters<typeof trunkLeanFlagged>[0]): boolean => view === 'side' && trunkLeanFlagged(cues);
 /**
  * Forward lean of the trunk. Side: on the picture. Oblique (ADR-179): a turned body hides part of the lean on the picture (at
  * the bottom of a squat 12° too little at 32–41° from the front), so it comes from the 3D estimate, against the camera's vertical.

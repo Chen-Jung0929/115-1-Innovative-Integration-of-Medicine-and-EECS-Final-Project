@@ -45,7 +45,7 @@ export function PelvicMetric({ point, state, body, onBody, oblique = false }: { 
     <p>{PELVIC_TIP}</p>
     <p>怎麼算：由身體的肩、髖、膝、踝、腳點推估骨盆前方（髂前上棘）與後方（髂後上棘）的位置，算出骨盆前後傾的角度，再減去這段影片中站直時（靠鏡頭側膝彎曲 ≤ 20°）的中位數。正面拍攝時不顯示。</p>
     <p>準確度（研究用動作捕捉比對，3 人、深蹲與坐到站、側面鏡頭）：相對站直的變化平均誤差約 4.6°，曲線形狀相關約 0.9；骨盆本身的角度因人偏差可到十幾度，所以只顯示變化。幾度以內的小變化（例如蹲到底的骨盆後捲）分不出來。左右骨盆高低無法可靠估計，不顯示。</p>
-    <p>斜拍：同樣 3 人的深蹲，約 40–55° 的鏡頭平均誤差約 3–9°，有的偏大、有的偏小，只適合看趨勢。</p>
+    <p>斜角：9 人深蹲、斜前方的鏡頭，平均誤差約 5–7°，蹲到底約 7–10°，單一個人最多差到 19°，只適合看趨勢。</p>
     <div className="body-size">
       <label className="compact">身高（cm，選填）<input type="number" inputMode="decimal" min={PELVIC_TILT_POLICY.minHeightCm} max={PELVIC_TILT_POLICY.maxHeightCm} step={1} key={`h${body.heightCm}`} defaultValue={body.heightCm} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} onBlur={e => { const b = clampBody({ ...body, heightCm: e.target.value === '' ? NaN : Number(e.target.value) }); e.target.value = String(b.heightCm); onBody(b); }} /></label>
       <label className="compact">體重（kg，選填）<input type="number" inputMode="decimal" min={PELVIC_TILT_POLICY.minMassKg} max={PELVIC_TILT_POLICY.maxMassKg} step={1} key={`m${body.massKg}`} defaultValue={body.massKg} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} onBlur={e => { const b = clampBody({ ...body, massKg: e.target.value === '' ? NaN : Number(e.target.value) }); e.target.value = String(b.massKg); onBody(b); }} /></label>

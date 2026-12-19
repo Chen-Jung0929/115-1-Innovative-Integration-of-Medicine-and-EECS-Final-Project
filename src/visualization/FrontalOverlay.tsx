@@ -1,3 +1,4 @@
+import { trunkLeanFrom } from '../motion/shownAngles';
 import { useEffect, useRef } from 'react';
 import type { Sample } from '../domain/analysis';
 import { FRONTAL_LANDMARKS as L, frontalFrame, headPoint } from '../biomechanics/frontal';
@@ -84,8 +85,10 @@ export function FrontalOverlay({ sample, frame, width, height, board, names = fa
         // Behind the middle of the trunk line it measures, so the line itself stays visible (ADR-177); if that spot is taken it slides along the line.
         const M = { x: (H.x + S.x) / 2, y: (H.y + S.y) / 2 };
         // The same number as the card, the curve and the live page (hip middle to shoulder middle), not the near-side line the prompt is judged by.
-        const lean = sample.posture?.final.trunkLean;
-        if (lat.trunkLean.valid && (names || trunkHot)) label(`上身前傾 ${showDegrees(lean?.valid ? lean.rawAngleDeg : lat.trunkLean.value)}`, { x: M.x - front * unit * 5, y: M.y }, front > 0 ? 'right' : 'left', past(trunkHot), BODY, { part: M, value: true, run: Math.abs(H.y - S.y) / 2, slope: Math.max(-2, Math.min(2, Math.abs(H.y - S.y) < 1 ? 2 * Math.sign(H.x - S.x) : (H.x - S.x) / (H.y - S.y))) });
+        // An oblique clip checked with the side rules: the card has the 3D number, so this one does too, and it is not red (ADR-179).
+        const turned = frame.approximate && !frame.manual, flat = sample.posture?.final.trunkLean;
+        const lean = turned ? trunkLeanFrom('oblique', sample) : flat?.valid ? flat.rawAngleDeg : lat.trunkLean.value, red = trunkHot && !turned;
+        if (lat.trunkLean.valid && lean !== null && (names || red)) label(`上身前傾 ${showDegrees(lean)}`, { x: M.x - front * unit * 5, y: M.y }, front > 0 ? 'right' : 'left', past(red), BODY, { part: M, value: true, run: Math.abs(H.y - S.y) / 2, slope: Math.max(-2, Math.min(2, Math.abs(H.y - S.y) < 1 ? 2 * Math.sign(H.x - S.x) : (H.x - S.x) / (H.y - S.y))) });
       }
       if (A && K) line(A, K, BODY, unit * 0.9);
       if (names) {

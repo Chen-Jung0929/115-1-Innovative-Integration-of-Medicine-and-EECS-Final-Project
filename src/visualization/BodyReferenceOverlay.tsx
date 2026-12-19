@@ -125,7 +125,7 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
       // Behind the trunk, away from the arms.
       const front = Math.sign(sample.landmarks[toe]!.x - sample.landmarks[heel]!.x) || 1;
       const part = { x: s.x + (h.x - s.x) * 0.4, y: s.y + (h.y - s.y) * 0.4 };
-      const lean = live ? sample.liveAngles?.trunkLean : null;
+      const lean = live && sample.liveAngles?.view === 'side' ? sample.liveAngles.trunkLean : null;
       name(lean == null ? '上身' : `上身前傾 ${showDegrees(lean)}`, { x: part.x - front * gap * 4, y: part.y }, part, front > 0 ? 'right' : 'left', { ...along(s, h), ...(lean == null ? {} : { value: true }) });
       const k = point(knee), a = point(ankle);
       if (live && typeof k !== 'string' && typeof a !== 'string') {

@@ -20,6 +20,9 @@ describe('live angles table (ADR-169)', () => {
     const html = text({ view: 'oblique', source: '3d' });
     expect(html).toContain('上身前傾<span class="metric-note">3D 估計</span>'); expect(html).toContain('33°'); expect(html).toContain('28°');
     expect(html).not.toContain('caution'); expect(html).not.toContain('僅供參考');
+    // A side prompt held for a moment after the person turned does not colour the 3D number.
+    const hot = (view: 'side' | 'oblique') => renderToStaticMarkup(<LiveAnglesTable sample={makeSample({ liveAngles: { ...base, view } })} side="both" notice={null} stalled={false} trunkHot />);
+    expect(hot('side')).toContain('class="warn"'); expect(hot('oblique')).not.toContain('warn');
   });
   it('the title names the source and warns only where 2D is weak', () => {
     expect(liveAnglesTitle(undefined)).toBe('角度 · 站直約 0°');

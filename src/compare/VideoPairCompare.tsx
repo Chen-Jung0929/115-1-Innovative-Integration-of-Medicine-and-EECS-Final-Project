@@ -25,7 +25,7 @@ import { LineLegend } from '../visualization/LineLegend';
 import { CueLines } from '../visualization/CueLines';
 import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame, pelvisViewForClip } from '../visualization/PelvisOverlay';
 import { StatusPill, uploadPill, type Pill } from '../visualization/StatusPill';
-import { trunkLeanFlagged } from '../motion/frontalCues';
+import { trunkNumberHot } from '../motion/shownAngles';
 import { frontalTimeline, wholeClipView } from '../motion/frontalTimeline';
 import { sampleWithFootHold } from '../motion/footHold';
 import { angleModelVariant, loadAngleStudent, pelvisModelVariant, usePelvisStudent } from '../app/studentAsset';
@@ -567,7 +567,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
           </p>}
           {report && <dl className="pair-other-readings small" aria-label={label[role]+'這一格的其他角度'}>
             <div><dt>{side === 'left' ? '左' : '右'}{joints.hip}{source && SOURCE_SUFFIX[source]}</dt><dd>{reading(other?.hip[side])}</dd></div>
-            {(view === 'side' || view === 'oblique') && <div className={showLines && !playing && posture?.view === 'side' && trunkLeanFlagged(posture.cues) ? 'warn' : undefined}><dt>{joints.trunkLean}{view === 'oblique' && SOURCE_SUFFIX['3d']}</dt><dd>{reading(other?.trunkLean)}</dd></div>}
+            {(view === 'side' || view === 'oblique') && <div className={showLines && !playing && posture?.view === 'side' && trunkNumberHot(view, posture.cues) ? 'warn' : undefined}><dt>{joints.trunkLean}{view === 'oblique' && SOURCE_SUFFIX['3d']}</dt><dd>{reading(other?.trunkLean)}</dd></div>}
             {(view === 'side' || view === 'oblique') && <div><dt>小腿前傾{other?.shank && `（${other.shank.side === 'left' ? '左' : '右'}腳）`}</dt><dd>{reading(other?.shank?.deg)}</dd></div>}
           </dl>}
           <div className="pair-sources">

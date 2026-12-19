@@ -45,12 +45,12 @@ import { frontalTimeline, kneeToeView, occludedSide, sagittalView, shankLean, wh
 import { defaultChartMetric, flexionSource } from '../motion/primaryAngle';
 import { cardAlt, cardValue, signedDeg, SOURCE_SUFFIX, ViewSourceNote, sourceNote } from './flexionDisplay';
 import { flexion3D } from '../biomechanics/lift3d';
-import { trunkLeanFrom, trunkLeanShown, uploadShownAngles } from '../motion/shownAngles';
+import { trunkLeanFrom, trunkLeanShown, trunkNumberHot, uploadShownAngles } from '../motion/shownAngles';
 import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
 import { GuideOverlay, heldGuides } from '../visualization/GuideOverlay';
 import { LineLegend } from '../visualization/LineLegend';
-import { CUE_POLICY, trunkLeanFlagged } from '../motion/frontalCues';
+import { CUE_POLICY } from '../motion/frontalCues';
 import { createLiveKeep, LivePanel } from './LivePanel';
 import { FullPreload, PreparationHelp } from './FullPreload';
 import { VideoReview } from './VideoReview';
@@ -563,7 +563,7 @@ export function App() {
             <p>暫定髖屈曲 proxy {angle?.valid ? `${hipFlexionProxy(angle)!.toFixed(1)}°` : 'N/A'}。{qcStatus(angle, !!sample)}</p>
             <p>模型估計（和站直比）{m === null ? 'N/A' : signedDeg(m)}，3D 估計 {w === null ? 'N/A' : `${w.toFixed(1)}°`}。</p></Metric>;
         })}
-        {clipView !== 'frontal' && <Metric name={`上身前傾${clipView === 'oblique' ? SOURCE_SUFFIX['3d'] : ''}`} warn={showSquatLines && frontalFrame?.view === 'side' && trunkLeanFlagged(frontalFrame.cues)} value={showDegrees(trunkLeanFrom(clipView, sample))} note={!trunkLeanShown(clipView) ? '看不出拍攝方向，不顯示' : trunkLeanFrom(clipView, sample) !== null ? '0° = 上身直立' : plainReason(sample?.posture?.final.trunkLean, !!sample, trackNotice)}>
+        {clipView !== 'frontal' && <Metric name={`上身前傾${clipView === 'oblique' ? SOURCE_SUFFIX['3d'] : ''}`} warn={showSquatLines && frontalFrame?.view === 'side' && trunkNumberHot(clipView, frontalFrame.cues)} value={showDegrees(trunkLeanFrom(clipView, sample))} note={!trunkLeanShown(clipView) ? '看不出拍攝方向，不顯示' : trunkLeanFrom(clipView, sample) !== null ? '0° = 上身直立' : plainReason(sample?.posture?.final.trunkLean, !!sample, trackNotice)}>
           <p>兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。斜前方拍時，畫面上看到的前傾比實際小，所以改用 3D 估計；和動作捕捉比對（9 人深蹲），平均誤差約 4–5°，側面約 3°。正面不顯示。</p><p>{qcStatus(sample?.posture?.final.trunkLean, !!sample)}</p></Metric>}
         {session && clipView !== 'frontal' && <Metric name="小腿前傾" value={shank?.tibiaLean.valid ? showDegrees(shank.tibiaLean.value) : 'N/A'}
           note={shank?.tibiaLean.valid ? `靠鏡頭側：${sideName(shank.side)}腳；0° = 小腿垂直` : !sample || shank ? '這一格看不清楚腳的方向' : '只在側面和斜角拍攝時顯示'}>

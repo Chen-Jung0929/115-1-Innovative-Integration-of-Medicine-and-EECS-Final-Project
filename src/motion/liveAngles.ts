@@ -5,7 +5,7 @@ import { createCausalLifter, flexion3D, type Vec3 } from '../biomechanics/lift3d
 import type { ViewKind } from '../biomechanics/lateral';
 import { predictAngles, type AngleStudentModel } from '../biomechanics/angleStudent';
 import { shankLean } from './frontalTimeline';
-import { trunkLeanFrom } from './shownAngles';
+import { TRUNK_LEAN_3D_DEFINITION, trunkLeanFrom } from './shownAngles';
 import { fromStanding, standingBase, type FlexKey } from './modelAngles';
 
 /**
@@ -13,7 +13,7 @@ import { fromStanding, standingBase, type FlexKey } from './modelAngles';
  * - knee and hip flexion: side view 2D; front, oblique and not yet known the team's angle model as change from standing, the same numbers
  *   as on the upload and compare pages. 0° = the still standing hold that starts the segment. Without model values (not a
  *   squat, weights not loaded in time, no usable hold) the causal hybrid 3D skeleton (lift3d) for the whole segment;
- * - trunk lean: side view only (2D). Shank lean: side view (2D), oblique as reference only (ADR-168), never from the front.
+ * - trunk lean: side view 2D, oblique 3D (ADR-179). Shank lean: side and oblique, 2D. Neither from the front.
  * 9 OpenCap LabValidation people, squat, Pose Landmarker Full at 10 Hz, mocap reference, mean absolute error:
  * knee 2D / 3D / model (left-out person, zeroed on the first 0.5 s standing): front 37.5 / 8.6 / 6.3°, about 40° 19.4 / 10.1 / 5.1°,
  * about 65° 8.9 / 7.7 / 5.3°, about 70° (most sideways camera) 8.2 / 8.0 / 5.4°; hip 39.5 / 13.8 / 6.1°, 26.4 / 12.2 / 4.6°,
@@ -21,7 +21,7 @@ import { fromStanding, standingBase, type FlexKey } from './modelAngles';
  * Estimates, not a validated clinical measurement. In the 3D fallback a straight front-view knee reads about 12°, not 0°;
  * the model cannot see whether the knee was straight while standing. A 3-frame median was tried: it lags a frame, knee error 5 → 10°.
  */
-export const LIVE_ANGLES_POLICY = { version: 'live-angles-2d-side-model-or-3d-else-v2', backToSideMs: 2000, standingWindowMs: 1500 } as const;
+export const LIVE_ANGLES_POLICY = { version: `live-angles-2d-side-model-or-3d-else-v3;oblique-trunk=${TRUNK_LEAN_3D_DEFINITION}`, backToSideMs: 2000, standingWindowMs: 1500 } as const;
 
 /** `angleModel` is asked once, when the segment starts: the source must not change in the middle of a squat. */
 export function createLiveAngles(width: number, height: number, angleModel: () => AngleStudentModel | null = () => null) {
