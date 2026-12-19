@@ -87,7 +87,7 @@ label.switch input:checked::after { transform: translateX(18px); }
 .full-ready::before { content: '✓'; color: var(--ok); margin-right: 6px; font-weight: 700; }
 .file-pick { display: flex; align-items: center; gap: 12px; margin: 0; cursor: pointer; flex-wrap: wrap; position: relative; }
 .file-pick input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-.file-btn { display: inline-flex; align-items: center; min-height: 40px; padding: 9px 20px; border-radius: 980px; border: 1px solid var(--accent); color: var(--accent); font-weight: 500; }
+.file-btn { display: inline-flex; flex: none; white-space: nowrap; align-items: center; min-height: 40px; padding: 9px 20px; border-radius: 980px; border: 1px solid var(--accent); color: var(--accent); font-weight: 500; }
 .file-pick:hover .file-btn { background: var(--accent-soft); }
 .hint { color: var(--muted); font-size: .88rem; font-weight: 400; }
 .file-info { overflow-wrap: anywhere; font-weight: 600; margin: 12px 0 4px; }
@@ -312,9 +312,15 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .card-head { align-items: flex-start; }
   .toolbar { width: 100%; flex-direction: column; align-items: stretch; }
   label.compact { justify-content: space-between; }
-  label.compact select { flex: 1; max-width: 70%; }
+  /* Five-character names line up; the rest of the row is the menu. */
+  label.compact select { flex: 0 1 calc(100% - 5.6em); }
   .angle { font-size: 1.5rem; }
   .actions button { flex: 1 1 auto; }
+}
+/* Long menu choices get their own line on narrow phones instead of being cut off. */
+@media (max-width: 380px) {
+  label.compact.long { flex-direction: column; align-items: stretch; gap: 4px; }
+  label.compact.long select { flex: none; width: 100%; }
 }
 
 /* 3D skeleton (experimental, ADR-069) */

@@ -351,7 +351,7 @@ Mendeley 的 Good/Bad Form 標籤不是角度或身份真值；目前已知實�
 
 - [長期規格](docs/PROJECT_SPEC.md)、[架構](docs/ARCHITECTURE.md)、[資料集](docs/DATASET.md)、[角度與門檻定義](docs/angle-definitions.md)。
 - [隱私倫理](docs/PRIVACY_AND_ETHICS.md)、[決策](docs/DECISIONS.md)、[Agent 規範](AGENTS.md)。
-- [初始化紀錄](docs/updates/iteration-01.md)、[Dataset Demo 紀錄](docs/updates/iteration-01-dataset-demo.md)、[即時鏡頭初版](docs/updates/iteration-14-live-camera.md)。
+- [初始化紀錄](docs/updates/iteration-01.md)、[Dataset Demo 紀錄](docs/updates/iteration-01-dataset-demo.md)、[即時鏡頭初版](docs/updates/iteration-14-live-camera.md)。 [手機版按鍵不換行](docs/updates/phone-buttons.md)（第 68 輪）。
 
 ## 開發路線（以功能完成決定版本）
 

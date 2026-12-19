@@ -1055,3 +1055,15 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
     for (const role of ['before','after']) expect(fresh[role].source.sessionId).not.toBe(replaced[role].source.sessionId);
   }
 });
+
+test('file buttons stay on one line on phones @smoke', async ({ page }) => {
+  await page.goto('');
+  await page.getByRole('button', { name: '前後測比較', exact: true }).click();
+  for (const width of [320, 344, 360, 375, 390, 430]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const button of await page.locator('.pair-sources .file-btn').all()) {
+      expect((await button.boundingBox())!.height, `${width}px`).toBeLessThan(50);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}px`).toBe(true);
+  }
+});
