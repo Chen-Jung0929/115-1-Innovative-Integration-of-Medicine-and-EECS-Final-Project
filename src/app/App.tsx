@@ -72,8 +72,8 @@ const SCOPE_TEXT: Record<VideoActivity, string> = {
   squat: '顯示全部角度與姿勢提示。', 'sit-to-stand': '顯示骨架、膝、髖角度與骨盆估計點。',
   'push-up': '顯示骨架、膝、髖角度與這個動作的角度。', other: '顯示骨架、膝、髖角度與這個動作的角度。', unspecified: '顯示骨架、標線和角度，不指定動作。',
 };
-/** Curves that only mean something for a squat. */
-const SQUAT_CHART_METRICS: readonly ChartMetric[] = ['kneeToe', 'pelvicTilt'];
+/** Curves about the posture of a body on its feet. */
+const UPRIGHT_CHART_METRICS: readonly ChartMetric[] = ['trunkLean', 'kneeToe', 'pelvicTilt'];
 /** Which readouts a recognised exercise gets: squat and sit-to-stand have their own; the rest show skeleton and knee angles. */
 function recognisedView(a: RecognisedActivity | null): VideoActivity {
   return a === 'squat' || a === 'sit-to-stand' || a === 'push-up' ? a : a ? 'other' : 'unspecified';
@@ -339,8 +339,9 @@ export function App() {
   const exerciseRows = exerciseReadings(shownExercise, sample?.landmarks, sourceWidth, sourceHeight, exerciseView(clipView, cameraView), sample?.tracking.armJump)
     // The same number as the general card below.
     .filter(row => row.id !== 'trunk-forward' || lyingClip);
-  const showTeamMarkers = markerReview || squatChecks || activity === 'sit-to-stand';
-  const markerSample = showReferenceLines && showTeamMarkers && canDrawPelvis(drawn, sourceWidth, sourceHeight) ? drawn : undefined;
+  /** The marker model learned squats and sit-to-stand only; other movements get the points too, with a line saying so (ADR-180). */
+  const markersTrained = squatChecks || activity === 'sit-to-stand';
+  const markerSample = showReferenceLines && canDrawPelvis(drawn, sourceWidth, sourceHeight) && (markersTrained || !offFeet(drawn.landmarks, sourceWidth, sourceHeight)) ? drawn : undefined;
   const wholeFrameMarkers = session?.run?.pipeline.id !== 'roi-crop';
   const pelvisStudent = usePelvisStudent(!!markerSample && wholeFrameMarkers, pelvisModelVariant(session?.metadata.model));
   // ADR-140: where the camera stands for the whole clip (auto view, not the manual check choice) decides the pelvis drawing.
@@ -360,8 +361,8 @@ export function App() {
   const modelFlexMap = useMemo(() => anySquat && session && angleStudent && angleStudent.variant === angleVariant ? sessionModelFlexion(angleStudent.model, session.samples, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx) : null, [anySquat, session, angleStudent, angleVariant]);
   const modelForClip = bendNow && !!modelFlexMap && modelFlexMap.size > 0;
   // A curve is offered only when the card beside it can have a number from this camera view (ADR-170).
-  const chartOffered = (k: ChartMetric) => MODEL_CHART_METRICS.includes(k) ? modelForClip : k === 'trunkLean' ? trunkLeanShown(clipView) && !lyingClip
-    : SQUAT_CHART_METRICS.includes(k) && !squatChecks ? false : k === 'kneeToe' ? clipView === 'frontal' : k === 'pelvicTilt' ? sideIndex.size > 0 : true;
+  const chartOffered = (k: ChartMetric) => MODEL_CHART_METRICS.includes(k) ? modelForClip : lyingClip && UPRIGHT_CHART_METRICS.includes(k) ? false
+    : k === 'trunkLean' ? trunkLeanShown(clipView) : k === 'kneeToe' ? clipView === 'frontal' : k === 'pelvicTilt' ? sideIndex.size > 0 : true;
   const chartShown: ChartMetric = chartOffered(chartMetric) ? chartMetric : defaultChartMetric(clipView, clipHas3d, modelForClip);
   // ADR-113/119: the default curve follows the big number (model curve when the model gives this clip values, off side view).
   useEffect(() => { if (session) setChartMetric(m => (m === 'knee' || m === 'knee3d' || m === 'kneeModel') ? defaultChartMetric(clipView, clipHas3d, modelForClip) : m); }, [session, clipView, clipHas3d, modelForClip]);
@@ -537,6 +538,7 @@ export function App() {
         {showReferenceLines && useSquatOverlay
           ? <LineLegend names={lineNames} onNames={setLineNames} view={frontalFrame?.view} guides={moreGuides && (frontalFrame?.view === 'side' || !frontalFrame?.approximate)} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />
           : showReferenceLines && <LineLegend names={lineNames} onNames={setLineNames} view={drawn && referenceView(drawn.landmarks, sourceWidth, sourceHeight, oblique && 'oblique')} checks={false} standing={generalNow || (!!oblique && !!drawn && !offFeet(drawn.landmarks, sourceWidth, sourceHeight))} legs={generalNow} baseline={!generalNow || generalBaseline} pelvis={pelvisDrawing?.kind} />}
+        {pelvisDrawing && session && !markersTrained && <p className="small muted">ASIS、PSIS 的模型只學過深蹲和坐到站，其他動作的位置還沒驗證。</p>}
         {pelvisDrawing?.source === 'enhancer' && <p className="small muted">目前使用備用的骨盆估計。</p>}
         {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">找不到站穩的畫面，基準線用最接近站直的幾格。</p>}
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>
@@ -560,7 +562,7 @@ export function App() {
         {exerciseRows.length > 0 && shownExercise && <div className="group"><h3 className="group-title">{ACTIVITY_LABELS[shownExercise]}（畫面 2D 估計，尚未驗證）</h3><div className="measurements">
           {exerciseRows.map(r => <Metric key={r.id} name={r.name} value={r.value === null ? 'N/A' : `${r.value}${r.unit}`} note={r.value === null ? (!sample ? '尚未量到' : r.note.includes('拍攝時') || r.note.includes('不判斷') ? r.note : '這一格看不清楚這個部位') : r.note}><p>{r.how}</p><p>從畫面上的骨架點直接計算，還沒有和實驗室量測比對過，只供參考。</p></Metric>)}
         </div></div>}
-        {session && <div className="group"><h3 className="group-title">{squatChecks ? '深蹲姿勢（暫定）' : lyingClip || clipView === 'frontal' ? '髖' : '髖、上身和小腿'}</h3>{!squatChecks && <p className="muted small">準確度只用深蹲比對過，其他動作還沒驗證。</p>}<div className="posture-measurements">
+        {session && <div className="group"><h3 className="group-title">{squatChecks ? '深蹲姿勢（暫定）' : lyingClip ? '髖' : clipView === 'frontal' ? '髖和膝的位置' : '髖、上身、小腿和骨盆'}</h3>{!squatChecks && <p className="muted small">準確度只用深蹲比對過，其他動作還沒驗證。</p>}<div className="posture-measurements">
         {sides.map(s => {
           const angle = sample?.posture?.final.hip[s];
           const f = flexOf('hip', s, angle);
@@ -579,12 +581,12 @@ export function App() {
           <p>取靠近鏡頭的腳，在畫面上量腳踝到膝蓋的連線與垂直線的角度。膝蓋往腳尖方向為正；相機需擺正。這是 2D 姿勢估計，不是踝關節背屈角度。前後測比較列出同一個角度。</p>
           <p>斜拍時畫面上的角度不等於真正的小腿角度：和動作捕捉比對（9 人深蹲），斜前方的鏡頭平均誤差約 4–6°，和側面的 5° 相近；接近正面時約 13°，所以正面不顯示。</p>
         </Metric>}
-        {squatChecks && frameSide && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} oblique={frameOblique} />}
+        {frameSide && !lyingClip && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} oblique={frameOblique} />}
         {/* As on the live page, a number that does not suit the camera angle is left out (ADR-169). */}
-        {squatChecks && (clipView === 'frontal' || !clipView || kneeToeView(frontalFrame) === 'frontal') && sides.map(s => {
+        {!lyingClip && (clipView === 'frontal' || !clipView || kneeToeView(frontalFrame) === 'frontal') && sides.map(s => {
           const view = kneeToeView(frontalFrame);
           const saved = sample?.posture?.final.kneeToe[s], v: typeof saved = saved?.valid && view !== 'frontal' ? { valid: false, value: null, invalidReasons: ['unsupported-view'] } : saved;
-          return <Metric key={`toe-${s}`} name={`${sideName(s)}膝對腳尖線`} value={kneeToeValue(v)} warn={showSquatLines && !!frontalFrame?.cues.some(c => c.id === `knee-${s}`)} note={v?.valid && v.value > CUE_POLICY.kneeToeHipWidths && !(((k => k ? flexionProxy(k) : null)(knee(s)) ?? 0) >= CUE_POLICY.kneeMinFlexionDeg) ? '站直時不判斷，蹲下才檢查' : kneeToeNote(v, view, !!sample, trackNotice)}>
+          return <Metric key={`toe-${s}`} name={`${sideName(s)}膝對腳尖線`} value={kneeToeValue(v)} warn={showSquatLines && !!frontalFrame?.cues.some(c => c.id === `knee-${s}`)} note={squatChecks && v?.valid && v.value > CUE_POLICY.kneeToeHipWidths && !(((k => k ? flexionProxy(k) : null)(knee(s)) ?? 0) >= CUE_POLICY.kneeMinFlexionDeg) ? '站直時不判斷，蹲下才檢查' : kneeToeNote(v, view, !!sample, trackNotice, squatChecks)}>
             <p>膝蓋離「過腳尖的鉛垂線」多遠，以髖寬（兩個髖關節點的距離）為單位；+ = 膝在內側（膝蓋內夾）。標準是在線上或微外側，且左右對稱；只在正面拍攝時顯示。</p><p>{qcStatus(v, !!sample)}</p></Metric>;
         })}
         </div></div>}
@@ -598,7 +600,7 @@ export function App() {
         <div className="actions">
         <button className="secondary" onClick={() => downloadFile(`knee-${session.metadata.sessionId}.csv`, toCsv(session, { pelvic, body, oblique: obliqueIndex, shown: uploadShownAngles(session.samples, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx, { view: clipView, poses: poses3d, model: modelFlexMap, bend: s => squatAt(s.sourceTimeMs), lying: lyingClip }) }), 'text/csv;charset=utf-8')}>下載 CSV</button>
         <button className="secondary" onClick={() => downloadFile(`research-${session.metadata.sessionId}.json`, JSON.stringify(session, null, 2), 'application/json')}>下載研究 JSON</button>
-      </div><p className="muted small">輸出含人體資料，請妥善保管。{!squatChecks && ' 膝對腳尖線和骨盆的欄位是給深蹲用的。'}</p></> : <p className="muted">目前沒有分析結果。</p>}
+      </div><p className="muted small">輸出含人體資料，請妥善保管。</p></> : <p className="muted">目前沒有分析結果。</p>}
     </section>
     {workspace?.panel}
     <details className="fold usage-guide"><summary>使用說明</summary>
@@ -607,7 +609,7 @@ export function App() {
       <h3>分析與回放</h3>
       <p>{fromRecording ? '即時錄影以原片重新分析。預設顯示標線與膝、髖角度，在「動作檢查」選擇動作或自動辨識即可切換讀值。' : '上傳後會自動辨識動作，認錯時可在「判斷不對？」改。'}長片可用快速模式預覽。回放不會重新分析，用「逐格檢查」核對來源時間與角度，沒有角度的時間請看「分析完成摘要」。N/A 代表該筆無有效量測。</p>
       <p>左右以個案身體為準。畫面 2D 彎曲在站直時約為 0°，側面可辨認方向時，負值表示朝伸展方向。接近 0° 的偏差可能來自模型。暫定屈曲 proxy 為 180° 減 2D 內角。</p>
-      {(!info || showTeamMarkers) && <p>紫色骨盆線與 C7、ASIS、PSIS 是模型估計位置，供深蹲與坐到站觀察；正面或斜前方拍時只標兩側 ASIS。骨盆前傾只看相對站姿的變化。</p>}
+      <p>紫色骨盆線與 C7、ASIS、PSIS 是模型估計位置。模型只學過深蹲與坐到站，其他動作的位置還沒驗證；正面或斜前方拍時只標兩側 ASIS。骨盆前傾只看相對站姿的變化。</p>
       {squatChecks && <>
         <h3>深蹲姿勢與角度</h3>
         <p>請先站穩約 1 秒。畫面上白色是身體，藍色是參考線，紫色是估計位置，紅色是要注意的地方。正面的藍色基準線是站姿中線，側面的通過近側腳踝。淡色虛線代表基準已移動，請重新站穩。開啟「斜角也判斷」時，斜角的姿勢提示僅供參考。</p>

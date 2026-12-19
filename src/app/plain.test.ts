@@ -135,6 +135,7 @@ describe('framing hints on tracked frames and the knee-to-toe note', () => {
     expect(kneeToeValue(val(0.001))).toBe('0.00');
     expect(kneeToeNote(val(0.004), 'frontal', true)).toBe('膝蓋在腳尖線上');
     expect(kneeToeNote(val(0.2), 'frontal', true)).toContain('內側');
+    expect(kneeToeNote(val(0.2), 'frontal', true, null, false)).toBe('膝蓋在腳尖線內側'); // Other movements: no word about knees falling in (ADR-180).
     expect(kneeToeNote(val(-0.2), 'frontal', true)).toBe('膝蓋在腳尖線外側');
     const missing = (r: 'unsupported-view' | 'out-of-frame') => ({ valid: false as const, value: null, invalidReasons: [r] as [typeof r] });
     expect(kneeToeNote(missing('unsupported-view'), 'frontal', true)).toBe('只在正面拍攝時顯示');

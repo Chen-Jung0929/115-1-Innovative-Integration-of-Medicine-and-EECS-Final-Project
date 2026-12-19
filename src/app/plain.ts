@@ -227,8 +227,8 @@ export function kneeToeValue(v: ScalarValue | undefined): string {
   return r === 0 ? '0.00' : `${r > 0 ? '+' : '−'}${Math.abs(r).toFixed(2)}`;
 }
 /** Note under 膝對腳尖線: direction with a dead band, or the real reason it is missing. */
-export function kneeToeNote(v: ScalarValue | undefined, view: string | null | undefined, hasSample: boolean, notice?: TrackingNotice | null): string {
-  if (v?.valid) return Math.abs(v.value) < KNEE_TOE_ON_LINE ? '膝蓋在腳尖線上' : v.value > 0 ? '膝蓋偏向內側（膝蓋內夾方向）' : '膝蓋在腳尖線外側';
+export function kneeToeNote(v: ScalarValue | undefined, view: string | null | undefined, hasSample: boolean, notice?: TrackingNotice | null, /** Other movements: only which side of the line, nothing about knees falling in (ADR-180). */ squat = true): string {
+  if (v?.valid) return Math.abs(v.value) < KNEE_TOE_ON_LINE ? '膝蓋在腳尖線上' : v.value > 0 ? squat ? '膝蓋偏向內側（膝蓋內夾方向）' : '膝蓋在腳尖線內側' : '膝蓋在腳尖線外側';
   if (v && (v.invalidReasons[0] === 'unsupported-view' || view === 'side' || view === 'oblique')) return '只在正面拍攝時顯示';
   return plainReason(v, hasSample, notice);
 }
