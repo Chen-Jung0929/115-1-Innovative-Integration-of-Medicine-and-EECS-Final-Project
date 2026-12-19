@@ -425,7 +425,7 @@ for (const { activity, label, pose } of [
     await expect(scope).toHaveText('分析後會自動辨識動作。');
     if (activity !== 'squat') {
       await chooseActivity(page, activity);
-      await expect(scope).toHaveText(activity === 'sit-to-stand' ? '已改為坐到站（整支影片）。顯示骨架、膝角與骨盆估計點。' : '已改為伏地挺身（整支影片）。顯示骨架、膝角與這個動作的角度。');
+      await expect(scope).toHaveText(activity === 'sit-to-stand' ? '已改為坐到站（整支影片）。顯示骨架、膝、髖角度與骨盆估計點。' : '已改為伏地挺身（整支影片）。顯示骨架、膝、髖角度與這個動作的角度。');
     }
     const start = page.getByRole('button', { name: '開始分析', exact: true });
     await expect(start).toBeEnabled();
@@ -442,15 +442,15 @@ for (const { activity, label, pose } of [
     // Offered for squats only, with the check lines.
     const lines = page.getByRole('switch', { name: '更多參考線 Beta' });
     const chart = page.getByLabel('曲線指標');
-    const expectBasicReview = async () => {
+    const expectBasicReview = async (curve = 'knee') => {
       await expect(posture).toHaveCount(0);
       await expect(lines).toHaveCount(0);
       await expect(stage.locator('.frontal-layer')).toHaveCount(0);
       await expect(page.locator('.cue-lines')).toHaveCount(0);
       // The colour key names the body lines, so it stays while they are drawn (ADR-172).
       await expect(page.locator('.line-legend')).toBeVisible();
-      await expect(chart.locator('option')).toHaveText(['膝彎曲', '膝彎曲（3D 估計）']);
-      await expect(chart).toHaveValue('knee');
+      await expect(chart.locator('option')).toHaveText(['膝彎曲', '膝彎曲（3D 估計）', '髖彎曲', '髖彎曲（3D 估計）']);
+      await expect(chart).toHaveValue(curve);
     };
     await expectBasicReview();
 
@@ -468,7 +468,8 @@ for (const { activity, label, pose } of [
       await chart.selectOption('hip');
       await expect(chart).toHaveValue('hip');
       await selection.selectOption('sit-to-stand');
-      await expectBasicReview();
+      // The hip curve is offered for every movement, so the choice stays (ADR-180).
+      await expectBasicReview('hip');
       await expect(page.getByRole('button', { name: '重新分析' })).toBeEnabled();
       await selection.selectOption('squat');
       await expect(posture).toBeVisible();

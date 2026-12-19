@@ -7,18 +7,18 @@ type Item = [text: string, color: string, dashed: boolean];
  * Colour key under the video: four meanings always in sight, each line's name one tap away.
  * `checks`: the squat check lines are drawn; `standing`: the same lines on the live page, without prompts; `guides`: the Beta lines are drawn; `alerts`: the live page draws what to correct in red; `pelvis`: which estimated pelvis points.
  */
-export function LineLegend({ view, checks = true, standing = false, guides = false, alerts = false, live = false, oldBaseline = false, pelvis, names = false, onNames, onStanding }: {
-  view: ViewKind | null | undefined; checks?: boolean; standing?: boolean; guides?: boolean; alerts?: boolean; live?: boolean; oldBaseline?: boolean; pelvis?: 'side' | 'frontal' | undefined;
+export function LineLegend({ view, checks = true, standing = false, guides = false, alerts = false, live = false, oldBaseline = false, baseline = true, legs = false, pelvis, names = false, onNames, onStanding }: {
+  view: ViewKind | null | undefined; checks?: boolean; standing?: boolean; guides?: boolean; alerts?: boolean; live?: boolean; oldBaseline?: boolean; /** The clip has a standing second, so the lines that start from it are drawn. */ baseline?: boolean; /** The legs are drawn from the front too (a clip that is not checked as a squat). */ legs?: boolean; pelvis?: 'side' | 'frontal' | undefined;
   /** Line names written on the picture, and the switch for it (left out where the overlay cannot show them). */ names?: boolean; onNames?: (on: boolean) => void;
   /** Switch for the blue lines (live page; left out where the view has none). */ onStanding?: ((on: boolean) => void) | undefined;
 }) {
   const side = view === 'side', oblique = view === 'oblique', items: Item[] = [];
-  if (side) items.push([checks || live ? '上身（髖到肩）和小腿' : '上身（髖到肩）', BODY, false]);
-  else items.push([oblique ? '肩線、髖關節連線、身體中線、大腿、小腿' : '肩線、髖關節連線、身體中線', BODY, false]);
+  if (side) items.push([checks || live || standing ? '上身（髖到肩）和小腿' : '上身（髖到肩）', BODY, false]);
+  else items.push([oblique || legs ? '肩線、髖關節連線、身體中線、大腿、小腿' : '肩線、髖關節連線、身體中線', BODY, false]);
   if (checks || standing) {
-    items.push(side ? ['基準線：站直時過腳踝的垂直線', REF, false] : ['基準線：站直時的身體中線', REF, false]);
+    if (baseline) items.push(side ? ['基準線：站直時過腳踝的垂直線', REF, false] : ['基準線：站直時的身體中線', REF, false]);
     if (oldBaseline) items.push(['淡色基準線：腳已移動，暫不判斷', REF_OLD, true]);
-    items.push(['腳尖線：看膝蓋的位置', REF, true], ...(oblique ? [] : [side ? ['過髖的垂直線：看上身前傾', REF, true] as Item : ['站直時的肩線和髖線：看有沒有歪', REF, true] as Item]));
+    items.push(['腳尖線：看膝蓋的位置', REF, true], ...(oblique || (!side && !baseline) ? [] : [side ? ['過髖的垂直線：看上身前傾', REF, true] as Item : ['站直時的肩線和髖線：看有沒有歪', REF, true] as Item]));
   }
   if (guides) {
     items.push(['手腳對齊線：舉手時才出現', REF, true]);

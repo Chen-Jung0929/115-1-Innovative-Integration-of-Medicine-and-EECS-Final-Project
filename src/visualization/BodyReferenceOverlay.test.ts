@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Landmark } from '../domain/analysis';
 import { humanPose, makeSample } from '../test/fixtures';
-import { acrossTrunkRatio, drawBodyReferences, referenceView } from './BodyReferenceOverlay';
+import { acrossTrunkRatio, drawBodyReferences, offFeet, referenceView } from './BodyReferenceOverlay';
 import { viewRatio } from '../biomechanics/lateral';
 
 const v = (x: number, y: number): Landmark => ({ x, y, visibility: 1 });
@@ -43,5 +43,12 @@ describe('reference-line view for any movement (ADR-141)', () => {
   it('an upright side view stays side', () => {
     const p = pose(v(.50, .30), v(.51, .30), v(.50, .60), v(.51, .60));
     expect(referenceView(p, 100, 100)).toBe('side');
+  });
+});
+
+describe('a frame without a person', () => {
+  it('is not lying down, and does not throw (the key under the video asks this on every frame)', () => {
+    expect(offFeet([], 100, 100)).toBe(false);
+    expect(referenceView([], 100, 100)).toBeNull();
   });
 });

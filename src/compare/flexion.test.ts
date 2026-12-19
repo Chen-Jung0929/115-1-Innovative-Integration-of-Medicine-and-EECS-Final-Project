@@ -25,7 +25,7 @@ describe('squats off the side view use the angle model, as on the upload page (A
   it('gives exactly the upload page numbers for the same analysis, knee and hip', () => {
     const a = blended('a', 'squats1 Cam2'), W = 720, H = 1280, model = sessionModelFlexion(angleModel, a.samples, W, H);
     expect(model.size).toBe(a.samples.length);
-    const shown = uploadShownAngles(a.samples, W, H, { view: 'frontal', poses: null, model, squat: () => true });
+    const shown = uploadShownAngles(a.samples, W, H, { view: 'frontal', poses: null, model, bend: () => true });
     for (const joint of ['knee', 'hip'] as const) {
       const r = compare(withModel(a), withModel(blended('b', 'squats1 Cam2', .8)), `${joint}.left`);
       expect(r.before.measurement).toEqual({ definition: `${joint}-flexion-angle-model-from-standing-v1`, method: 'angle-model-change-from-standing-v1', space: 'model-estimated-from-standing' });
@@ -102,7 +102,7 @@ describe('before/after bending uses the same source rule as the other pages (ADR
 
   it('the upload CSV, the compare page and the 3D skeleton give the same numbers for one clip', () => {
     const a = front('a', 80), W = 720, H = 1280, { poses } = liftSession(a.samples, W, H);
-    const shown = uploadShownAngles(a.samples, W, H, { view: wholeClipView(a.samples, W, H), poses, model: null, squat: () => true });
+    const shown = uploadShownAngles(a.samples, W, H, { view: wholeClipView(a.samples, W, H), poses, model: null, bend: () => true });
     const set = compareSquatSeries(choose(a), choose(front('b', 80)), 'knee.left').reportFor();
     for (const s of set.before.samples) expect(shown.get(a.samples.find(x => x.sourceTimeMs === s.sourceTimeMs)!.sampleIndex)!.knee.left).toBe(s.valueDeg);
     const [header, ...rows] = toCsv(a, { shown }).trim().split('\r\n').map(l => l.slice(1, -1).split('","'));
@@ -110,7 +110,7 @@ describe('before/after bending uses the same source rule as the other pages (ADR
     const at = (joint: string) => { const r = rows.filter(x => x[header!.indexOf('joint')] === joint)[40]!; return Object.fromEntries(header!.map((h, i) => [h, r[i]])); };
     expect(at('knee')).toMatchObject({ shown_source: '3d', shown_view: 'frontal' });
     expect(at('trunk_lean').shown_deg).toBe(''); // measured, but not shown from the front
-    const from = uploadShownAngles(side('c', 80).samples, 1000, 1000, { view: 'side', poses: null, model: null, squat: () => true }).get(21)!;
+    const from = uploadShownAngles(side('c', 80).samples, 1000, 1000, { view: 'side', poses: null, model: null, bend: () => true }).get(21)!;
     expect(from).toMatchObject({ source: '2d', shankLean: { side: 'left' } }); expect(from.trunkLean).toBeCloseTo(16, 0);
   });
 });

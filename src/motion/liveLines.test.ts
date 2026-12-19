@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Landmark } from '../domain/analysis';
 import { drawBodyReferences } from '../visualization/BodyReferenceOverlay';
 import { makeSample } from '../test/fixtures';
-import { createLiveLines, obliqueLines } from './liveLines';
+import { clipLines, createLiveLines, obliqueLines } from './liveLines';
 
 const W = 1000, H = 1000;
 const pose = (points: Record<number, [number, number]>, visibility = 1): Landmark[] => Array.from({ length: 33 }, (_, i) => ({ x: points[i]?.[0] ?? 0.5, y: points[i]?.[1] ?? 0.2, visibility }));
@@ -92,12 +92,22 @@ describe('standing lines of the live picture', () => {
     const other = createLiveLines(W, H); run(other, 0, 1500, side(), 'side');
     expect(other(1600, front(), 'side')).toBeNull();
   });
+  it('an uploaded clip of any movement gets the live lines, and its trunk number from the side (ADR-180)', () => {
+    const ink = new Proxy({}, { get: () => () => undefined, set: () => true }) as CanvasRenderingContext2D;
+    const clip = (p: Landmark[]) => Array.from({ length: 16 }, (_, i) => makeSample({ sampleIndex: i, sourceTimeMs: i * 100, landmarks: p }));
+    expect(clipLines(clip(front()), W, H, 'frontal').get(15)!.baseline!.x).toBeCloseTo(500);
+    const p = side(.1), lines = clipLines(clip(p), W, H, 'side').get(15)!;
+    expect(drawBodyReferences(ink, makeSample({ landmarks: p }), W, H, 'side', lines, true, { trunk: 38 }).map(w => w.text)).toContain('上身前傾 38°');
+    expect(drawBodyReferences(ink, makeSample({ landmarks: p }), W, H, 'side', lines, true, { trunk: null }).map(w => w.text)).toContain('上身');
+  });
   it('draws what it names, and nothing extra without the lines', () => {
     const ink = new Proxy({}, { get: () => () => undefined, set: () => true }) as CanvasRenderingContext2D;
     const step = createLiveLines(W, H), p = front(), lines = run(step, 0, 1500, p, 'frontal'), sample = makeSample({ landmarks: p });
     const names = (l: typeof lines) => drawBodyReferences(ink, sample, W, H, 'frontal', l).map(w => w.text);
     expect(names(lines)).toEqual(['基準線', '腳尖線', '肩線', '髖關節連線', '身體中線']);
     expect(names(null)).toEqual(['肩線', '髖關節連線', '身體中線']);
+    // An uploaded clip of any movement but a squat (ADR-180): the legs too.
+    expect(drawBodyReferences(ink, sample, W, H, 'frontal', lines, true, { trunk: null }).map(w => w.text)).toEqual(['基準線', '腳尖線', '肩線', '髖關節連線', '身體中線', '大腿', '小腿']);
     expect(drawBodyReferences(ink, sample, W, H, 'frontal', lines, false).map(w => w.text)).toEqual(['肩線', '髖關節連線', '身體中線']);
     expect(names({ ...lines!, baseline: { ...lines!.baseline!, old: true } })).not.toContain('基準線');
   });

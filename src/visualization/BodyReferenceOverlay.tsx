@@ -44,12 +44,13 @@ export function lyingDown(landmarks: readonly Landmark[], width: number, height:
 
 /** Lying, or in a plank: shoulder to ankle runs more across than up as well. A deep forward lean on the feet is not lying down. */
 export function offFeet(landmarks: readonly Landmark[], width: number, height: number): boolean {
+  if (landmarks.length < 29) return false; // Nobody found in this frame.
   const [ls, rs, la, ra] = [11, 12, 27, 28].map(i => landmarks[i]!) as [Landmark, Landmark, Landmark, Landmark];
   return lyingDown(landmarks, width, height) && Math.abs(la.x + ra.x - ls.x - rs.x) * width > Math.abs(la.y + ra.y - ls.y - rs.y) * height;
 }
 
 /** Current-frame geometry for viewing any movement, independent of standing calibration and squat cues. Returns the names of the lines it drew. `lines`: what the live page adds; `references`: draw the blue ones among them. */
-export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample | undefined, width: number, height: number, shown?: ViewKind | null, lines?: LiveLines | null, references = true): Word[] {
+export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample | undefined, width: number, height: number, shown?: ViewKind | null, lines?: LiveLines | null, references = true, /** An uploaded clip that is not checked as a squat (ADR-180): legs from the front too, and the trunk number beside its line. */ clip?: { trunk: number | null } | null): Word[] {
   const words: Word[] = [];
   if (!sample?.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return words;
   const view = referenceView(sample.landmarks, width, height, shown);
@@ -116,7 +117,7 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
     }
   }
   /** Joint dots of the live page, as on the upload page. */
-  const dots = (ps: readonly (Point | string)[], r = gap * 1.6) => { for (const p of ps) if ((live || view === 'oblique') && typeof p !== 'string') { ctx.fillStyle = BODY; ctx.strokeStyle = '#101b1e'; ctx.lineWidth = gap * 0.5; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); } };
+  const dots = (ps: readonly (Point | string)[], r = gap * 1.6) => { for (const p of ps) if ((live || clip || view === 'oblique') && typeof p !== 'string') { ctx.fillStyle = BODY; ctx.strokeStyle = '#101b1e'; ctx.lineWidth = gap * 0.5; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); } };
   if (view === 'side') {
     const [shoulder, hip, knee, ankle, heel, toe] = LATERAL_INDICES[nearSide(sample.landmarks)];
     const s = point(shoulder), h = point(hip);
@@ -125,7 +126,7 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
       // Behind the trunk, away from the arms.
       const front = Math.sign(sample.landmarks[toe]!.x - sample.landmarks[heel]!.x) || 1;
       const part = { x: s.x + (h.x - s.x) * 0.4, y: s.y + (h.y - s.y) * 0.4 };
-      const lean = live && sample.liveAngles?.view === 'side' ? sample.liveAngles.trunkLean : null;
+      const lean = !live ? null : clip ? clip.trunk : sample.liveAngles?.view === 'side' ? sample.liveAngles.trunkLean : null;
       name(lean == null ? '上身' : `上身前傾 ${showDegrees(lean)}`, { x: part.x - front * gap * 4, y: part.y }, part, front > 0 ? 'right' : 'left', { ...along(s, h), ...(lean == null ? {} : { value: true }) });
       const k = point(knee), a = point(ankle);
       if (live && typeof k !== 'string' && typeof a !== 'string') {
@@ -145,7 +146,7 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
     };
     const shoulders = longer(ls, rs), hips = longer(lh, rh);
     // Oblique (ADR-178): no check lines here, so the legs are drawn as well, and the nearer one is named.
-    const legs = view === 'oblique' ? ([[23, 25, 27], [24, 26, 28]] as const).map(leg => leg.map(point)) : [];
+    const legs = view === 'oblique' || clip ? ([[23, 25, 27], [24, 26, 28]] as const).map(leg => leg.map(point)) : [];
     for (const [h, k, a] of legs) { stroke(h!, k!, BODY); stroke(k!, a!, BODY); }
     stroke(...shoulders, BODY);
     stroke(...hips, BODY);
@@ -173,18 +174,18 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
   return words;
 }
 
-export function BodyReferenceOverlay({ sample, shown, lines, references = true, width, height, board, mirrored = false, names = false }: { sample: Sample | undefined; /** The view on the label: live page, and oblique clips on the others. */ shown?: ViewKind | null; /** What is drawn besides the body lines (live page, and oblique clips on the others). */ lines?: LiveLines | null | undefined; /** Draw the blue lines among them. */ references?: boolean; width: number; height: number; board: WordBoard; mirrored?: boolean; /** Also write what each line is called. */ names?: boolean }) {
+export function BodyReferenceOverlay({ sample, shown, lines, clip, references = true, width, height, board, mirrored = false, names = false }: { sample: Sample | undefined; /** The view on the label: live page, and oblique clips on the others. */ shown?: ViewKind | null; /** What is drawn besides the body lines (live page, and oblique clips on the others). */ clip?: { trunk: number | null } | null | undefined; lines?: LiveLines | null | undefined; /** Draw the blue lines among them. */ references?: boolean; width: number; height: number; board: WordBoard; mirrored?: boolean; /** Also write what each line is called. */ names?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
-    const words = drawBodyReferences(ctx, sample, width, height, shown, lines, references);
+    const words = drawBodyReferences(ctx, sample, width, height, shown, lines, references, clip && { trunk: clip.trunk });
     // CSS mirrors the lines; the words sit on their own layer, so only their places are flipped.
     // The knee and ankle dots of the live page: no word on top of them.
-    const joints = !sample || !lines ? [] : (shown === 'oblique' ? [23, 24, 25, 26, 27, 28] : [25, 26, 27, 28]).flatMap(i => { const p = sourcePoint(sample.landmarks, i, width, height); return typeof p === 'string' ? [] : [mirrored ? { x: width - p.x, y: p.y } : p]; });
+    const joints = !sample || !(lines || clip) ? [] : (shown === 'oblique' || clip ? [23, 24, 25, 26, 27, 28] : [25, 26, 27, 28]).flatMap(i => { const p = sourcePoint(sample.landmarks, i, width, height); return typeof p === 'string' ? [] : [mirrored ? { x: width - p.x, y: p.y } : p]; });
     board.set('body', { marks: joints, words: !names ? [] : !mirrored ? words : words.map(w => ({ ...w, at: { x: width - w.at.x, y: w.at.y }, ...(w.part && { part: { x: width - w.part.x, y: w.part.y } }), ...(w.ends && { ends: w.ends.map(p => ({ x: width - p.x, y: p.y })) }), ...(w.slope === undefined ? {} : { slope: -w.slope }), align: w.align === 'left' ? 'right' : 'left' })) });
     return () => { board.delete('body'); };
-  }, [sample, shown, lines, references, width, height, board, mirrored, names]);
+  }, [sample, shown, lines, clip?.trunk, !!clip, references, width, height, board, mirrored, names]);
   return <canvas ref={ref} width={width} height={height} className="reference-layer body-reference-layer" aria-label="肩線、髖關節連線、軀幹與參考線" />;
 }

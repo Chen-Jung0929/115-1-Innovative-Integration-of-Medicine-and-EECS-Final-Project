@@ -96,6 +96,13 @@ export function createLiveLines(width: number, height: number, holdFeet = true) 
   };
 }
 
+/** The lines of an uploaded clip that is not checked as a squat (ADR-180), by sample index: what the live page draws for any movement. */
+export function clipLines(samples: readonly Sample[], width: number, height: number, view: ViewKind): Map<number, LiveLines | null> {
+  if (view === 'oblique') return obliqueLines(samples, width, height);
+  const step = createLiveLines(width, height);
+  return new Map(samples.map(s => [s.sampleIndex, step(s.sourceTimeMs, s.tracking.accepted ? s.landmarks : null, view)]));
+}
+
 /** The same lines for a clip that was analysed as a whole (upload and before/after pages, oblique views: ADR-178), by sample index. */
 export function obliqueLines(samples: readonly Sample[], width: number, height: number): Map<number, LiveLines | null> {
   const step = createLiveLines(width, height), lines = samples.map(s => step(s.sourceTimeMs, s.tracking.accepted ? s.landmarks : null, 'oblique'));
