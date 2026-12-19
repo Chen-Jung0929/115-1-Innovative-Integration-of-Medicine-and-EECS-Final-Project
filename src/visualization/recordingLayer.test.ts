@@ -97,6 +97,21 @@ describe('live annotated recording', () => {
     expect(oblique(at(800), 'oblique').pelvisView).toBe('frontal');
   });
 
+  it('writes the chosen angles of the page, and redraws when the choice changes (ADR-185)', () => {
+    const { sample, output, context, annotate } = recording('Cam0');
+    const item = { ...sample, liveAngles: { view: 'side' as const, source: '2d' as const, knee: { left: 12, right: 14 }, hip: { left: 21, right: 23 }, trunkLean: 8, shankLean: { deg: 5, side: 'left' as const } } };
+    const written = (angles: RecordingStyle['angles'], pelvis: string | null = null) => {
+      context.fillText.mockClear();
+      annotate(output, { sample: item, pelvisView: 'side', shown: 'side', pelvis }, { ...style, ...(angles && { angles }) });
+      return context.fillText.mock.calls.map(([text]) => String(text)).filter(t => t.endsWith('°')).map(t => t.split(' ')[0]).sort();
+    };
+    expect(written(undefined)).toEqual([]);
+    expect(written(new Set(['knee', 'hip', 'trunk']))).toEqual(['上身前傾', '膝', '髖'].sort());
+    expect(written(new Set(['trunk']))).toEqual(['上身前傾']);
+    expect(written(new Set(['pelvis']), '+3°')).toEqual(['骨盆變化']);
+    expect(written(new Set(['pelvis']), 'N/A')).toEqual([]);
+  });
+
   it('never composites a cached layer onto a rejected or manually invalidated observation', () => {
     const { sample, output, draw } = recording();
     draw(output, sample, style);

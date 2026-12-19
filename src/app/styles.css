@@ -233,6 +233,13 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .line-legend-row > .line-legend { margin: 0; }
 .line-legend-row > p { grid-column: 1 / -1; margin: 2px 0 0; }
 @media (max-width: 600px) { .line-legend-row:has(> .line-legend[open]) { grid-template-columns: 1fr; } .line-legend-row:has(> .standing-switch):has(> .line-legend[open]) > .line-legend { grid-row: auto; } }
+/* Which angles are written on the picture */
+.angle-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.angle-picker > span { margin-right: 4px; }
+.angle-picker button { min-height: 34px; padding: 4px 13px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font-size: .88rem; font-weight: 500; }
+.angle-picker button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.angle-picker button:disabled { border-color: var(--hair); background: var(--hair); color: var(--muted); opacity: .55; cursor: not-allowed; }
+.angle-picker button[aria-pressed=true]::before { content: "✓ "; }
 .line-key { display: inline-flex; flex-wrap: wrap; gap: 4px 16px; }
 .line-key > span { display: inline-flex; align-items: center; gap: 6px; }
 .line-key i { width: 11px; height: 11px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }

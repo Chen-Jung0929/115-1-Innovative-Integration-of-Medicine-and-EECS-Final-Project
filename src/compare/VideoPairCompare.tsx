@@ -18,6 +18,9 @@ import type { LiveKeep } from '../app/LivePanel';
 import { durationLabel } from '../app/analysisTiming';
 import { PairReviewWindow } from './PairReviewWindow';
 import { obliqueLines } from '../motion/liveLines';
+import { AngleWords } from '../visualization/AngleWords';
+import { AnglePicker } from '../visualization/AnglePicker';
+import { anglesFor } from '../visualization/pictureAngles';
 import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
 import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
@@ -528,13 +531,15 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         {seekError && <p role="alert">{seekError}</p>}
         {playbackError && <p role="status">影片暫時播不動，請用進度條或三個動作按鈕對照。</p>}
       </div>}
+      {showLines && report && [...legends].map(([key,{view,kind,oldBaseline}],i)=><LineLegend key={key} view={view} checks={view !== null && view !== 'oblique'} standing={view === 'oblique'} oldBaseline={oldBaseline} pelvis={kind} names={lineNames} {...(i===0?{onNames:setLineNames}:{})}/>)}
+      {showLines && report && <AnglePicker offer={anglesFor(roles.map(viewOf).find(v => v === 'side' || v === 'oblique'))}/>}
       <div className="compare-pair">{roles.map(role => {
         const clip = clips[role], session = sessions?.[role], frame = report ? shownFrames?.[role] : undefined;
         // Drawn poses may be smoothed for playback. A displayed measurement always comes from the saved sample.
         const reviewedSample = playing ? undefined : frame?.sample;
         const bend = reviewedSample ? readings?.[role].get(reviewedSample.sourceTimeMs) ?? null : null;
         const view = viewOf(role);
-        const posture = postureFor(role), other = reviewedSample && others?.[role].get(reviewedSample.sourceTimeMs), drawn = frame?.drawn ?? frame?.sample;
+        const posture = postureFor(role), now = frame?.sample && others?.[role].get(frame.sample.sourceTimeMs), other = reviewedSample && now, drawn = frame?.drawn ?? frame?.sample;
         const reading = (v: number | null | undefined) => playing ? '暫停查看' : !frame ? '—' : showDegrees(v);
         const width = session?.metadata.sourceWidthPx ?? 640, height = session?.metadata.sourceHeightPx ?? 360;
         const aspect = session ? width/height : clip?.aspect ?? 16/9;
@@ -556,6 +561,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
             {session && frame && showLines && !linesDrawn(posture) && <BodyReferenceOverlay sample={frame.drawn ?? frame.sample} {...(oblique?.[role] && { shown: 'oblique' as const, lines: frame.sample && oblique[role]!.get(frame.sample.sampleIndex) })} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
             {session && drawn && posture && pills[role]?.tone === 'bad' && <CueLines cues={posture.cues} landmarks={(sampleWithFootHold(drawn, posture.footHold) ?? drawn).landmarks} width={width} height={height}/>}
             {session && showLines && pelvis[role] && <PelvisOverlay sample={sampleWithFootHold(pelvis[role].sample, posture?.footHold) ?? pelvis[role].sample} points={pelvis[role].points} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
+            {/* Only the compared leg. Also while playing: the value is the saved sample's, as on the upload page. */}
+            {session && frame && showLines && <AngleWords sample={drawn} shown={view} angles={{ knee: { [side]: showDegrees(frame.sample && readings?.[role].get(frame.sample.sourceTimeMs)) }, hip: { [side]: showDegrees(now?.hip[side]) }, trunk: showDegrees(now?.trunkLean), shank: now?.shank && { side: now.shank.side, text: showDegrees(now.shank.deg) } }} width={width} height={height} board={wordBoards[role]}/>}
             {session && frame && showLines && <OverlayWords board={wordBoards[role]} width={width} height={height}/>}
             {session && <StatusPill pill={pills[role]}/>}
           </div>
@@ -634,7 +641,6 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       </div>}
       {report && <div className="pair-notes">
         {!playing && !shownFrames && !seekError && <p className="small">正在對照影格…</p>}
-        {showLines && [...legends].map(([key,{view,kind,oldBaseline}],i)=><LineLegend key={key} view={view} checks={view !== null && view !== 'oblique'} standing={view === 'oblique'} oldBaseline={oldBaseline} pelvis={kind} names={lineNames} {...(i===0?{onNames:setLineNames}:{})}/>)}
       </div>}
       </PairReviewWindow>
     </section>

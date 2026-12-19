@@ -191,8 +191,8 @@ function drawMarkerPair(ctx: CanvasRenderingContext2D, a: Point, b: Point, c7: P
  * and, from the point model, C7. No number is shown or derived from these points (the pelvic tilt number stays the
  * enhancer's, ADR-101).
  */
-export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points: PelvisDrawing, width: number, height: number, mirrored = false, labels = true) {
-  if (points.kind === 'frontal') { drawFrontal(ctx, sample, points, width, height, mirrored, labels); return; }
+export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points: PelvisDrawing, width: number, height: number, mirrored = false, labels = true, /** Where other words already are: the labels keep off them. */ taken: readonly { x: number; y: number; w: number; h: number }[] = []) {
+  if (points.kind === 'frontal') { drawFrontal(ctx, sample, points, width, height, mirrored, labels, taken); return; }
   const near = nearSide(sample.landmarks);
   const display = (p: Point): Point => mirrored ? { x: width - p.x, y: p.y } : p;
   const asis = display(points.asis), psis = display(points.psis), c7 = points.c7 ? display(points.c7) : null;
@@ -209,7 +209,7 @@ export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points
   type Box = { x: number; y: number; w: number; h: number };
   const m = unit; // keep about one unit of space between boxes
   const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) + m - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) + m - Math.max(a.y, b.y));
-  const busy: Box[] = [];
+  const busy: Box[] = [...taken];
   const [S, H, K, Ank, E, T] = LATERAL_INDICES[near].map(i => { const q = sourcePoint(sample.landmarks, i, width, height); return typeof q === 'string' ? null : display(q); });
   ctx.font = `600 ${Math.round(unit * 5)}px system-ui, sans-serif`;
   const front = T && E ? (Math.sign(T.x - E.x) || 1) : 1; // same rule as FrontalOverlay's side labels
@@ -311,7 +311,7 @@ export function PelvisOverlay({ sample, points, width, height, board, mirrored =
  * point, on its outer side. PSIS and C7 are on the back and are not drawn from the front. The labels keep clear of the
  * joint dots, the hip-joint line and the 「基準線」 text FrontalOverlay draws.
  */
-function drawFrontal(ctx: CanvasRenderingContext2D, sample: Sample, points: Extract<PelvisDrawing, { kind: 'frontal' }>, width: number, height: number, mirrored: boolean, labels: boolean) {
+function drawFrontal(ctx: CanvasRenderingContext2D, sample: Sample, points: Extract<PelvisDrawing, { kind: 'frontal' }>, width: number, height: number, mirrored: boolean, labels: boolean, taken: readonly { x: number; y: number; w: number; h: number }[]) {
   const display = (p: Point): Point => mirrored ? { x: width - p.x, y: p.y } : p;
   const at = (i: number) => { const q = sourcePoint(sample.landmarks, i, width, height); return typeof q === 'string' ? null : display(q); };
   const a = display(points.asisLeft), b = display(points.asisRight);
@@ -322,7 +322,7 @@ function drawFrontal(ctx: CanvasRenderingContext2D, sample: Sample, points: Extr
   type Box = { x: number; y: number; w: number; h: number };
   const m = unit;
   const overlap = (u: Box, v: Box) => Math.max(0, Math.min(u.x + u.w, v.x + v.w) + m - Math.max(u.x, v.x)) * Math.max(0, Math.min(u.y + u.h, v.y + v.h) + m - Math.max(u.y, v.y));
-  const busy: Box[] = [{ x: 0, y: 0, w: width, h: unit * 10 }]; // 「基準線」 and other texts along the top edge
+  const busy: Box[] = [...taken, { x: 0, y: 0, w: width, h: unit * 10 }]; // 「基準線」 and other texts along the top edge
   const dotBox = (d: Point | null, r = unit * 2.5) => { if (d) busy.push({ x: d.x - r, y: d.y - r, w: r * 2, h: r * 2 }); };
   for (const i of [FL.leftShoulder, FL.rightShoulder, FL.leftHip, FL.rightHip, FL.leftKnee, FL.rightKnee, FL.leftHeel, FL.rightHeel, FL.leftToe, FL.rightToe, FL.leftEar, FL.rightEar, FL.nose]) dotBox(at(i));
   for (const c of [a, b]) dotBox(c, unit * 3.4);

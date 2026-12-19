@@ -19,6 +19,9 @@ import type { LivePerformance } from '../domain/performance';
 import { flexionProxy, kneeAngle } from '../biomechanics/knee';
 import { downloadFile, toCsv } from '../export/csv';
 import { Overlay } from '../visualization/Overlay';
+import { AngleWords, liveAngleTexts } from '../visualization/AngleWords';
+import { AnglePicker } from '../visualization/AnglePicker';
+import { anglesFor, usePictureAngles } from '../visualization/pictureAngles';
 import { BodyReferenceOverlay, lyingDown, referenceView } from '../visualization/BodyReferenceOverlay';
 import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { GuideOverlay, liveGuideFrame, useHeldGuides } from '../visualization/GuideOverlay';
@@ -50,7 +53,7 @@ import { createLiveLines } from '../motion/liveLines';
 import { createLiveView } from '../motion/liveView';
 import { createViewHold, livePill, StatusPill } from '../visualization/StatusPill';
 import { clampBody, createLiveBaseline, createPelvicTracker, nearKneeFlexion, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
-import { PelvicMetric, usePelvicWeights } from './PelvicTilt';
+import { PelvicMetric, showTiltChange, usePelvicWeights } from './PelvicTilt';
 import { pelvisModelVariant, usePelvisStudentStatus } from './studentAsset';
 
 type Side = 'left' | 'right' | 'both';
@@ -262,8 +265,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const markerVariant = state === 'live' ? pelvisModelVariant(runInfo.current?.model) : 'full';
   const wantMarkers = referenceLines && state !== 'off' && (!model || state === 'live');
   const markers = usePelvisStudentStatus(wantMarkers, markerVariant);
-  const recordingStyle = useRef<RecordingStyle>({ side, referenceLines, blueLines, student: markers.model });
-  recordingStyle.current = { side, referenceLines, blueLines, student: markers.model };
+  const angles = usePictureAngles();
+  const recordingStyle = useRef<RecordingStyle>({ side, referenceLines, blueLines, angles, student: markers.model });
+  recordingStyle.current = { side, referenceLines, blueLines, angles, student: markers.model };
   // ADR-101: experimental pelvic tilt change, side view only. Weights load when the camera first opens.
   const [pelvicWanted, setPelvicWanted] = useState(false);
   const pelvicWeights = usePelvicWeights(pelvicWanted);
@@ -342,7 +346,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     store.setRecordings(keepWithinBudget(store.getRecordings().map(r => r.id === id ? { ...r, ...patch } : r)));
   }
 
-  /** Only the optional annotated copy includes the skeleton, reference lines and knee angles. */
+  /** Only the optional annotated copy includes the skeleton, reference lines and angles. */
   function startRecording(width: number, height: number, stalls: ReturnType<typeof createStallMonitor>) {
     if (!record || !stream.current || !canRecord()) return;
     const raw = startRecorder(stream.current);
@@ -528,7 +532,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       if (pv.cand !== pv.stable && next.sourceTimeMs - pv.since >= 600) pv.stable = pv.cand;
       const sideView = pv.stable;
       const change = tilt === null ? null : pelvicBase.current.update(tilt, nearKneeFlexion(next), sideView);
-      setLivePelvic({ side: sideView, point: { changeDeg: change, reason: change !== null ? null : !next.tracking.accepted ? 'not-tracked' : tilt === null ? 'missing-landmark' : sideView ? 'baseline-pending' : 'not-side' } });
+      const point: PelvicPoint = { changeDeg: change, reason: change !== null ? null : !next.tracking.accepted ? 'not-tracked' : tilt === null ? 'missing-landmark' : sideView ? 'baseline-pending' : 'not-side' };
+      setLivePelvic({ side: sideView, point });
+      latest.current = { ...latest.current, pelvis: sideView ? showTiltChange(point.changeDeg) : null };
     }
     setRecent(previous => [...previous.filter(s => next.sourceTimeMs - s.sourceTimeMs <= CHART_WINDOW_MS), next]);
   }
@@ -816,6 +822,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           {live && !frameStalled && !measuring && hint && <PositionGuide hint={hint} held={(ready?.heldMs ?? 0) / READY_POLICY.holdMs} width={size.width} height={size.height} mirrored={mirrored} />}
           {live && measuring && startCue > 0 && <StartCue key={startCue} squat={squatCues} good={startGood} width={size.width} height={size.height} onDone={() => setStartCue(0)} />}
           {markerSample && pelvisDrawing && <PelvisOverlay sample={markerSample} points={pelvisDrawing} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} />}
+          {showReferenceLines && sample?.liveAngles && <AngleWords sample={sample} shown={cameraView} angles={liveAngleTexts(sample, side, livePelvic?.side ? showTiltChange(livePelvic.point.changeDeg) : null)} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} />}
           {showReferenceLines && <OverlayWords board={wordBoard} width={size.width} height={size.height} />}
         </div>
         {live && referenceLines && markers.failed && <div className="actions">
@@ -826,6 +833,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         {showReferenceLines && markers.model && sample?.tracking.accepted && !pelvisDrawing &&
           <p className="small muted">這一格無法估計骨盆標線</p>}
         {showReferenceLines && <LineLegend view={sample && referenceView(sample.landmarks, size.width, size.height, cameraView)} checks={false} alerts={squatCues && cameraView !== 'oblique'} standing={blueLines} onStanding={setBlueLines} guides={!!guideFrame && guideFrame.view !== 'oblique'} live pelvis={pelvisDrawing?.kind} names={lineNames} onNames={setLineNames} />}
+        {showReferenceLines && <AnglePicker offer={anglesFor(cameraView, { pelvis: true })} />}
         {live && measuring && livePerf && <PerformanceDetails perf={livePerf} />}
       </div><div className="readout" data-sample-index={sample?.sampleIndex} data-source-time-ms={sample?.sourceTimeMs}>
         <div className="group"><h3 className="group-title">{liveAnglesTitle(sample?.liveAngles)}</h3>

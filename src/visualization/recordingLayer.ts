@@ -5,6 +5,10 @@ import type { ViewKind } from '../biomechanics/lateral';
 import type { LiveLines } from '../motion/liveLines';
 import { drawSkeleton } from './Overlay';
 import { drawBodyReferences } from './BodyReferenceOverlay';
+import { angleWords, liveAngleTexts } from './AngleWords';
+import { paintWords, placeWords, type WordMemory } from './OverlayWords';
+import { overlayUnit, tagFont } from './overlayStyle';
+import type { AngleId } from './pictureAngles';
 import { canDrawPelvis, createPelvisViewHold, drawPelvis, pelvisPointsForFrame } from './PelvisOverlay';
 
 export interface LiveOverlayFrame {
@@ -14,6 +18,8 @@ export interface LiveOverlayFrame {
   pelvisView: ViewKind | null;
   /** What the live page draws besides the body lines, when this frame has it. */
   lines?: LiveLines;
+  /** Pelvic tilt change as the page shows it. */
+  pelvis?: string | null;
 }
 
 /** One decision per measurement, shared by React and the faster recording loop.
@@ -33,6 +39,8 @@ export interface RecordingStyle {
   referenceLines: boolean;
   /** The blue lines among them (the switch under the live picture); on unless turned off. */
   blueLines?: boolean;
+  /** Which angles to write beside the body, as under the live picture (ADR-185). */
+  angles?: ReadonlySet<AngleId>;
   student: PelvisStudentModel | undefined;
 }
 
@@ -43,13 +51,14 @@ export function createRecordingLayer(width: number, height: number) {
   layer.width = width; layer.height = height;
   const ctx = layer.getContext('2d');
   if (!ctx) return null;
+  const memory: WordMemory = new Map(), unit = overlayUnit(width);
   let last: LiveOverlayFrame | undefined;
   let previous: RecordingStyle | undefined;
   return (output: Pick<CanvasRenderingContext2D, 'drawImage'>, frame: LiveOverlayFrame, style: RecordingStyle) => {
     const { sample, pelvisView } = frame;
     if (!sample.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return;
     if (sample !== last?.sample || frame.shown !== last.shown || pelvisView !== last.pelvisView || previous?.side !== style.side || previous.referenceLines !== style.referenceLines || previous.blueLines !== style.blueLines ||
-        previous.student !== style.student) {
+        previous.angles !== style.angles || frame.pelvis !== last.pelvis || previous.student !== style.student) {
       ctx.clearRect(0, 0, width, height);
       ctx.save();
       drawSkeleton(ctx, sample, width, height, style.side, false, style.referenceLines);
@@ -61,11 +70,21 @@ export function createRecordingLayer(width: number, height: number) {
         // Mirror the live display only. The original and its annotated copy
         // share camera coordinates and the label text must read left to right.
         const points = pelvisView && pelvisPointsForFrame(sample, undefined, style.student, width, height, pelvisView);
+        // Numbers first: the pelvis labels have more places to go. The text line along the top edge stays clear.
+        ctx.save();
+        ctx.font = tagFont(unit);
+        const rings = !points ? [] : points.kind === 'frontal' ? [points.asisLeft, points.asisRight] : [points.asis, points.psis, ...(points.c7 ? [points.c7] : [])];
+        const joints = [11, 12, 23, 24, 25, 26, 27, 28].flatMap(i => { const p = sample.landmarks[i]; return p && p.visibility >= .5 ? [{ x: p.x * width, y: p.y * height }] : []; });
+        const words = !style.angles ? [] : placeWords([
+          { words: angleWords(sample, liveAngleTexts(sample, style.side, frame.pelvis ?? null), style.angles, width, height, frame.shown), marks: joints }, { words: [], marks: rings, named: true },
+        ], t => ctx.measureText(t).width, width, height, unit, null, memory, [{ x: 0, y: 0, w: width, h: unit * 10 }]);
+        ctx.restore();
         if (points) {
           ctx.save();
-          drawPelvis(ctx, sample, points, width, height);
+          drawPelvis(ctx, sample, points, width, height, false, true, words);
           ctx.restore();
         }
+        ctx.save(); paintWords(ctx, words, unit, width); ctx.restore();
       }
       last = frame;
       previous = style;

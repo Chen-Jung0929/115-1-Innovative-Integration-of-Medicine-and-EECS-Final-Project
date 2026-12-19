@@ -26,7 +26,7 @@ import type { SubjectSelection } from '../domain/tracking';
 import { AngleChart, CHART_METRICS, MODEL_CHART_METRICS, UPRIGHT_CHART_METRICS, type ChartMetric } from '../visualization/AngleChart';
 import { hipFlexionProxy } from '../biomechanics/posture';
 import { Metric } from './Metric';
-import { OBLIQUE_NOTE, PelvicMetric, usePelvicWeights } from './PelvicTilt';
+import { OBLIQUE_NOTE, PelvicMetric, showTiltChange, usePelvicWeights } from './PelvicTilt';
 import { clampBody, pelvisAtTime, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { clipLines, obliqueLines } from '../motion/liveLines';
 import { BodyReferenceOverlay, offFeet, referenceView } from '../visualization/BodyReferenceOverlay';
@@ -45,6 +45,9 @@ import { frontalTimeline, kneeToeView, occludedSide, sagittalView, shankLean, wh
 import { defaultChartMetric, flexionSource } from '../motion/primaryAngle';
 import { cardAlt, cardValue, signedDeg, SOURCE_SUFFIX, ViewSourceNote, sourceNote } from './flexionDisplay';
 import { flexion3D } from '../biomechanics/lift3d';
+import { AngleWords, type AngleTexts } from '../visualization/AngleWords';
+import { AnglePicker } from '../visualization/AnglePicker';
+import { anglesFor, type AngleId } from '../visualization/pictureAngles';
 import { trunkLeanFrom, trunkLeanShown, trunkNumberHot, uploadShownAngles } from '../motion/shownAngles';
 import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
@@ -87,6 +90,8 @@ const useWorkspace = regression ? useRegressionTools : () => null;
 
 /** A trunk further than this from the vertical on the picture, off the feet, is not squatting. */
 const LYING_TRUNK_DEG = 65;
+/** Which picture angle a reading of exerciseAngles.ts is. */
+const ROW_ANGLE: Record<string, AngleId> = { elbow: 'elbow', arm: 'arm', 'body-line': 'body-line', 'side-lean': 'side-lean', 'trunk-forward': 'trunk' };
 export function App() {
   const sourceFile=useRef<File|null>(null);
   const video = useRef<HTMLVideoElement>(null);
@@ -414,6 +419,23 @@ export function App() {
     const src = flexionSource(clipView, modelForClip, w);
     return { angle, f, w, m, src, value: cardValue(src, f, m, w) };
   };
+  const hipCard = (s: 'left' | 'right') => {
+    const angle = sample?.posture?.final.hip[s], f = flexOf('hip', s, angle);
+    const w = angle?.valid ? (pose3d ? flexion3D(pose3d, 'hip', s) : sessionFlexion(poses3d, sample, 'hip', s)) : null, m = angle?.valid ? modelFlex('hip', s) : null;
+    const src = flexionSource(clipView, modelForClip, w);
+    return { angle, f, w, m, src, value: cardValue(src, f, m, w) };
+  };
+  /** The same texts as the cards, for the picture (ADR-185). */
+  const rowText = (id: string) => { const r = exerciseRows.find(q => q.id === id); return r && r.value !== null ? `${r.value}${r.unit}` : null; };
+  const upright = !lyingNow && clipView !== 'frontal';
+  const pictureAngles: AngleTexts = {
+    knee: Object.fromEntries(sides.map(s => [s, kneeCard(s).value])), hip: Object.fromEntries(sides.map(s => [s, hipCard(s).value])),
+    elbow: Object.fromEntries(sides.map(s => [s, rowText(`elbow-${s}`)])), arm: Object.fromEntries(sides.map(s => [s, rowText(`arm-${s}`)])),
+    trunk: rowText('trunk-forward') ?? (upright ? showDegrees(trunkLeanFrom(trunkView, sample)) : null), 'body-line': rowText('body-line'), 'side-lean': rowText('side-lean'),
+    shank: upright && shank?.tibiaLean.valid ? { side: shank.side, text: showDegrees(shank.tibiaLean.value) } : null,
+    pelvis: frameSide && !lyingNow && pelvic ? showTiltChange(pelvic.get(sample!.sampleIndex)?.changeDeg) : null,
+  };
+  const angleOffer = anglesFor(clipView, { lying: lyingNow, pelvis: true, more: exerciseRows.filter(r => !r.note.includes('拍攝時')).map(r => ROW_ANGLE[r.id.replace(/-(left|right)$/, '')]!) });
   const activitySelector = <label className="compact">{fromRecording ? '動作' : '改成'}
     <select aria-label="影片動作" aria-describedby="activity-scope" value={chosenActivity} disabled={busy} onChange={event => setActivity(event.target.value as ActivityChoice)}>
       {fromRecording && <option value="markers">標線與角度</option>}
@@ -546,6 +568,7 @@ export function App() {
             {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} {...(generalNow ? { clip: { trunk: lyingNow ? null : trunkLeanFrom('side', sample) }, lines: sample && general?.get(sample.sampleIndex), ...(oblique && { shown: 'oblique' as const }) } : oblique && { shown: 'oblique' as const, lines: sample && oblique.get(sample.sampleIndex) })} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
             {session && !selecting && pill?.tone === 'bad' && cue.frame && drawnFeet && <CueLines cues={cue.exercise.length ? cue.exercise : cue.frame.cues} landmarks={drawnFeet.landmarks} width={sourceWidth} height={sourceHeight} />}
             {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
+            {showReferenceLines && session && !selecting && <AngleWords sample={sample && drawn} shown={clipView} angles={pictureAngles} width={sourceWidth} height={sourceHeight} board={wordBoard} />}
             {showReferenceLines && <OverlayWords board={wordBoard} width={sourceWidth} height={sourceHeight} />}
             {session && !selecting && <StatusPill pill={pill} />}
             {workspace?.overlay}
@@ -554,6 +577,7 @@ export function App() {
         {showReferenceLines && useSquatOverlay
           ? <LineLegend names={lineNames} onNames={setLineNames} view={frontalFrame?.view} guides={moreGuides && (frontalFrame?.view === 'side' || !frontalFrame?.approximate)} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />
           : showReferenceLines && <LineLegend names={lineNames} onNames={setLineNames} view={drawn && referenceView(drawn.landmarks, sourceWidth, sourceHeight, oblique && 'oblique')} checks={false} alerts={shownExercise === 'push-up' && clipView === 'side' || shownExercise === 'bicep-curl'} standing={generalNow || (!!oblique && !!drawn && !offFeet(drawn.landmarks, sourceWidth, sourceHeight))} legs={generalNow} baseline={!generalNow || !!(sample && general?.get(sample.sampleIndex)?.baseline)} oldBaseline={generalNow && !!(sample && general?.get(sample.sampleIndex)?.baseline?.old)} pelvis={pelvisDrawing?.kind} />}
+        {showReferenceLines && <AnglePicker offer={angleOffer} />}
         {pelvisDrawing?.source === 'enhancer' && <p className="small muted">目前使用備用的骨盆估計。</p>}
         {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">找不到站穩的畫面，基準線用最接近站直的幾格。</p>}
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>
@@ -579,12 +603,8 @@ export function App() {
         </div></div>}
         {session && <div className="group"><h3 className="group-title">{squatChecks ? '深蹲姿勢（暫定）' : lyingNow ? '髖' : clipView === 'frontal' ? '髖和膝的位置' : '髖、上身、小腿和骨盆'}</h3><div className="posture-measurements">
         {sides.map(s => {
-          const angle = sample?.posture?.final.hip[s];
-          const f = flexOf('hip', s, angle);
-          const w = angle?.valid ? (pose3d ? flexion3D(pose3d, 'hip', s) : sessionFlexion(poses3d, sample, 'hip', s)) : null;
-          const m = angle?.valid ? modelFlex('hip', s) : null;
-          const src = flexionSource(clipView, modelForClip, w);
-          return <Metric key={s} name={`${sideName(s)}髖彎曲${SOURCE_SUFFIX[src]}`} value={cardValue(src, f, m, w)} alt={cardAlt(src, f, m, w)} note={angle?.valid ? sourceNote(src, clipView) : plainReason(angle, !!sample, trackNotice)}>
+          const { angle, f, w, m, src, value } = hipCard(s);
+          return <Metric key={s} name={`${sideName(s)}髖彎曲${SOURCE_SUFFIX[src]}`} value={value} alt={cardAlt(src, f, m, w)} note={angle?.valid ? sourceNote(src, clipView) : plainReason(angle, !!sample, trackNotice)}>
             <p>2D 髖彎曲 {clinicalFlexionDetail(f)}。肩、髖、膝的內角 {showAngle(angle)}。</p>
             <p>暫定髖屈曲 proxy {angle?.valid ? `${hipFlexionProxy(angle)!.toFixed(1)}°` : 'N/A'}。{qcStatus(angle, !!sample)}</p>
             <p>模型估計（和站直比）{m === null ? 'N/A' : signedDeg(m)}，3D 估計 {w === null ? 'N/A' : `${w.toFixed(1)}°`}。</p></Metric>;

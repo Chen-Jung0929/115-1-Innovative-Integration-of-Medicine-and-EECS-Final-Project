@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { Sample } from '../domain/analysis';
 import type { AnatomicalSide } from '../domain/measurement';
 import { ARM_POINTS } from '../tracking/armJump';
-const connections = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,29],[29,31],[27,31],[28,30],[30,32],[28,32]];
+export const connections = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,29],[29,31],[27,31],[28,30],[30,32],[28,32]];
 export function drawSkeleton(ctx: CanvasRenderingContext2D, sample: Sample | undefined, width: number, height: number,
   side: AnatomicalSide | 'both', diagnostic = false, muted = false) {
   if (!sample || ((!sample.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) && !diagnostic)) return;
