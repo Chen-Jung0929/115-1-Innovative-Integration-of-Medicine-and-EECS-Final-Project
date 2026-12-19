@@ -26,6 +26,8 @@ export function cueMarks(cues: readonly Pick<Cue, 'id' | 'parts'>[], landmarks: 
   const trunk = (s: Point | null, h: Point | null): CueMark | null => s && h && { key: 'trunk', line: [h, s], joints: [h, s] };
   const mark = (part: BodyPart): CueMark | null => {
     switch (part) {
+      case 'body-line': { const m = trunk(at(11 + near), at(23 + near)); return m && { ...m, joints: [m.line![1]], hot: m.line![0] }; }
+      case 'upper-arm': { const s = at(11 + near), e = at(13 + near); return s && e && { key: 'upper-arm', line: [s, e], joints: [s, e] }; }
       case 'knee-left': return knee(0);
       case 'knee-right': return knee(1);
       case 'side-knee': return knee(near);

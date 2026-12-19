@@ -96,6 +96,9 @@ describe('standing lines of the live picture', () => {
     const ink = new Proxy({}, { get: () => () => undefined, set: () => true }) as CanvasRenderingContext2D;
     const clip = (p: Landmark[]) => Array.from({ length: 16 }, (_, i) => makeSample({ sampleIndex: i, sourceTimeMs: i * 100, landmarks: p }));
     expect(clipLines(clip(front()), W, H, 'frontal').get(15)!.baseline!.x).toBeCloseTo(500);
+    // High knees: from the front the lifted leg does not look bent, but it is not standing.
+    const lifted = front(); lifted[25] = { ...lifted[25]!, y: .6 }; lifted[27] = { ...lifted[27]!, y: .74 }; lifted[29] = { ...lifted[29]!, y: .76 }; lifted[31] = { ...lifted[31]!, y: .78 };
+    expect(clipLines(clip(lifted), W, H, 'frontal').get(15)!.baseline).toBeNull();
     const p = side(.1), lines = clipLines(clip(p), W, H, 'side').get(15)!;
     expect(drawBodyReferences(ink, makeSample({ landmarks: p }), W, H, 'side', lines, true, { trunk: 38 }).map(w => w.text)).toContain('上身前傾 38°');
     expect(drawBodyReferences(ink, makeSample({ landmarks: p }), W, H, 'side', lines, true, { trunk: null }).map(w => w.text)).toContain('上身');

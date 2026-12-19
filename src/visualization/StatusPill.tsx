@@ -45,10 +45,11 @@ const badPill = (name: string, cues: readonly Pick<Cue, 'id' | 'text'>[], ...mor
  * ADR-167, 168: the one line a patient or therapist reads, for the frame on screen; there is no second line under the video.
  * `view` = detected angle of the whole clip. Green only when the checks could run on this frame and found nothing.
  */
-export function uploadPill({ view, frame, notice, checks, flexion }: { view: ViewKind | null; frame: FrontalFrame | undefined; notice: TrackingNotice | null | undefined; checks: boolean; flexion: FlexionSource }): Pill | null {
+export function uploadPill({ view, frame, notice, checks, flexion, exercise = [] }: { view: ViewKind | null; frame: FrontalFrame | undefined; notice: TrackingNotice | null | undefined; checks: boolean; flexion: FlexionSource; /** Prompts of an exercise other than the squat (ADR-181). */ exercise?: readonly Cue[] }): Pill | null {
   if (!frame) return { tone: 'wait', text: '這一格沒有分析結果' };
   if (notice?.blocking) return { tone: 'wait', text: TRACKING_TEXT[notice.cause].problem, detail: '這一格暫不判斷' };
   if (!frame.tracked) return { tone: 'wait', text: '這一格看不清楚', detail: '暫不判斷' };
+  if (exercise.length && view) return badPill(NAMES[view], exercise, notice && TRACKING_TEXT[notice.cause].problem);
   // Neutral: the angles can be read, but the posture limits were not made for this view.
   if (view !== 'side' && view !== 'frontal') return { tone: 'wait', text: view ? NAMES[view] : '看不出拍攝方向', detail: SOURCE[flexion] };
   const name = `${NAMES[view]}${checks && frame.manual ? '（手動）' : ''}`;

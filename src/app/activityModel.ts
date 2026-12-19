@@ -196,6 +196,13 @@ export function segmentAt(segments: readonly ActivitySegment[], timeMs: number):
   return segments.find(s => timeMs >= s.startMs && timeMs < s.endMs) ?? (segments.length ? (timeMs < segments[0]!.startMs ? segments[0]! : segments[segments.length - 1]!) : null);
 }
 
+/** Whether the team's angle model gives knee and hip at this moment: the two movements it learned (ADR-181). On walking, which it did not learn, it is 25–33° off, against 6–16° for the 3D estimate. */
+export function modelRuleAt(segments: readonly ActivitySegment[], timeMs: number, usedLive = false): boolean {
+  const named = segmentAt(segments, timeMs)?.activity ?? null;
+  return named === 'sit-to-stand' || (named === null && segments.some(s => s.activity === 'sit-to-stand')) || squatRuleAt(segments, timeMs, usedLive);
+}
+/** Bent forward as part of the movement. In the others the trunk stays near upright, where the picture reads the lean better than the 3D estimate, also obliquely (ADR-181). */
+export const TRUNK_BENDS: readonly (RecognisedActivity | null)[] = ['squat', 'sit-to-stand', 'bent-over-row'];
 /**
  * Whether a moment of a clip reads knee and hip by the squat rule (ADR-171). A stretch the recogniser could not name
  * (usually standing still) belongs to the squats of the same clip, so the angle source does not switch between them.

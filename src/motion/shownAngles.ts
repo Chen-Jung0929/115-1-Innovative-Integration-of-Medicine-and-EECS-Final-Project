@@ -31,11 +31,11 @@ export function trunkLeanFrom(view: ViewKind | null | undefined, s: Sample | und
   return Math.hypot(x, y, z) > 0 ? Math.atan2(Math.hypot(x, z), -y) * 180 / Math.PI : null;
 }
 
-/** The numbers on the upload page's cards, per sample (ADR-170). `bend`: the sample belongs to a squat, so its knee and hip may use the model; every movement has the same cards (ADR-180). `lying`: no trunk or shank lean for a clip of a body off its feet. Asked per sample: a clip can hold several exercises, and the file must not depend on where playback is paused. */
+/** The numbers on the upload page's cards, per sample (ADR-170). `bend`: the sample belongs to a squat, so its knee and hip may use the model; every movement has the same cards (ADR-180). `lying`: no trunk or shank lean for a body off its feet, judged sample by sample. Asked per sample: a clip can hold several exercises, and the file must not depend on where playback is paused. */
 export function uploadShownAngles(samples: readonly Sample[], width: number, height: number,
-  { view, poses, model, bend, lying = false }: { view: ViewKind | null; poses: SessionPoses | null; model: ModelFlexion | null; bend: (s: Sample) => boolean; lying?: boolean }): Map<number, ShownAngles> {
+  { view, poses, model, bend, lying: lyingAt, trunkView }: { view: ViewKind | null; poses: SessionPoses | null; model: ModelFlexion | null; bend: (s: Sample) => boolean; lying?: (s: Sample) => boolean; /** How the trunk lean is read, when not by `view` (ADR-181). */ trunkView?: (s: Sample) => ViewKind | null }): Map<number, ShownAngles> {
   return new Map(samples.map(s => {
-    const source = flexionSource(view, bend(s) && !!model?.size, poses?.has(s.sampleIndex) ? 0 : null), posture = s.posture?.final;
+    const source = flexionSource(view, bend(s) && !!model?.size, poses?.has(s.sampleIndex) ? 0 : null), posture = s.posture?.final, lying = !!lyingAt?.(s);
     const of = (joint: 'knee' | 'hip', side: 'left' | 'right') => {
       const angle = joint === 'knee' ? s[side] : posture?.hip[side];
       if (!angle?.valid) return null;
@@ -46,7 +46,7 @@ export function uploadShownAngles(samples: readonly Sample[], width: number, hei
     return [s.sampleIndex, { view, source,
       knee: { left: of('knee', 'left'), right: of('knee', 'right') },
       hip: { left: of('hip', 'left'), right: of('hip', 'right') },
-      trunkLean: !lying ? trunkLeanFrom(view, s) : null,
+      trunkLean: !lying ? trunkLeanFrom(trunkView ? trunkView(s) : view, s) : null,
       shankLean: shank?.tibiaLean.valid ? { deg: shank.tibiaLean.value, side: shank.side } : null }] as const;
   }));
 }

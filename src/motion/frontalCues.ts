@@ -44,13 +44,36 @@ export const CUE_POLICY = {
   trunkTibiaMinKneeFlexionDeg: 90,
   /** Side: hip lower than the knee by more than this (shank lengths) = full squat depth reached (shown as information, not a warning). */
   hipBelowKneeShank: 0,
+  // --- ADR-181: push-up and biceps curl, uploaded clips only. 暫定, PT review pending. Set so that correct-form clips of the
+  // public fitness dataset (26 people) are almost never prompted; only the 35° has a published source, a software rule.
+  /** Push-up, side: hip away from the straight line shoulder–ankle, up or down, degrees. */
+  bodyLineDeg: 20,
+  /** The line is judged only with the trunk at least this far from upright and the knee bent at most this much. */
+  bodyLineMinTrunkDeg: 60,
+  bodyLineMaxKneeDeg: 35,
+  /** Folded further than this the person is stepping up or down, not doing a push-up. */
+  bodyLineMaxDeg: 60,
+  /** The elbow bends at least this much in a push-up; the line is judged between the first and the last of these. */
+  pushUpElbowDeg: 60,
+  /** Biceps curl, side and oblique: the trunk swings more than this within exerciseWindowMs. */
+  curlSwingDeg: 12,
+  /** Biceps curl, side and oblique: the upper arm moves more than this against the trunk within exerciseWindowMs. */
+  curlUpperArmDeg: 35,
+  /** Biceps curl, front: the trunk leans this much further sideways than it usually does in the clip. */
+  curlSideLeanDeg: 8,
+  /** Bent over further than this the weights are being picked up, not curled. */
+  curlMaxTrunkDeg: 45,
+  exerciseWindowMs: 3000,
+  exerciseHoldMs: 500,
+  exerciseSmoothMs: 200,
+  exerciseMaxGapMs: 500,
 } as const;
 
-export type CueId = 'trunk' | 'pelvis' | 'knee-left' | 'knee-right' | 'head' | 'shoulder' | 'shift' | 'knee-forward' | 'trunk-forward' | 'trunk-tibia' | 'side-forward';
-export type BodyPart = 'head' | 'shoulder' | 'trunk' | 'pelvis' | 'knee-left' | 'knee-right' | 'side-knee' | 'side-trunk' | 'side-plumb';
+export type CueId = 'trunk' | 'pelvis' | 'knee-left' | 'knee-right' | 'head' | 'shoulder' | 'shift' | 'knee-forward' | 'trunk-forward' | 'trunk-tibia' | 'side-forward' | 'hips-up' | 'hips-down' | 'curl-swing' | 'curl-arm' | 'curl-lean';
+export type BodyPart = 'head' | 'shoulder' | 'trunk' | 'pelvis' | 'knee-left' | 'knee-right' | 'side-knee' | 'side-trunk' | 'side-plumb' | 'body-line' | 'upper-arm';
 export interface Cue {
   id: CueId;
-  /** Handout page the check relates to. */
+  /** Handout page the check relates to; 0 = not in the handout (ADR-181). */
   page: number;
   /** Set when the rule itself comes from the literature rather than the handout (ADR-098); never shown in the UI. */
   source?: 'literature-soma-2025';

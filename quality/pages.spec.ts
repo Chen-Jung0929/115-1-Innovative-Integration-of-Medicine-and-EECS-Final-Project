@@ -203,9 +203,9 @@ test('@smoke desktop video uses Full and draws team markers independently of pel
   await expectPainted(marker);
   await expectPainted(basic);
   await select.selectOption('push-up');
-  // Every movement gets the points; one the marker model never learned says so (ADR-180).
+  // Every movement gets the points, without a development note on the page (ADR-181).
   await expectPainted(marker);
-  await expect(page.getByText('其他動作的位置還沒驗證。', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('還沒驗證', { exact: false })).toHaveCount(0);
   await expectPainted(basic);
   await page.getByRole('switch', { name: '顯示標線', exact: true }).uncheck();
   await expect(marker).toHaveCount(0);
@@ -378,7 +378,7 @@ test('@smoke a camera recording keeps team markers on review until an exercise i
   await expectPainted(markers);
   await activity.selectOption('push-up');
   await expectPainted(markers); // Not tied to the exercise (ADR-180).
-  await expect(page.getByText('ASIS、PSIS 的模型只學過深蹲和坐到站', { exact: false })).toBeVisible();
+  await expect(page.getByText('還沒驗證', { exact: false })).toHaveCount(0);
   await expect(cues).toHaveCount(0);
   await activity.selectOption('markers');
   await expectPainted(markers);

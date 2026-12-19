@@ -112,5 +112,9 @@ describe('before/after bending uses the same source rule as the other pages (ADR
     expect(at('trunk_lean').shown_deg).toBe(''); // measured, but not shown from the front
     const from = uploadShownAngles(side('c', 80).samples, 1000, 1000, { view: 'side', poses: null, model: null, bend: () => true }).get(21)!;
     expect(from).toMatchObject({ source: '2d', shankLean: { side: 'left' } }); expect(from.trunkLean).toBeCloseTo(16, 0);
+    // A clip with a push-up before the squat: the leans go only where the body is off its feet (ADR-180).
+    const mixed = uploadShownAngles(side('c', 80).samples, 1000, 1000, { view: 'side', poses: null, model: null, bend: () => true, lying: s => s.sampleIndex < 20 });
+    expect(mixed.get(19)).toMatchObject({ trunkLean: null, shankLean: null }); expect(mixed.get(19)!.hip.left).not.toBeNull();
+    expect(mixed.get(21)).toEqual(from);
   });
 });

@@ -9,7 +9,7 @@ import {fullFrameSelection} from '../input/singleSubject';
 import {DEFAULT_PIPELINE} from '../domain/pipeline';
 import {sha256File} from '../motion/compare';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { SAMPLING_HZ, samplingHzFrom, type Session } from '../domain/analysis';
+import { SAMPLING_HZ, samplingHzFrom, type Sample, type Session } from '../domain/analysis';
 import { MODEL_URL, LIVE_MODEL_URL, MODEL_VERSION, MODEL_LOAD_ERROR } from '../pose/mediapipe';
 import { heavyCapacity } from '../pose/sequential';
 import { joinHeavyPreload } from '../pose/heavyPreload';
@@ -50,14 +50,15 @@ import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
 import { GuideOverlay, heldGuides } from '../visualization/GuideOverlay';
 import { LineLegend } from '../visualization/LineLegend';
-import { CUE_POLICY } from '../motion/frontalCues';
+import { CUE_POLICY, type Cue } from '../motion/frontalCues';
+import { sessionExerciseCues } from '../motion/exerciseCues';
 import { createLiveKeep, LivePanel } from './LivePanel';
 import { FullPreload, PreparationHelp } from './FullPreload';
 import { VideoReview } from './VideoReview';
 import { VideoResultSummary } from './VideoResultSummary';
 import { videoResultSummary, videoTrackingMessage } from './videoResultStatus';
 import { ShootingTips } from './shootingTips';
-import { ACTIVITY_LABELS, recogniseSegments, segmentAt, squatRuleAt, type RecognisedActivity } from './activityModel';
+import { ACTIVITY_LABELS, recogniseSegments, modelRuleAt, segmentAt, squatRuleAt, TRUNK_BENDS, type RecognisedActivity } from './activityModel';
 import { ACTIVITY_MODEL } from './activityWeights';
 import { clipCameraView, exerciseReadings, exerciseView } from './exerciseAngles';
 
@@ -137,9 +138,12 @@ export function App() {
   const squatChecks = activity === 'squat';
   /** Per sample, not per playback position. Opened from 單片分析, a recording keeps the model the camera page read it with (ADR-171). */
   const squatAt = (t: number) => markerReview && liveUsedModel || (chosenActivity === 'auto' || markerReview ? squatRuleAt(segments, t, liveUsedModel) : squatChecks);
-  const bendNow = squatAt(timeMs), anySquat = squatChecks || liveUsedModel || segments.some(s => s.activity === 'squat');
+  /** Knee and hip from the team's angle model: squat and sit-to-stand, where it beats the 3D estimate (ADR-181). */
+  const modelAt = (t: number) => squatAt(t) || (chosenActivity === 'auto' || markerReview ? modelRuleAt(segments, t, liveUsedModel) : activity === 'sit-to-stand');
+  const bendNow = modelAt(timeMs), anyModel = squatChecks || activity === 'sit-to-stand' || liveUsedModel || segments.some(s => s.activity === 'squat' || s.activity === 'sit-to-stand');
+  const exerciseAt = (t: number): RecognisedActivity | null => chosenActivity === 'auto' ? segmentAt(segments, t)?.activity ?? null : markerReview || chosenActivity === 'unspecified' ? null : chosenActivity;
   const showSquatLines = squatChecks && frontalView;
-    const [baselineSource,setBaselineSource]=useState<BaselineSource>('standing-trunk');
+  const [baselineSource,setBaselineSource]=useState<BaselineSource>('standing-trunk');
   const [obliqueRef,setObliqueRef]=useState(false);
   const [viewChoice,setViewChoice]=useState<ViewChoice>('auto');
   /** Optional body size for the experimental pelvic tilt change (ADR-101); shared by video and camera. */
@@ -313,9 +317,16 @@ export function App() {
   const farLegLength = useMemo(() => nearLegLength(poses3d, farSide), [poses3d, farSide]);
   /** Not checked as a squat (ADR-180): the same lines as the live page for any movement. */
   const general = useMemo(() => !squatChecks && clipView && session && info ? clipLines(session.samples, info.width, info.height, clipView) : null, [squatChecks, clipView, session, info]);
-  const generalBaseline = useMemo(() => !!general && [...general.values()].some(l => l?.baseline), [general]);
   /** Mostly off the feet (push-up, lying): a lean from the vertical says nothing about the posture there. */
-  const lyingClip = useMemo(() => { const seen = session && info ? session.samples.filter(s => s.tracking.accepted) : []; return seen.length > 0 && seen.filter(s => offFeet(s.landmarks, info!.width, info!.height)).length > seen.length / 2; }, [session, info]);
+  /** Off the feet (push-up, lying), sample by sample; a squat never is. Nothing measured against the vertical means anything there. */
+  const lyingAt = (s: Sample | undefined) => !!s?.tracking.accepted && !!info && !squatAt(s.sourceTimeMs) && offFeet(s.landmarks, info.width, info.height);
+  const lyingNow = lyingAt(sample);
+  /** Obliquely, the lean of a trunk that stays near upright is read on the picture (ADR-181). */
+  const trunkViewAt = useCallback((s: Sample) => clipView === 'oblique' && !squatAt(s.sourceTimeMs) && !TRUNK_BENDS.includes(exerciseAt(s.sourceTimeMs)) ? 'side' as const : clipView,
+    // squatAt and exerciseAt are rebuilt on every render; these are what they read.
+    [clipView, segments, chosenActivity, liveUsedModel]);
+  const trunkView = sample ? trunkViewAt(sample) : clipView;
+  const lyingClip = !!session && session.samples.some(s => s.tracking.accepted) && session.samples.every(s => !s.tracking.accepted || lyingAt(s));
   const sideIndex = useMemo(() => new Set(frontal.filter(sagittalView).map(f => f.sampleIndex)), [frontal]);
   // ADR-168: shown for an oblique view too, in orange and as reference only.
   const obliqueIndex = useMemo(() => new Set(frontal.filter(f => sagittalView(f) === 'oblique').map(f => f.sampleIndex)), [frontal]);
@@ -338,7 +349,7 @@ export function App() {
   const useSquatOverlay = showSquatLines && linesDrawn(frontalFrame);
   const exerciseRows = exerciseReadings(shownExercise, sample?.landmarks, sourceWidth, sourceHeight, exerciseView(clipView, cameraView), sample?.tracking.armJump)
     // The same number as the general card below.
-    .filter(row => row.id !== 'trunk-forward' || lyingClip);
+    .filter(row => row.id !== 'trunk-forward' || lyingNow);
   /** The marker model learned squats and sit-to-stand only; other movements get the points too, with a line saying so (ADR-180). */
   const markersTrained = squatChecks || activity === 'sit-to-stand';
   const markerSample = showReferenceLines && canDrawPelvis(drawn, sourceWidth, sourceHeight) && (markersTrained || !offFeet(drawn.landmarks, sourceWidth, sourceHeight)) ? drawn : undefined;
@@ -353,12 +364,12 @@ export function App() {
   const angleVariant = session ? angleModelVariant(session.metadata.model) : null;
   const [angleStudent, setAngleStudent] = useState<{ variant: AngleModelVariant; model: AngleStudentModel } | undefined>(undefined);
   useEffect(() => {
-    if (!anySquat || !angleVariant || angleStudent?.variant === angleVariant) return;
+    if (!anyModel || !angleVariant || angleStudent?.variant === angleVariant) return;
     let alive = true;
     loadAngleStudent(angleVariant).then(m => { if (alive) setAngleStudent({ variant: angleVariant, model: m }); }, () => { /* no model numbers; 2D/3D stay */ });
     return () => { alive = false; };
-  }, [anySquat, angleVariant, angleStudent]);
-  const modelFlexMap = useMemo(() => anySquat && session && angleStudent && angleStudent.variant === angleVariant ? sessionModelFlexion(angleStudent.model, session.samples, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx) : null, [anySquat, session, angleStudent, angleVariant]);
+  }, [anyModel, angleVariant, angleStudent]);
+  const modelFlexMap = useMemo(() => anyModel && session && angleStudent && angleStudent.variant === angleVariant ? sessionModelFlexion(angleStudent.model, session.samples, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx) : null, [anyModel, session, angleStudent, angleVariant]);
   const modelForClip = bendNow && !!modelFlexMap && modelFlexMap.size > 0;
   // A curve is offered only when the card beside it can have a number from this camera view (ADR-170).
   const chartOffered = (k: ChartMetric) => MODEL_CHART_METRICS.includes(k) ? modelForClip : lyingClip && UPRIGHT_CHART_METRICS.includes(k) ? false
@@ -366,7 +377,7 @@ export function App() {
   const chartShown: ChartMetric = chartOffered(chartMetric) ? chartMetric : defaultChartMetric(clipView, clipHas3d, modelForClip);
   // ADR-113/119: the default curve follows the big number (model curve when the model gives this clip values, off side view).
   useEffect(() => { if (session) setChartMetric(m => (m === 'knee' || m === 'knee3d' || m === 'kneeModel') ? defaultChartMetric(clipView, clipHas3d, modelForClip) : m); }, [session, clipView, clipHas3d, modelForClip]);
-  const modelFlex = (joint: 'knee' | 'hip', s: 'left' | 'right') => (sample ? modelFlexMap?.get(sample.sampleIndex)?.[`${joint}_${s === 'left' ? 'L' : 'R'}`] : undefined) ?? null;
+  const modelFlex = (joint: 'knee' | 'hip', s: 'left' | 'right') => (sample && bendNow ? modelFlexMap?.get(sample.sampleIndex)?.[`${joint}_${s === 'left' ? 'L' : 'R'}`] : undefined) ?? null;
   const notices = useMemo(() => session ? trackingNotices(session.samples, 'video', session.metadata.sourceWidthPx, session.metadata.sourceHeightPx) : null, [session]);
   const trackNotice = sample ? notices?.get(sample.sampleIndex) ?? null : null;
   const videoResult = useMemo(() => session ? videoResultSummary(session.samples) : null, [session]);
@@ -377,10 +388,11 @@ export function App() {
   // While a seek is in flight there is no sample yet: keep the last prompt instead of flashing "no result".
   // The gated side-view metric; from an oblique view the same formula, marked as reference only (ADR-168).
   const shank = frameOblique && sample ? shankLean(sample, sourceWidth, sourceHeight) : frontalFrame?.view === 'side' && !frontalFrame.approximate ? frontalFrame.lateral : null;
-  const lastCue = useRef<{ frame: typeof frontalFrame; hasSample: boolean; notice: typeof trackNotice } | null>(null);
-  const cue = seeking && lastCue.current ? lastCue.current : { frame: frontalFrame, hasSample: !!sample, notice: trackNotice };
+  const exerciseCues = useMemo(() => session ? sessionExerciseCues(session.samples, exerciseAt, clipView, session.metadata.sourceWidthPx || 1, session.metadata.sourceHeightPx || 1) : null, [session, segments, chosenActivity, clipView]);
+  const lastCue = useRef<{ exercise: readonly Cue[]; frame: typeof frontalFrame; hasSample: boolean; notice: typeof trackNotice } | null>(null);
+  const cue = seeking && lastCue.current ? lastCue.current : { exercise: (frontalView && sample && exerciseCues?.get(sample.sampleIndex)) || [], frame: frontalFrame, hasSample: !!sample, notice: trackNotice };
   if (!seeking) lastCue.current = cue;
-  const pill = uploadPill({ view: frontal.find(f => f.clipView)?.clipView ?? null, frame: cue.frame, notice: cue.notice, checks: showSquatLines, flexion: flexionSource(clipView, modelForClip, clipHas3d ? 0 : null) });
+  const pill = uploadPill({ view: frontal.find(f => f.clipView)?.clipView ?? null, frame: cue.frame, notice: cue.notice, checks: showSquatLines, flexion: flexionSource(clipView, modelForClip, clipHas3d ? 0 : null), exercise: cue.exercise });
   // The whole-video calibration note is only true when the clip never had a live standing lock.
   const everStoodStill = useMemo(() => frontal.some(f => f.calibration === 'standing-lock'), [frontal]);
   const pct = (s: 'left' | 'right') => { const value = session ? coverage(session.samples, s) : null; return value === null ? 'N/A' : `${(value * 100).toFixed(1)}%`; };
@@ -527,8 +539,8 @@ export function App() {
             {/* Beta guides sit under the check lines, so no guide line crosses a value on the picture. */}
             {showReferenceLines && useSquatOverlay && moreGuides && <GuideOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} held={sample && guideHold?.get(sample.sampleIndex)} />}
             {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
-            {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} {...(generalNow ? { clip: { trunk: lyingClip ? null : trunkLeanFrom('side', sample) }, lines: sample && general?.get(sample.sampleIndex), ...(oblique && { shown: 'oblique' as const }) } : oblique && { shown: 'oblique' as const, lines: sample && oblique.get(sample.sampleIndex) })} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
-            {session && !selecting && pill?.tone === 'bad' && cue.frame && drawnFeet && <CueLines cues={cue.frame.cues} landmarks={drawnFeet.landmarks} width={sourceWidth} height={sourceHeight} />}
+            {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} {...(generalNow ? { clip: { trunk: lyingNow ? null : trunkLeanFrom('side', sample) }, lines: sample && general?.get(sample.sampleIndex), ...(oblique && { shown: 'oblique' as const }) } : oblique && { shown: 'oblique' as const, lines: sample && oblique.get(sample.sampleIndex) })} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
+            {session && !selecting && pill?.tone === 'bad' && cue.frame && drawnFeet && <CueLines cues={cue.exercise.length ? cue.exercise : cue.frame.cues} landmarks={drawnFeet.landmarks} width={sourceWidth} height={sourceHeight} />}
             {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
             {showReferenceLines && <OverlayWords board={wordBoard} width={sourceWidth} height={sourceHeight} />}
             {session && !selecting && <StatusPill pill={pill} />}
@@ -537,8 +549,7 @@ export function App() {
         </VideoReview>
         {showReferenceLines && useSquatOverlay
           ? <LineLegend names={lineNames} onNames={setLineNames} view={frontalFrame?.view} guides={moreGuides && (frontalFrame?.view === 'side' || !frontalFrame?.approximate)} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />
-          : showReferenceLines && <LineLegend names={lineNames} onNames={setLineNames} view={drawn && referenceView(drawn.landmarks, sourceWidth, sourceHeight, oblique && 'oblique')} checks={false} standing={generalNow || (!!oblique && !!drawn && !offFeet(drawn.landmarks, sourceWidth, sourceHeight))} legs={generalNow} baseline={!generalNow || generalBaseline} pelvis={pelvisDrawing?.kind} />}
-        {pelvisDrawing && session && !markersTrained && <p className="small muted">ASIS、PSIS 的模型只學過深蹲和坐到站，其他動作的位置還沒驗證。</p>}
+          : showReferenceLines && <LineLegend names={lineNames} onNames={setLineNames} view={drawn && referenceView(drawn.landmarks, sourceWidth, sourceHeight, oblique && 'oblique')} checks={false} alerts={shownExercise === 'push-up' && clipView === 'side' || shownExercise === 'bicep-curl'} standing={generalNow || (!!oblique && !!drawn && !offFeet(drawn.landmarks, sourceWidth, sourceHeight))} legs={generalNow} baseline={!generalNow || !!(sample && general?.get(sample.sampleIndex)?.baseline)} oldBaseline={generalNow && !!(sample && general?.get(sample.sampleIndex)?.baseline?.old)} pelvis={pelvisDrawing?.kind} />}
         {pelvisDrawing?.source === 'enhancer' && <p className="small muted">目前使用備用的骨盆估計。</p>}
         {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">找不到站穩的畫面，基準線用最接近站直的幾格。</p>}
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>
@@ -559,10 +570,10 @@ export function App() {
             <p>3D 估計 {w === null ? 'N/A' : `${w.toFixed(1)}°`}</p></Metric>;
         })}
         </div></div>
-        {exerciseRows.length > 0 && shownExercise && <div className="group"><h3 className="group-title">{ACTIVITY_LABELS[shownExercise]}（畫面 2D 估計，尚未驗證）</h3><div className="measurements">
-          {exerciseRows.map(r => <Metric key={r.id} name={r.name} value={r.value === null ? 'N/A' : `${r.value}${r.unit}`} note={r.value === null ? (!sample ? '尚未量到' : r.note.includes('拍攝時') || r.note.includes('不判斷') ? r.note : '這一格看不清楚這個部位') : r.note}><p>{r.how}</p><p>從畫面上的骨架點直接計算，還沒有和實驗室量測比對過，只供參考。</p></Metric>)}
+        {exerciseRows.length > 0 && shownExercise && <div className="group"><h3 className="group-title">{ACTIVITY_LABELS[shownExercise]}（畫面 2D 估計）</h3><div className="measurements">
+          {exerciseRows.map(r => <Metric key={r.id} name={r.name} warn={cue.exercise.some(c => r.id === 'body-line' && c.parts.includes('body-line'))} value={r.value === null ? 'N/A' : `${r.value}${r.unit}`} note={r.value === null ? (!sample ? '尚未量到' : r.note.includes('拍攝時') || r.note.includes('不判斷') ? r.note : '這一格看不清楚這個部位') : r.note}><p>{r.how}</p><p>從畫面上的骨架點直接計算。</p></Metric>)}
         </div></div>}
-        {session && <div className="group"><h3 className="group-title">{squatChecks ? '深蹲姿勢（暫定）' : lyingClip ? '髖' : clipView === 'frontal' ? '髖和膝的位置' : '髖、上身、小腿和骨盆'}</h3>{!squatChecks && <p className="muted small">準確度只用深蹲比對過，其他動作還沒驗證。</p>}<div className="posture-measurements">
+        {session && <div className="group"><h3 className="group-title">{squatChecks ? '深蹲姿勢（暫定）' : lyingNow ? '髖' : clipView === 'frontal' ? '髖和膝的位置' : '髖、上身、小腿和骨盆'}</h3><div className="posture-measurements">
         {sides.map(s => {
           const angle = sample?.posture?.final.hip[s];
           const f = flexOf('hip', s, angle);
@@ -574,16 +585,16 @@ export function App() {
             <p>暫定髖屈曲 proxy {angle?.valid ? `${hipFlexionProxy(angle)!.toFixed(1)}°` : 'N/A'}。{qcStatus(angle, !!sample)}</p>
             <p>模型估計（和站直比）{m === null ? 'N/A' : signedDeg(m)}，3D 估計 {w === null ? 'N/A' : `${w.toFixed(1)}°`}。</p></Metric>;
         })}
-        {clipView !== 'frontal' && !lyingClip && <Metric name={`上身前傾${clipView === 'oblique' ? SOURCE_SUFFIX['3d'] : ''}`} warn={showSquatLines && frontalFrame?.view === 'side' && trunkNumberHot(clipView, frontalFrame.cues)} value={showDegrees(trunkLeanFrom(clipView, sample))} note={!trunkLeanShown(clipView) ? '看不出拍攝方向，不顯示' : trunkLeanFrom(clipView, sample) !== null ? '0° = 上身直立' : plainReason(sample?.posture?.final.trunkLean, !!sample, trackNotice)}>
-          <p>兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。斜前方拍時，畫面上看到的前傾比實際小，所以改用 3D 估計；和動作捕捉比對（9 人深蹲），平均誤差約 4–5°，側面約 3°。正面不顯示。</p><p>{qcStatus(sample?.posture?.final.trunkLean, !!sample)}</p></Metric>}
-        {clipView !== 'frontal' && !lyingClip && <Metric name="小腿前傾" value={shank?.tibiaLean.valid ? showDegrees(shank.tibiaLean.value) : 'N/A'}
+        {clipView !== 'frontal' && !lyingNow && <Metric name={`上身前傾${trunkView === 'oblique' ? SOURCE_SUFFIX['3d'] : ''}`} warn={showSquatLines && frontalFrame?.view === 'side' && trunkNumberHot(clipView, frontalFrame.cues)} value={showDegrees(trunkLeanFrom(trunkView, sample))} note={!trunkLeanShown(clipView) ? '看不出拍攝方向，不顯示' : trunkLeanFrom(trunkView, sample) !== null ? '0° = 上身直立' : plainReason(sample?.posture?.final.trunkLean, !!sample, trackNotice)}>
+          <p>兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。側面在畫面上量。斜前方拍時，彎得多的動作（深蹲、坐到站、划船）畫面上看到的前傾比實際小，所以改用 3D 估計；上身大致直立的動作在畫面上量比較準。和動作捕捉比對：深蹲側面平均誤差約 3°，斜前方約 4–5°；走路約 2°。正面不顯示。</p><p>{qcStatus(sample?.posture?.final.trunkLean, !!sample)}</p></Metric>}
+        {clipView !== 'frontal' && !lyingNow && <Metric name="小腿前傾" value={shank?.tibiaLean.valid ? showDegrees(shank.tibiaLean.value) : 'N/A'}
           note={shank?.tibiaLean.valid ? `靠鏡頭側：${sideName(shank.side)}腳；0° = 小腿垂直` : !sample || shank ? '這一格看不清楚腳的方向' : '只在側面和斜角拍攝時顯示'}>
           <p>取靠近鏡頭的腳，在畫面上量腳踝到膝蓋的連線與垂直線的角度。膝蓋往腳尖方向為正；相機需擺正。這是 2D 姿勢估計，不是踝關節背屈角度。前後測比較列出同一個角度。</p>
           <p>斜拍時畫面上的角度不等於真正的小腿角度：和動作捕捉比對（9 人深蹲），斜前方的鏡頭平均誤差約 4–6°，和側面的 5° 相近；接近正面時約 13°，所以正面不顯示。</p>
         </Metric>}
-        {frameSide && !lyingClip && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} oblique={frameOblique} />}
+        {frameSide && !lyingNow && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} oblique={frameOblique} />}
         {/* As on the live page, a number that does not suit the camera angle is left out (ADR-169). */}
-        {!lyingClip && (clipView === 'frontal' || !clipView || kneeToeView(frontalFrame) === 'frontal') && sides.map(s => {
+        {!lyingNow && (clipView === 'frontal' || !clipView || kneeToeView(frontalFrame) === 'frontal') && sides.map(s => {
           const view = kneeToeView(frontalFrame);
           const saved = sample?.posture?.final.kneeToe[s], v: typeof saved = saved?.valid && view !== 'frontal' ? { valid: false, value: null, invalidReasons: ['unsupported-view'] } : saved;
           return <Metric key={`toe-${s}`} name={`${sideName(s)}膝對腳尖線`} value={kneeToeValue(v)} warn={showSquatLines && !!frontalFrame?.cues.some(c => c.id === `knee-${s}`)} note={squatChecks && v?.valid && v.value > CUE_POLICY.kneeToeHipWidths && !(((k => k ? flexionProxy(k) : null)(knee(s)) ?? 0) >= CUE_POLICY.kneeMinFlexionDeg) ? '站直時不判斷，蹲下才檢查' : kneeToeNote(v, view, !!sample, trackNotice, squatChecks)}>
@@ -595,10 +606,10 @@ export function App() {
     {workspace?.hint}
     <section className="card" aria-labelledby="chart-title" hidden={!session}><div className="card-head"><h2 id="chart-title">角度曲線與匯出</h2>
       {session && <label className="compact">曲線指標<select aria-label="曲線指標" value={chartShown} onChange={e=>setChartMetric(e.target.value as ChartMetric)}>{(Object.keys(CHART_METRICS) as ChartMetric[]).filter(k => k !== 'kneeLive' && chartOffered(k)).map(k=><option key={k} value={k}>{CHART_METRICS[k].label}</option>)}</select></label>}</div>
-      {session ? <><AngleChart samples={session.samples} side={side} timeMs={timeMs} metric={chartShown} poses={poses3d} size={{ width: session.metadata.sourceWidthPx, height: session.metadata.sourceHeightPx }} pelvic={pelvic} model={modelFlexMap} view={clipView} caution={chartShown==='pelvicTilt'&&obliqueIndex.size>0} />{chartShown==='pelvicTilt'&&obliqueIndex.size>0&&<p className="caution-note">{OBLIQUE_NOTE}</p>}{MODEL_CHART_METRICS.includes(chartShown)&&<p className="muted small">模型估計，和站直比彎了多少。</p>}{chartShown.endsWith('3d')&&!session.samples.some(s=>s.landmarks.some(p=>p.world))&&<p>這次分析沒有 3D 骨架點，請重新分析。</p>}{chartShown!=='knee'&&chartShown!=='knee3d'&&chartShown!=='kneeModel'&&!session.samples.some(s=>s.posture)&&<p>此分析版本沒有姿勢指標，請重新分析。</p>}
+      {session ? <><AngleChart samples={session.samples} side={side} timeMs={timeMs} metric={chartShown} poses={poses3d} size={{ width: session.metadata.sourceWidthPx, height: session.metadata.sourceHeightPx }} pelvic={pelvic} model={modelFlexMap} view={trunkViewAt} caution={chartShown==='pelvicTilt'&&obliqueIndex.size>0} />{chartShown==='pelvicTilt'&&obliqueIndex.size>0&&<p className="caution-note">{OBLIQUE_NOTE}</p>}{MODEL_CHART_METRICS.includes(chartShown)&&<p className="muted small">模型估計，和站直比彎了多少。</p>}{chartShown.endsWith('3d')&&!session.samples.some(s=>s.landmarks.some(p=>p.world))&&<p>這次分析沒有 3D 骨架點，請重新分析。</p>}{chartShown!=='knee'&&chartShown!=='knee3d'&&chartShown!=='kneeModel'&&!session.samples.some(s=>s.posture)&&<p>此分析版本沒有姿勢指標，請重新分析。</p>}
         <p className="muted small">已分析 {session.samples.length} 格（每秒約 {hz} 格）· 看不清楚的地方曲線會斷開</p>
         <div className="actions">
-        <button className="secondary" onClick={() => downloadFile(`knee-${session.metadata.sessionId}.csv`, toCsv(session, { pelvic, body, oblique: obliqueIndex, shown: uploadShownAngles(session.samples, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx, { view: clipView, poses: poses3d, model: modelFlexMap, bend: s => squatAt(s.sourceTimeMs), lying: lyingClip }) }), 'text/csv;charset=utf-8')}>下載 CSV</button>
+        <button className="secondary" onClick={() => downloadFile(`knee-${session.metadata.sessionId}.csv`, toCsv(session, { pelvic, body, oblique: obliqueIndex, shown: uploadShownAngles(session.samples, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx, { view: clipView, poses: poses3d, model: modelFlexMap, bend: s => modelAt(s.sourceTimeMs), lying: lyingAt, trunkView: trunkViewAt }) }), 'text/csv;charset=utf-8')}>下載 CSV</button>
         <button className="secondary" onClick={() => downloadFile(`research-${session.metadata.sessionId}.json`, JSON.stringify(session, null, 2), 'application/json')}>下載研究 JSON</button>
       </div><p className="muted small">輸出含人體資料，請妥善保管。</p></> : <p className="muted">目前沒有分析結果。</p>}
     </section>
@@ -609,7 +620,7 @@ export function App() {
       <h3>分析與回放</h3>
       <p>{fromRecording ? '即時錄影以原片重新分析。預設顯示標線與膝、髖角度，在「動作檢查」選擇動作或自動辨識即可切換讀值。' : '上傳後會自動辨識動作，認錯時可在「判斷不對？」改。'}長片可用快速模式預覽。回放不會重新分析，用「逐格檢查」核對來源時間與角度，沒有角度的時間請看「分析完成摘要」。N/A 代表該筆無有效量測。</p>
       <p>左右以個案身體為準。畫面 2D 彎曲在站直時約為 0°，側面可辨認方向時，負值表示朝伸展方向。接近 0° 的偏差可能來自模型。暫定屈曲 proxy 為 180° 減 2D 內角。</p>
-      <p>紫色骨盆線與 C7、ASIS、PSIS 是模型估計位置。模型只學過深蹲與坐到站，其他動作的位置還沒驗證；正面或斜前方拍時只標兩側 ASIS。骨盆前傾只看相對站姿的變化。</p>
+      <p>紫色骨盆線與 C7、ASIS、PSIS 是模型估計位置；正面或斜前方拍時只標兩側 ASIS。骨盆前傾只看相對站姿的變化。</p>
       {squatChecks && <>
         <h3>深蹲姿勢與角度</h3>
         <p>請先站穩約 1 秒。畫面上白色是身體，藍色是參考線，紫色是估計位置，紅色是要注意的地方。正面的藍色基準線是站姿中線，側面的通過近側腳踝。淡色虛線代表基準已移動，請重新站穩。開啟「斜角也判斷」時，斜角的姿勢提示僅供參考。</p>

@@ -33,8 +33,18 @@ export const LOWERED_SHARE = 0.95;
 /** Oblique: the two hips nearly overlap near a side view, so the feet are judged still against this share of the trunk length at least. */
 const OBLIQUE_HIP_SHARE = 0.4;
 
+/** Front view: both feet clearly in the picture, knees and ankles level. From the front a lifted knee hardly looks bent, so the bend alone lets high knees pass for standing. */
+const LEVEL_SHARE = 0.15;
+function feetLevel(lm: readonly Landmark[] | null, width: number, height: number): boolean {
+  if (!lm || !footInView(lm, 'left') || !footInView(lm, 'right')) return false;
+  const p = [L.leftKnee, L.rightKnee, 27, 28].map(i => sourcePoint(lm, i, width, height));
+  if (p.some(q => typeof q === 'string')) return false;
+  const [lk, rk, la, ra] = p as [Point, Point, Point, Point], shank = Math.max(la.y - lk.y, ra.y - rk.y);
+  return shank > 0 && Math.abs(lk.y - rk.y) <= LEVEL_SHARE * shank && Math.abs(la.y - ra.y) <= LEVEL_SHARE * shank;
+}
+
 /** Feed every measured frame in camera time, also while waiting to start, so the line is there when measuring begins. */
-export function createLiveLines(width: number, height: number, holdFeet = true) {
+export function createLiveLines(width: number, height: number, holdFeet = true, /** The movement is unknown (ADR-180): a lifted leg must not pass for standing. */ bothFeetDown = false) {
   // Oblique has its own: standing turned away must not become what a front view is compared with.
   const front = createBaselineAnchor(), slant = createBaselineAnchor(), side = createBaselineAnchor(SIDE_BASELINE_POLICY), foot = createFootHold(width, height);
   let upright: { timeMs: number; landmarks: readonly Landmark[] }[] = [], lockedAt: number | null = null, neutral: Neutral | null = null, standingHeight = 0;
@@ -48,12 +58,12 @@ export function createLiveLines(width: number, height: number, holdFeet = true) 
     const f = isFront ? frontalFrame(landmarks!, width, height, ...(isOblique ? [0] : [])) : null, heel = isFront ? heelMidpoint(landmarks!, width, height) : null;
     const body = f && typeof f !== 'string' ? f : null;
     const feet = { timeMs, heel: heel && typeof heel !== 'string' ? heel : null, hipWidthPx: body && (isOblique ? Math.max(body.hipWidth, OBLIQUE_HIP_SHARE * Math.hypot(body.shoulderMid.x - body.hipMid.x, body.shoulderMid.y - body.hipMid.y)) : body.hipWidth),
-      centerX: body && (body.shoulderMid.x + body.hipMid.x) / 2, standing: straight(flex('left')) && straight(flex('right')) };
+      centerX: body && (body.shoulderMid.x + body.hipMid.x) / 2, standing: straight(flex('left')) && straight(flex('right')) && (!bothFeetDown || isOblique || feetLevel(landmarks, width, height)) };
     const nobody = { ...feet, heel: null, hipWidthPx: null, centerX: null };
     const frontLine = front.update(isOblique ? nobody : feet), slantLine = slant.update(isOblique ? feet : nobody);
 
     // The slopes of the same second that set the baseline, as on an uploaded clip.
-    if (body && !isOblique && straight(flex('left')) && straight(flex('right'))) upright = [...upright.filter(q => timeMs - q.timeMs <= 1000), { timeMs, landmarks: landmarks! }];
+    if (body && !isOblique && feet.standing) upright = [...upright.filter(q => timeMs - q.timeMs <= 1000), { timeMs, landmarks: landmarks! }];
     if (frontLine.state !== 'locked') { neutral = null; lockedAt = null; }
     else if (frontLine.lockedAtMs !== lockedAt) {
       lockedAt = frontLine.lockedAtMs;
@@ -99,7 +109,7 @@ export function createLiveLines(width: number, height: number, holdFeet = true) 
 /** The lines of an uploaded clip that is not checked as a squat (ADR-180), by sample index: what the live page draws for any movement. */
 export function clipLines(samples: readonly Sample[], width: number, height: number, view: ViewKind): Map<number, LiveLines | null> {
   if (view === 'oblique') return obliqueLines(samples, width, height);
-  const step = createLiveLines(width, height);
+  const step = createLiveLines(width, height, true, true);
   return new Map(samples.map(s => [s.sampleIndex, step(s.sourceTimeMs, s.tracking.accepted ? s.landmarks : null, view)]));
 }
 
