@@ -210,7 +210,7 @@ export function segmentAt(segments: readonly ActivitySegment[], timeMs: number):
   return segments.find(s => timeMs >= s.startMs && timeMs < s.endMs) ?? (segments.length ? (timeMs < segments[0]!.startMs ? segments[0]! : segments[segments.length - 1]!) : null);
 }
 
-/** The movements the team's angle model learned, and where it beats the 3D estimate on people it never saw (ADR-182). Push-ups are left out: it learned them on a table only, and from the front it is no better. */
+/** The movements the team's angle model learned, and where it beats the 3D estimate on people it never saw (ADR-182); one exception is kept, the knee of a frontal squat (8.3° against 6.9°), because the hip is far better (6.3° against 13.2°) and both come from one source. Push-ups are left out: it learned them on a table only, and from the front it is no better. */
 export const MODEL_MOVEMENTS: readonly RecognisedActivity[] = ['squat', 'sit-to-stand', 'walking', 'lunge', 'leg-raise', 'arm-raise', 'jump-landing'];
 /**
  * Whether the angle model gives knee and hip at this moment. A movement it did not learn reads the 3D estimate: there the model

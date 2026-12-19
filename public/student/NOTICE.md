@@ -73,9 +73,9 @@ HSMR/SKEL/OSSO output).
 | Source | Used for | Licence |
 |---|---|---|
 | OpenCap LabValidation (Uhlrich et al., 2023), 9 people: squat, sit-to-stand, walking, drop landings | input landmarks and mocap angles | as listed above |
-| REHAB24-6 (A. Černek, J. Sedmidubský, P. Budíková, "REHAB24-6: Physical Therapy Dataset for Analyzing Pose Estimation Methods", SISAP 2024, DOI 10.1007/978-3-031-75823-2_2), 9 people: arm raises, arm V–W, table push-ups, leg raises, lunges, squats | input landmarks and mocap angles (hip shifted by 6.5° to the OpenCap definition) | CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/) |
+| REHAB24-6 (A. Černek, J. Sedmidubský, P. Budíková, "REHAB24-6: Physical Therapy Dataset for Analyzing Pose Estimation Methods", SISAP 2024, DOI 10.1007/978-3-031-75823-2_2), 10 people: arm raises, arm V–W, table push-ups, leg raises, lunges, squats | input landmarks and mocap angles (hip shifted by 6.5° to the OpenCap definition) | CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/) |
 
 **Non-commercial research/education only.** Person-held-out errors by movement and view, and what it is not good at:
-docs/updates/more-movements-model.md. Two labs, 18 people, phone videos untested; not a clinical measurement. The activity
+docs/updates/more-movements-model.md. Two labs, 19 people, phone videos untested; not a clinical measurement. The activity
 recogniser in `src/app/activityWeights.ts` was also trained on landmarks from REHAB24-6, the fitness dataset above and
 OpenCap, so the same non-commercial restriction applies to it.
