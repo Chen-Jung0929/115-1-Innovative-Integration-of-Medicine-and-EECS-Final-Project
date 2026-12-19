@@ -6,6 +6,8 @@ import type { Point } from '../biomechanics/knee';
  * with, purple = a position the model estimates (no visible point on the body), red = past a limit (see the prompt).
  */
 export const BODY = '#ffffff', REF = '#4cc9ff', EST = '#cf9dff', ALERT = '#ff453a';
+/** Whose angle it is (ADR-185). A deeper blue than REF, or the left leg would look like a reference line. */
+export const RIGHT = '#ff9f43', LEFT = '#6f9bff', TRUNK = '#ffd92e';
 /** A reference that no longer applies (the feet left the baseline). */
 export const REF_OLD = 'rgba(76,201,255,.5)';
 

@@ -5,7 +5,7 @@ import type { ViewKind } from '../biomechanics/lateral';
 import type { LiveLines } from '../motion/liveLines';
 import { drawSkeleton } from './Overlay';
 import { drawBodyReferences } from './BodyReferenceOverlay';
-import { angleArcs, createSteadyNumbers } from './angleArcs';
+import { createSteadyNumbers } from './angleArcs';
 import { angleWords, liveAngleTexts } from './AngleWords';
 import { paintWords, placeWords, type WordMemory } from './OverlayWords';
 import { overlayUnit, tagFont } from './overlayStyle';
@@ -77,9 +77,9 @@ export function createRecordingLayer(width: number, height: number) {
         const rings = !points ? [] : points.kind === 'frontal' ? [points.asisLeft, points.asisRight] : [points.asis, points.psis, ...(points.c7 ? [points.c7] : [])];
         const joints = [11, 12, 23, 24, 25, 26, 27, 28].flatMap(i => { const p = sample.landmarks[i]; return p && p.visibility >= .5 ? [{ x: p.x * width, y: p.y * height }] : []; });
         // A recording never stands still, so its numbers change a few times a second, as in the live picture.
-        const angles = steady(liveAngleTexts(sample, style.side, frame.pelvis ?? null), sample.sourceTimeMs), arcs = style.angles ? angleArcs(sample, angles, style.angles, width, height, unit, frame.shown) : [];
+        const now = sample.sourceTimeMs, angles = steady.numbers(liveAngleTexts(sample, style.side, frame.pelvis ?? null), now);
         const words = !style.angles ? [] : placeWords([
-          { words: angleWords(sample, angles, style.angles, width, height, frame.shown, arcs), marks: joints }, { words: [], marks: rings, named: true },
+          { words: angleWords(sample, angles, style.angles, width, height, frame.shown, unit, (key, sign) => steady.side(key, sign, now)), marks: joints }, { words: [], marks: rings, named: true },
         ], t => ctx.measureText(t).width, width, height, unit, null, memory, [{ x: 0, y: 0, w: width, h: unit * 10 }]);
         ctx.restore();
         if (points) {

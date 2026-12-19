@@ -12,6 +12,8 @@ export interface Word {
   text: string;
   /** What it is about, when the text does not start with that. */
   about?: string;
+  /** Places to try for its middle, best first, instead of beside `at`: all on one side of the joint, so it never jumps across. */
+  spots?: readonly Point[];
   /** The small arc this number belongs to: drawn only when the number is. */
   arc?: Arc;
   /** Wanted place: the text starts here (`left`), ends here (`right`) or is centred here. */
@@ -110,27 +112,31 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
     const out = word.align === 'center' ? 0 : word.align === 'right' ? -unit : unit;
     // On a slanted line: on it, or just beside it.
     const sides = word.slope !== undefined && word.align === 'center' ? [here, here - w / 2 - unit * 3, here + w / 2 + unit * 3] : [here, here + out * 8, here + out * 16, ...(word.slope === undefined ? [] : [here + out * 24]), across];
-    for (const [way, left] of sides.entries()) for (const k of word.within === undefined ? [0, -1, 1, -2, 2, -3, 3] : /* Little room to move, so in small steps. */ [0, -0.25, 0.25, -0.5, 0.5, -0.75, 0.75, -1, 1]) {
-      const run = word.run ?? Infinity;
+    const run = word.run ?? Infinity;
+    const tries = word.spots ? word.spots.map((p, i) => ({ way: i, k: 0, along: 0, slide: 0, left: p.x - w / 2, top: p.y - h / 2, extra: i * 3 })) : sides.flatMap((left, way) => (word.within === undefined ? [0, -1, 1, -2, 2, -3, 3] : /* Little room to move, so in small steps. */ [0, -0.25, 0.25, -0.5, 0.5, -0.75, 0.75, -1, 1]).map(k => {
+      const along = Math.max(-run, Math.min(run, k * step)), top = y - h / 2 + k * step;
+      return { way, k, along, slide: along * (word.slope ?? 0), left, top, extra: Math.max(0, Math.abs(k * step) - run) / step * 120 + Math.abs(Math.max(unit, Math.min(bottom, top)) + h / 2 - y) / step * 22 + (left === across && left !== here ? 30 : Math.abs(left - here) / unit * 1.6) };
+    }));
+    for (const { way, k, along, slide, left, top, extra } of tries) {
       // The name of a line down the body stays level with that line, or is left out: from above, its thin line would look like part of the body.
       if (word.level === 'name' && word.slope !== undefined && !word.value && Math.abs(k * step) > run + step * 0.5) continue;
-      const along = Math.max(-run, Math.min(run, k * step)), slide = along * (word.slope ?? 0), bx = Math.max(unit, Math.min(width - w - unit, left + slide)), by = Math.max(unit, Math.min(bottom, y - h / 2 + k * step)), box = { x: bx, y: by, w, h };
+      const bx = Math.max(unit, Math.min(width - w - unit, left + slide)), by = Math.max(unit, Math.min(bottom, top)), box = { x: bx, y: by, w, h };
       const away = (q: Point) => Math.hypot(nearest(box, q).x - q.x, nearest(box, q).y - q.y);
       if (word.within !== undefined && away({ x, y }) > h * word.within || word.apart?.some(q => away(q) < away(home))) continue;
       const hit = (placed.reduce((s, p) => s + shared(box, p), 0) + taken.reduce((s, p) => s + shared(box, p), 0) + (covered ? shared(box, covered) : 0)) / (w * h);
       const onBone = !!word.clear?.some(([a, b]) => touches(a, b, { x: bx + unit * .3, y: by + h * .12, w: w - unit * .6, h: h * .76 }));
       // Covering someone else's ring makes the word look like its name; covering a joint hides the skeleton (ADR-177), so the name of a line is then left out.
-      const onMarks = marks.filter(m => shared(box, { x: m.x - r, y: m.y - r, w: r * 2, h: r * 2 }) > 0).reduce((s, m) => s + (Math.hypot(m.x - home.x, m.y - home.y) < unit ? 90 : 130), 0);
+      const room = word.spots ? r * .7 : r, onMarks = marks.filter(m => shared(box, { x: m.x - room, y: m.y - room, w: room * 2, h: room * 2 }) > 0).reduce((s, m) => s + (Math.hypot(m.x - home.x, m.y - home.y) < unit ? 90 : 130), 0);
       // On a slanted line the part moves with the word: the point of the line level with it.
       const part = word.slope !== undefined ? { x: home.x + slide, y: home.y + along } : home;
-      const from = nearest(box, part), reach = Math.hypot(part.x - from.x, part.y - from.y), leader = word.slope !== undefined ? reach > unit * (word.align === 'center' ? 5 : 7) : reach > unit * (word.about ? 4.5 : 7) || Math.hypot(nearest(box, { x, y }).x - x, nearest(box, { x, y }).y - y) > unit * 4;
+      const from = nearest(box, part), reach = Math.hypot(part.x - from.x, part.y - from.y), leader = word.spots ? reach > (word.arc?.r ?? unit * 2) + unit * 7 : word.slope !== undefined ? reach > unit * (word.align === 'center' ? 5 : 7) : reach > unit * 7 || Math.hypot(nearest(box, { x, y }).x - x, nearest(box, { x, y }).y - y) > unit * 4;
       const to = reach > stop ? { x: part.x + (from.x - part.x) * stop / reach, y: part.y + (from.y - part.y) * stop / reach } : from;
       // A thin line through another word, or a word on another word's thin line, pairs the wrong things.
       const crossed = placed.some(p => (leader && runsThrough(from, to, p)) || (p.leader && runsThrough(p.from!, p.to!, box)));
       // Past someone else's ring or line end it would be read as theirs: a plain name is then left out.
       const passed = leader ? marks.filter(m => m.named && Math.hypot(m.x - part.x, m.y - part.y) > unit * 4 && runsThrough(from, to, { x: m.x - unit * 2, y: m.y - unit * 2, w: unit * 4, h: unit * 4 })).length : 0;
-      const cost = (crossed ? 500 : 0) + (onBone ? 800 : 0) + passed * 60 + (leader ? 12 + reach / unit * (word.point ? 4 : 2) : 0) + Math.max(0, Math.abs(k * step) - run) / step * 120 + (hit > 0 ? 1000 + hit * 1000 : 0) + onMarks + Math.abs(by + h / 2 - y) / step * 22 + (left === across && left !== here ? 30 : Math.abs(left - here) / unit * 1.6) + Math.abs(bx - left - slide) / unit * 2;
-      const blocked = hit + (crossed || onBone || ((passed > 0 || onMarks >= 130) && !word.point && (!word.value || word.within !== undefined)) ? 1 : 0);
+      const cost = (crossed ? 500 : 0) + (onBone ? 800 : 0) + passed * 60 + (leader ? 12 + reach / unit * (word.point ? 4 : 2) : 0) + extra + (hit > 0 ? 1000 + hit * 1000 : 0) + onMarks + Math.abs(bx - left - slide) / unit * 2;
+      const blocked = hit + (crossed || onBone || ((passed > 0 || onMarks >= 130) && !word.point && (!word.value || word.within !== undefined || !!word.spots)) ? 1 : 0);
       const it: Spot = { box, cost, hit: blocked, spoilt: blocked > 0 || passed > 0 || onMarks >= 130, leader, from, to, spot: { left: way, k } };
       if (last && last.left === way && last.k === k) stayed = it;
       if (!best || cost < best.cost) best = it;
@@ -140,7 +146,7 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
     if (best && (best as Spot).hit === 0) memory?.set(key, (best as Spot).spot);
     if (!best || (best.hit > 0 && word.level === 'name')) continue;
     const b = best.box, far = Math.hypot(Math.max(b.x - x, 0, x - b.x - w), Math.max(b.y - y, 0, y - b.y - h));
-    if (word.level === 'name' && far > h * NAME_REACH) continue;
+    if (word.level === 'name' && !word.spots && far > h * NAME_REACH) continue;
     // A word sliding along its slanted line is still on that line: no leader.
     placed.push({ ...b, word, leader: best.leader, from: best.from, to: best.to });
   }

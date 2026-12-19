@@ -1,5 +1,5 @@
 import type { ViewKind } from '../biomechanics/lateral';
-import { ALERT, BODY, EST, REF, REF_OLD } from './overlayStyle';
+import { ALERT, BODY, EST, LEFT, REF, REF_OLD, RIGHT, TRUNK } from './overlayStyle';
 
 type Item = [text: string, color: string, dashed: boolean];
 
@@ -26,6 +26,7 @@ export function LineLegend({ view, checks = true, standing = false, guides = fal
     items.push([side ? '十字準星（中間實心）：身體重心的大概位置，實際通常再後面一點' : '十字準星（中間實心）：身體重心', EST, true]);
   }
   if (pelvis) items.push([pelvis === 'side' ? 'C7、PSIS、ASIS：團隊模型估計的標記點，看骨盆前後；手舉高擋住後頸時不顯示 C7' : '兩側 ASIS：團隊模型估計的標記點，看骨盆左右高低', EST, true]);
+  items.push(['右腿的角度', RIGHT, false], ['左腿的角度', LEFT, false], ...(side || oblique ? [['上身前傾的角度', TRUNK, false] as Item] : []));
   const key: [string, string][] = [['身體', BODY], ...(checks || standing || guides ? [['參考線', REF] as [string, string]] : []), ...(guides || pelvis ? [['估計位置', EST] as [string, string]] : []), ...(checks || alerts ? [['要注意', ALERT] as [string, string]] : [])];
   return <div className="line-legend-row"><details className="line-legend">
     <summary aria-label="標線說明"><span className="line-key">{key.map(([t, c]) => <span key={t}><i style={{ background: c }} />{t}</span>)}</span></summary>

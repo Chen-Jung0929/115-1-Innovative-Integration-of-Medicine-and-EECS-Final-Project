@@ -5,8 +5,8 @@ import type { Sample } from '../domain/analysis';
 import { referenceView } from './BodyReferenceOverlay';
 import { showDegrees } from '../app/plain';
 import { connections } from './Overlay';
-import { angleArcs, arcLines, createSteadyNumbers, type Arc } from './angleArcs';
-import { BODY, overlayUnit, useRunning, useTextScale } from './overlayStyle';
+import { arcLines, createSteadyNumbers, LEAST_ARC_DEG, turn, type SteadyNumbers } from './angleArcs';
+import { EST, LEFT, overlayUnit, RIGHT, TRUNK, useRunning, useTextScale } from './overlayStyle';
 import { type Word, type WordBoard } from './OverlayWords';
 import { usePictureAngles, type AngleId } from './pictureAngles';
 
@@ -14,60 +14,58 @@ type SideKey = 'left' | 'right';
 type Pair = Partial<Record<SideKey, string | null>>;
 /** What the page's own numbers say, already written out ("85°"); anything that is not a number of degrees is left off the picture. */
 export interface AngleTexts { knee?: Pair; hip?: Pair; elbow?: Pair; arm?: Pair; trunk?: string | null; pelvis?: string | null; 'body-line'?: string | null; 'side-lean'?: string | null; shank?: { side: SideKey; text: string } | null | undefined }
-/** Hip first: it has the tighter place, between the ASIS names and the knee. */
-const JOINTS = [['hip', '髖', 23], ['knee', '膝', 25], ['elbow', '手肘', 13], ['arm', '上臂', 11]] as const;
-/** Farthest a number may sit from its place beside the joint, in word heights. */
-const REACH = 2.2;
+/** Each joint with the one above it and the one below. Hip first: it has the tighter place. */
+const JOINTS = [['hip', '髖', 11, 23, 25], ['knee', '膝', 23, 25, 27], ['elbow', '手肘', 11, 13, 15], ['arm', '上臂', 23, 11, 13]] as const;
 export const isAngle = (t: string | null | undefined): t is string => !!t?.endsWith('°');
 
 /**
- * ADR-185: the chosen angles beside the part they belong to. The values come from the page, so the picture and the cards
- * cannot differ. From the side the two sides of the body lie over each other: only the nearer one is written.
- * No names: the place and the arc say which angle it is. Only a number without an arc of its own kind (pelvis, body line) keeps one.
+ * ADR-185: the chosen angles, each a number at the opening of its small arc; the colour says whose it is (right orange, left
+ * blue, trunk yellow), so no names. The values come from the page. From the side the two halves of the body lie over each
+ * other: only the nearer one is marked. From the front the bend of knee and hip points at the camera: a number, no arc.
  */
-export function angleWords(sample: Sample | undefined, angles: AngleTexts, chosen: ReadonlySet<AngleId>, width: number, height: number, shown?: ViewKind | null, arcs: readonly Arc[] = []): Word[] {
+export function angleWords(sample: Sample | undefined, angles: AngleTexts, chosen: ReadonlySet<AngleId>, width: number, height: number, shown?: ViewKind | null, unit = overlayUnit(width), /** Keeps a number on its side of the joint while the picture moves. */ hold: (key: string, sign: number) => number = (_, sign) => sign): Word[] {
   if (!sample?.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return [];
-  const { landmarks } = sample, gap = overlayUnit(width), side = referenceView(landmarks, width, height, shown) === 'side', near = nearSide(landmarks);
+  const { landmarks } = sample, view = referenceView(landmarks, width, height, shown), side = view === 'side', near = nearSide(landmarks), bends = side || view === 'oblique';
   const at = (i: number): Point | null => { const p = sourcePoint(landmarks, i, width, height); return typeof p === 'string' ? null : p; };
-  const between = (a: Point | null, b: Point | null, share = .5): Point | null => a && b ? { x: a.x + (b.x - a.x) * share, y: a.y + (b.y - a.y) * share } : null;
-  const front = Math.sign(['left', 'right'].reduce((sum, _, i) => sum + (landmarks[31 + i]?.x ?? 0) - (landmarks[29 + i]?.x ?? 0), 0)) || 1;
-  const word = (text: string, part: Point, out: number, more: Partial<Word> = {}): Word => ({ text, at: { x: part.x + out * gap * 5, y: part.y }, part, align: out > 0 ? 'left' : 'right', level: 'name', color: BODY, value: true, ...more });
-  /** A word about a line: it may slide along it. */
-  const along = (a: Point, b: Point): Partial<Word> => ({ slope: Math.abs(a.y - b.y) < 1 ? 0 : Math.max(-2, Math.min(2, (a.x - b.x) / (a.y - b.y))), run: Math.abs(a.y - b.y) * .35 });
-  const one = side ? near === 'left' ? 0 : 1 : null, middle = (i: number) => one === null ? between(at(i), at(i + 1)) : at(i + one);
-  const shoulder = middle(11), hip = middle(23), lying = !!shoulder && !!hip && Math.abs(shoulder.x - hip.x) > Math.abs(shoulder.y - hip.y) * 1.7;
-  const arcOf = (id: AngleId, s?: SideKey): Partial<Word> => { const arc = arcs.find(a => a.id === id && a.side === s); return arc ? { arc } : {}; };
-  const words = JOINTS.flatMap(([joint, name, index]) => {
-    const texts = angles[joint];
-    if (!texts || !chosen.has(joint)) return [];
-    const has = (['left', 'right'] as const).filter(s => isAngle(texts[s]));
-    return (side && has.length > 1 ? [near] : has).flatMap((s): Word[] => {
-      const p = at(index + (s === 'left' ? 0 : 1)), other = at(index + (s === 'left' ? 1 : 0));
-      if (!p) return [];
-      // Side: under the knee-to-toe number in front, and behind the hip under the trunk number and PSIS. Else away from the
-      // other leg, the hip one line lower so it clears the ASIS names, which come down to the hips in a deep squat.
-      const leg = joint === 'knee' || joint === 'hip', out = side ? (joint === 'knee' ? front : -front) : other ? Math.sign(p.x - other.x) || 1 : s === 'left' ? 1 : -1;
-      const text = texts[s]!, about = `${s === 'left' ? '左' : '右'}${name}`;
-      // Nearer to its own joint than to the other leg's; lying, than to any other joint of the same side. Standing, the order down the leg is plain.
-      const i = index + (s === 'left' ? 0 : 1), apart = [...(side ? [] : (leg ? [23, 25] : [11, 13]).map(k => k + (s === 'left' ? 1 : 0))), ...(side && lying ? [11, 13, 23, 25] : []).map(k => k + (s === 'left' ? 0 : 1)).filter(k => k !== i)].flatMap(k => at(k) ?? []);
-      // Lying along the picture (push-up) there is no room beside a joint: under it, and the elbow on the side of the head.
-      if (side && lying) return [joint === 'elbow' ? word(text, p, Math.sign(shoulder!.x - hip!.x), { about, ...arcOf(joint, s), within: REACH, apart }) : word(text, p, 1, { about, ...arcOf(joint, s), at: p, align: 'center', drop: 1.2, within: REACH, apart })];
-      return [word(text, p, out, { about, ...arcOf(joint, s), drop: side && joint === 'knee' ? -.8 : 0, within: REACH, apart })];
-    });
-  });
-  const trunk = between(shoulder, hip, .4), back = side ? -front : -1;
-  if (trunk && shoulder && hip) {
-    if (chosen.has('trunk') && isAngle(angles.trunk)) words.push(word(angles.trunk, trunk, back, { about: '上身前傾', ...arcOf('trunk'), ...along(shoulder, hip) }));
-    if (chosen.has('side-lean') && isAngle(angles['side-lean'])) words.push(word(angles['side-lean'], trunk, back, { about: '上身側彎', ...arcOf('side-lean'), ...along(shoulder, hip) }));
-    if (chosen.has('body-line') && isAngle(angles['body-line'])) words.push(word(`身體直線 ${angles['body-line']}`, between(shoulder, hip)!, 1, { align: 'center', at: { x: (shoulder.x + hip.x) / 2, y: Math.min(shoulder.y, hip.y) - gap * 10 } }));
+  const middle = (i: number): Point | null => { if (side) return at(i + (near === 'left' ? 0 : 1)); const a = at(i), b = at(i + 1); return a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : null; };
+  const to = (a: Point | null, b: Point | null): Point | null => { if (!a || !b) return null; const x = b.x - a.x, y = b.y - a.y, l = Math.hypot(x, y); return l > 1 ? { x: x / l, y: y / l } : null; };
+  const front = Math.sign([0, 1].reduce((sum, i) => sum + (landmarks[31 + i]?.x ?? 0) - (landmarks[29 + i]?.x ?? 0), 0)) || 1, up = { x: 0, y: -1 }, words: Word[] = [];
+  /** `open`: which way (left or right on the picture) the number goes while the bend is too small to have an opening. */
+  const mark = (about: string, text: string, p: Point | null, from: Point | null, body: Point | null, size: number, color: string, open: number, apart: readonly (Point | null)[] = []) => {
+    if (!p || !from || !body) return;
+    const r = unit * size, t = turn(from, body), has = Math.abs(t) * 180 / Math.PI >= LEAST_ARC_DEG, start = Math.atan2(body.y, body.x);
+    // Turning from the body towards the dashed line; nearly straight, towards the usual side.
+    const sign = hold(about, has ? -Math.sign(t) : Math.sign(Math.cos(start + 1) - Math.cos(start - 1)) === open ? 1 : -1), half = Math.max(Math.abs(t) / 2, .95);
+    words.push({ ...number(about, text, p, r, start + sign * half, sign, color), ...(has && { arc: { at: p, from, to: body, r, color } }), apart: apart.filter(q => q !== null) });
+  };
+  /** Wanted at the middle of the opening; if taken, a little further out or turned further away from the body, never across. */
+  const number = (about: string, text: string, p: Point, r: number, angle: number, away: number, color: string): Word => {
+    const spots = [0, 3, 6, 10, 14, 19, 24, 30].flatMap((more, i) => [0, 1, 2, 3, 4, -1, -2, -3].map(q => ({ more, a: angle + away * q * .26, cost: i + Math.abs(q) * 1.2 }))).sort((a, b) => a.cost - b.cost)
+      .map(({ more, a }) => { const x = Math.cos(a), y = Math.sin(a), d = r + unit * (1 + more + Math.abs(x) * 5.5 + Math.abs(y) * 3.5); return { x: p.x + x * d, y: p.y + y * d }; });
+    return { text, about, at: spots[0]!, spots, part: p, align: 'center', level: 'name', color, value: true };
+  };
+  for (const [id, name, above, joint, below] of JOINTS) {
+    if (!chosen.has(id)) continue;
+    const has = (['left', 'right'] as const).filter(s => isAngle(angles[id]?.[s]));
+    for (const s of side && has.length > 1 ? [near] : has) {
+      const o = s === 'left' ? 0 : 1, p = at(joint + o), other = at(joint + 1 - o), color = o ? RIGHT : LEFT, text = angles[id]![s]!, about = `${o ? '右' : '左'}${name}`;
+      const same = (id === 'knee' ? [23] : id === 'hip' ? [25] : id === 'elbow' ? [11] : [13]).map(i => at(i + o));
+      // The upper arm is measured from the body's own side, the others from straight.
+      if (bends || id === 'elbow' || id === 'arm') mark(about, text, p, id === 'arm' ? to(p, at(above + o)) : to(at(above + o), p), to(p, at(below + o)), 4.8, color, id === 'knee' ? front : -front, same);
+      else if (p) { const out = hold(about, other ? Math.sign(p.x - other.x) || 1 : o ? -1 : 1); words.push({ ...number(about, text, p, unit * 2, out > 0 ? 0 : Math.PI, id === 'hip' ? -out : out, color), apart: same.flatMap(q => q ?? []) }); }
+    }
   }
-  if (chosen.has('shank') && angles.shank && isAngle(angles.shank.text)) {
-    const i = angles.shank.side === 'left' ? 0 : 1, k = at(25 + i), a = at(27 + i), m = between(k, a), other = at(28 - i);
-    if (k && a && m) words.push(word(angles.shank.text, m, side ? -front : other && other.x > a.x ? -1 : 1, { about: '小腿前傾', ...arcOf('shank'), ...along(a, k) }));
-  }
-  if (chosen.has('pelvis') && isAngle(angles.pelvis) && hip) words.push(word(`骨盆 ${angles.pelvis}`, hip, back, { drop: 1.1, within: REACH }));
-  // The skeleton as drawn, and the line down the middle of the body: no number on top of it.
-  const middleOf = (i: number) => between(at(i), at(i + 1)), clear = [...connections.map(([a, b]) => [at(a!), at(b!)] as const), [middleOf(11), middleOf(23)] as const].flatMap(([a, b]) => a && b ? [[a, b] as const] : []).concat(arcLines(arcs));
+  const shoulder = middle(11), hip = middle(23);
+  if (chosen.has('trunk') && isAngle(angles.trunk)) mark('上身前傾', angles.trunk, hip, up, to(hip, shoulder), 8, TRUNK, -front);
+  if (chosen.has('side-lean') && isAngle(angles['side-lean'])) mark('上身側彎', angles['side-lean'], hip, up, to(hip, shoulder), 8, TRUNK, -1);
+  if (chosen.has('shank') && angles.shank && isAngle(angles.shank.text)) { const o = angles.shank.side === 'left' ? 0 : 1; mark('小腿前傾', angles.shank.text, at(27 + o), up, to(at(27 + o), at(25 + o)), 8, o ? RIGHT : LEFT, -front); }
+  // No arc can show these two, so they keep a word: a change since standing, and how straight the body is.
+  const gap = unit * 5;
+  if (chosen.has('pelvis') && isAngle(angles.pelvis) && hip) { const back = side ? -front : -1; words.push({ text: `骨盆 ${angles.pelvis}`, at: { x: hip.x + back * gap * 1.4, y: hip.y }, part: hip, align: back > 0 ? 'left' : 'right', level: 'name', color: EST, value: true, drop: .6, within: 2.2 }); }
+  if (chosen.has('body-line') && isAngle(angles['body-line']) && shoulder && hip) words.push({ text: `身體直線 ${angles['body-line']}`, at: { x: (shoulder.x + hip.x) / 2, y: Math.min(shoulder.y, hip.y) - gap * 2 }, part: { x: (shoulder.x + hip.x) / 2, y: (shoulder.y + hip.y) / 2 }, align: 'center', level: 'name', color: TRUNK, value: true });
+  // The skeleton as drawn, the line down the middle of the body and the arcs: no number on top of them.
+  const bones = [...connections.map(([a, b]) => [at(a!), at(b!)] as const), [middle(11), middle(23)] as const].flatMap(([a, b]) => a && b ? [[a, b] as const] : []);
+  const clear = [...bones, ...words.flatMap(w => w.arc ? arcLines(w.arc) : [])];
   return words.map(w => ({ ...w, clear }));
 }
 
@@ -79,20 +77,19 @@ export const liveAngleTexts = ({ liveAngles: a }: Sample, side: SideKey | 'both'
 
 /** Puts the chosen angles on the word board, each with its small arc; draws nothing itself. */
 export function AngleWords({ sample, angles: given, shown, width, height, board, mirrored = false, moving }: { sample: Sample | undefined; angles: AngleTexts; shown: ViewKind | null | undefined; width: number; height: number; board: WordBoard; mirrored?: boolean; /** Left out: follows the video below. */ moving?: boolean }) {
-  const chosen = usePictureAngles(), ref = useRef<HTMLCanvasElement>(null), steady = useRef<ReturnType<typeof createSteadyNumbers> | null>(null), textScale = useTextScale(ref);
+  const chosen = usePictureAngles(), ref = useRef<HTMLCanvasElement>(null), steady = useRef<SteadyNumbers | null>(null), textScale = useTextScale(ref);
   const running = useRunning(ref), moves = moving ?? running;
   // No dependency list on purpose, like OverlayWords: the values are rebuilt on every render.
   useEffect(() => {
     // Paused: exactly what the page says for this frame.
-    if (!moves) steady.current = null;
-    const angles = moves ? (steady.current ??= createSteadyNumbers())(given, performance.now()) : given;
-    const arcs = angleArcs(sample, angles, chosen, width, height, overlayUnit(width) * textScale, shown), flip = (p: Point) => ({ x: width - p.x, y: p.y });
-    const words = angleWords(sample, angles, chosen, width, height, shown, arcs);
+    if (!moves) steady.current = null; else steady.current ??= createSteadyNumbers();
+    const keep = steady.current, now = performance.now(), flip = (p: Point) => ({ x: width - p.x, y: p.y });
+    const words = angleWords(sample, keep ? keep.numbers(given, now) : given, chosen, width, height, shown, overlayUnit(width) * textScale, keep ? (key, sign) => keep.side(key, sign, now) : undefined);
     // The trunk number is written here only, and not at all when it is not chosen.
     board.set('angles', { marks: [], hides: ['上身前傾'],
-      words: !mirrored ? words : words.map(w => ({ ...w, at: flip(w.at), part: flip(w.part!), ...(w.apart && { apart: w.apart.map(flip) }), ...(w.clear && { clear: w.clear.map(([a, b]) => [flip(a), flip(b)] as const) }),
+      words: !mirrored ? words : words.map(w => ({ ...w, at: flip(w.at), part: flip(w.part!), ...(w.spots && { spots: w.spots.map(flip) }), ...(w.apart && { apart: w.apart.map(flip) }), ...(w.clear && { clear: w.clear.map(([a, b]) => [flip(a), flip(b)] as const) }),
         ...(w.arc && { arc: { ...w.arc, at: flip(w.arc.at), from: { x: -w.arc.from.x, y: w.arc.from.y }, to: { x: -w.arc.to.x, y: w.arc.to.y } } }),
-        ...(w.slope === undefined ? {} : { slope: -w.slope }), align: w.align === 'center' ? 'center' : w.align === 'left' ? 'right' : 'left' })) });
+        align: w.align === 'center' ? 'center' : w.align === 'left' ? 'right' : 'left' })) });
     return () => { board.delete('angles'); };
   });
   // Only there to know its shown size and the video below it.

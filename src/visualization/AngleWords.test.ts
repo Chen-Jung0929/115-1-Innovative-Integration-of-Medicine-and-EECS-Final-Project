@@ -28,7 +28,7 @@ const put = (p: Landmark[]) => placeWords([{ words: angleWords(makeSample({ land
 describe('angles beside the body (ADR-185)', () => {
   it('writes the page\'s own numbers, each on the outer side of its leg', () => {
     const words = angleWords(makeSample({ landmarks: facing() }), legs, ALL, W, H, 'frontal');
-    expect(words.map(w => [full(w), w.align])).toEqual([['左髖 89°', 'left'], ['右髖 −2°', 'right'], ['左膝 85°', 'left'], ['右膝 84°', 'right']]);
+    expect(words.map(w => [full(w), Math.sign(w.at.x - w.part!.x)])).toEqual([['左髖 89°', 1], ['右髖 −2°', -1], ['左膝 85°', 1], ['右膝 84°', -1]]);
   });
   it('from the side writes the nearer half of the body only', () => {
     expect(texts(sideways(), { ...legs, elbow: { left: '90°', right: '70°' } }, ALL, 'side')).toEqual(['左髖 89°', '左膝 85°', '左手肘 90°']);
