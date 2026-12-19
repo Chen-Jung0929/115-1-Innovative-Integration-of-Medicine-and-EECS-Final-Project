@@ -16,9 +16,10 @@ describe('live angles table (ADR-169)', () => {
     const front = text({ view: 'frontal', source: '3d', trunkLean: null, shankLean: null });
     expect(front).toContain('髖彎曲'); expect(front).not.toContain('前傾');
   });
-  it('oblique: the shank is marked as reference only and the trunk is left out', () => {
-    const html = text({ view: 'oblique', source: '3d', trunkLean: null });
-    expect(html).toContain('class="caution"'); expect(html).toContain('僅供參考'); expect(html).not.toContain('上身前傾');
+  it('oblique: trunk lean says it is a 3D estimate, and neither lean is marked reference only (ADR-179)', () => {
+    const html = text({ view: 'oblique', source: '3d' });
+    expect(html).toContain('上身前傾<span class="metric-note">3D 估計</span>'); expect(html).toContain('33°'); expect(html).toContain('28°');
+    expect(html).not.toContain('caution'); expect(html).not.toContain('僅供參考');
   });
   it('the title names the source and warns only where 2D is weak', () => {
     expect(liveAnglesTitle(undefined)).toBe('角度 · 站直約 0°');

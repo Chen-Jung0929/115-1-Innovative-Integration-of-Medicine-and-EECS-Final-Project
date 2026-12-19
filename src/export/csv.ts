@@ -59,12 +59,12 @@ export function toCsv(session: Session, extras?: { /** ADR-170: the numbers on t
     const p = s.posture;
     if (p) { // Sessions before schema 10 have knee rows only.
       for (const side of ['left', 'right'] as const) rows.push(row(s, { ...angleRow('hip', side, p.final.hip[side], p.raw.hip[side], p.automatic.hip[side], POSTURE_POLICY.hipDefinition, POSTURE_POLICY.hipProxyDefinition, hipFlexionProxy(p.final.hip[side]), side), clinical: clinical(s, 'hip', side, p.final.hip[side]) }).concat(shown(s, at?.hip[side], at?.source)));
-      rows.push(row(s, angleRow('trunk_lean', 'midline', p.final.trunkLean, p.raw.trunkLean, p.automatic.trunkLean, POSTURE_POLICY.trunkLeanDefinition, '', null, null)).concat(shown(s, at?.trunkLean, '2d')));
+      rows.push(row(s, angleRow('trunk_lean', 'midline', p.final.trunkLean, p.raw.trunkLean, p.automatic.trunkLean, POSTURE_POLICY.trunkLeanDefinition, '', null, null)).concat(shown(s, at?.trunkLean, at?.view === 'oblique' ? '3d' : '2d')));
       // ADR-169: the near-side shank lean, only for samples filmed from a view that shows it.
       const view = at?.view;
       if (view === 'side' || view === 'oblique') {
         const { side, tibiaLean } = shankLean(s, m.sourceWidthPx, m.sourceHeightPx);
-        rows.push(row(s, { joint: 'shank_lean', side, angle: null, proxy: null, final: tibiaLean, raw: tibiaLean, auto: tibiaLean, rawValue: null, angleDefinition: view === 'oblique' ? `${LATERAL_POLICY.tibiaLeanDefinition};view=oblique;reference_only` : LATERAL_POLICY.tibiaLeanDefinition, proxyDefinition: '', qc: side, value: tibiaLean.value, unit: 'deg' }).concat(shown(s, at?.shankLean?.deg, '2d')));
+        rows.push(row(s, { joint: 'shank_lean', side, angle: null, proxy: null, final: tibiaLean, raw: tibiaLean, auto: tibiaLean, rawValue: null, angleDefinition: view === 'oblique' ? `${LATERAL_POLICY.tibiaLeanDefinition};view=oblique` : LATERAL_POLICY.tibiaLeanDefinition, proxyDefinition: '', qc: side, value: tibiaLean.value, unit: 'deg' }).concat(shown(s, at?.shankLean?.deg, '2d')));
       }
       for (const side of ['left', 'right'] as const) {
         const r = p.final.kneeToe[side];

@@ -831,7 +831,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
         <div className="group"><h3 className="group-title">{liveAnglesTitle(sample?.liveAngles)}</h3>
         <LiveAnglesTable sample={sample} trunkHot={measuring && trunkLeanFlagged(cues)} side={side} notice={liveNotice} stalled={frameStalled}>
           <p>膝彎曲是大腿和小腿之間的彎曲，髖彎曲是上身和大腿之間的彎曲，站直約 0°。側面用畫面上的 2D 角度，看得出方向時，往後伸展是負值；正面和斜前方用團隊模型估計，顯示和開始前站好時比彎了多少。模型還沒載入，或「深蹲提示」關閉後的下一段，改用 3D 估計，站直時不一定是 0°。</p>
-          <p>上身前傾、小腿前傾是和畫面垂直線的夾角，0° = 直立，手機要擺正。上身前傾只在側面顯示；小腿前傾取靠近鏡頭的腳，斜拍僅供參考，正面不顯示。</p>
+          <p>上身前傾、小腿前傾是和畫面垂直線的夾角，0° = 直立，手機要擺正。上身前傾在側面量畫面，斜拍用 3D 估計；小腿前傾取靠近鏡頭的腳。兩個都不在正面顯示。</p>
           {(['left', 'right'] as const).filter(s => side === 'both' || side === s).map(s => <p key={s}>{s === 'left' ? '左' : '右'}膝 2D 內角（髖–膝–踝）{showAngle(sample?.[s])}，暫定屈曲 proxy {sample?.[s].valid ? `${flexionProxy(sample[s])!.toFixed(1)}°` : 'N/A'}，本段有效比例 {pct(s)}。</p>)}
         </LiveAnglesTable>
 {live && livePelvic?.side && <div className="measurements"><PelvicMetric point={livePelvic.point} state={pelvicWeights === 'error' ? 'error' : 'ready'} body={body} onBody={onBody} oblique={obliqueView.current} /></div>}</div></div></div>
@@ -898,7 +898,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
       <p>全身入鏡，站穩 {(READY_POLICY.holdMs / 1000).toFixed(1)} 秒後自動量測。找不到人時，請看畫面上的提示。一段結束後，重新站好就會開始下一段。</p>
       <p>錄影從開啟到關閉鏡頭。按「停止」後，在原片旁按「設為前測」或「設為後測」。同一分頁也可直接選「本頁錄影」。比較限 {MAX_DURATION_SECONDS / 60} 分鐘、500 MB 以內的原片。</p>
       <p>影像只在本機處理，不會上傳。分頁暫存最近 {MAX_KEPT_SEGMENTS} 段量測與 {MAX_RECORDINGS} 次錄影。每次最多錄 {MAX_RECORDING_MS / 60000} 分鐘，超過約 {RECORDING_BUDGET_BYTES / 1024 / 1024} MB 會先釋放舊錄影。請在關閉或重整前下載。</p>
-      <p>膝、髖彎曲在側面顯示 2D 角度，正面和斜前方顯示模型估計，和上傳影片、前後測比較用同一種算法。上身前傾只在側面顯示，小腿前傾在側面和斜角顯示，斜角僅供參考。目標每秒 {LIVE_SAMPLING_HZ} 次。側面可辨別方向時，過伸顯示負值。模型估計以開始前站好的姿勢為 0°，所以要先站直。關閉「深蹲提示」時改用 3D 估計，站直時不一定是 0°。左右依個案身體，鏡像只改變畫面。N/A 代表無有效量測，曲線斷開。</p>
+      <p>膝、髖彎曲在側面顯示 2D 角度，正面和斜前方顯示模型估計，和上傳影片、前後測比較用同一種算法。上身前傾、小腿前傾在側面和斜角顯示。目標每秒 {LIVE_SAMPLING_HZ} 次。側面可辨別方向時，過伸顯示負值。模型估計以開始前站好的姿勢為 0°，所以要先站直。關閉「深蹲提示」時改用 3D 估計，站直時不一定是 0°。左右依個案身體，鏡像只改變畫面。N/A 代表無有效量測，曲線斷開。</p>
       <p>量測時超過 {STALL_THRESHOLD_MS / 1000} 秒沒有新影格，暫停顯示角度和標線。影格接回後，各膝分別判定。停止後可展開「查看卡住的時間」核對接回的首筆取樣。</p>
       <p>開啟「顯示標線」後，量測時會以紫色標出團隊模型估計的 C7、ASIS、PSIS 和骨盆線；正面或斜前方拍時看不到背後，只標兩側 ASIS。追蹤中斷時暫停顯示。骨盆前傾變化在側面和斜角估計，斜角僅供參考。</p>
       <p>開鏡前勾選「錄下整段影片」，在「更多設定」開啟「顯示標線」和「同時錄含骨架影片」。停止後按「看含骨架」或「下載含骨架」。錄影保留鏡頭原方向，前後測使用無標線的原片。</p>

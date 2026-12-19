@@ -26,7 +26,6 @@ import { CueLines } from '../visualization/CueLines';
 import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame, pelvisViewForClip } from '../visualization/PelvisOverlay';
 import { StatusPill, uploadPill, type Pill } from '../visualization/StatusPill';
 import { trunkLeanFlagged } from '../motion/frontalCues';
-import { OBLIQUE_NOTE } from '../app/PelvicTilt';
 import { frontalTimeline, wholeClipView } from '../motion/frontalTimeline';
 import { sampleWithFootHold } from '../motion/footHold';
 import { angleModelVariant, loadAngleStudent, pelvisModelVariant, usePelvisStudent } from '../app/studentAsset';
@@ -568,8 +567,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
           </p>}
           {report && <dl className="pair-other-readings small" aria-label={label[role]+'這一格的其他角度'}>
             <div><dt>{side === 'left' ? '左' : '右'}{joints.hip}{source && SOURCE_SUFFIX[source]}</dt><dd>{reading(other?.hip[side])}</dd></div>
-            {view === 'side' && <div className={showLines && !playing && posture?.view === 'side' && trunkLeanFlagged(posture.cues) ? 'warn' : undefined}><dt>{joints.trunkLean}</dt><dd>{reading(other?.trunkLean)}</dd></div>}
-            {(view === 'side' || view === 'oblique') && <div className={view === 'oblique' ? 'caution' : undefined}><dt>小腿前傾{other?.shank && `（${other.shank.side === 'left' ? '左' : '右'}腳${view === 'oblique' ? `，${OBLIQUE_NOTE}` : ''}）`}</dt><dd>{reading(other?.shank?.deg)}</dd></div>}
+            {(view === 'side' || view === 'oblique') && <div className={showLines && !playing && posture?.view === 'side' && trunkLeanFlagged(posture.cues) ? 'warn' : undefined}><dt>{joints.trunkLean}{view === 'oblique' && SOURCE_SUFFIX['3d']}</dt><dd>{reading(other?.trunkLean)}</dd></div>}
+            {(view === 'side' || view === 'oblique') && <div><dt>小腿前傾{other?.shank && `（${other.shank.side === 'left' ? '左' : '右'}腳）`}</dt><dd>{reading(other?.shank?.deg)}</dd></div>}
           </dl>}
           <div className="pair-sources">
             <label>本頁錄影<select aria-label={label[role]+'本頁錄影'} value={clip?.recordingId ?? ''}
@@ -647,8 +646,8 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         <div><dt>膝蓋活動範圍（中位數）</dt><dd>{changeText(set.medianRomChangeDeg)}</dd></div></dl>
       {bottom.length > 0 && <table className="pair-bottom"><caption>蹲到底時的其他角度（整組中位數）</caption>
         <thead><tr>{['角度','前測','後測','後測 − 前測'].map(h => <th key={h} scope="col">{h}</th>)}</tr></thead>
-        <tbody>{bottom.map(r => <tr key={r.key}><th scope="row">{r.key === 'hip' ? `${side === 'left' ? '左' : '右'}${joints.hip}${source ? SOURCE_SUFFIX[source] : ''}` : r.key === 'trunkLean' ? joints.trunkLean : '小腿前傾'}
-          {(r.legs || (r.key === 'shank' && viewOf('before') === 'oblique')) && <span className="metric-note">{[r.legs, r.key === 'shank' && viewOf('before') === 'oblique' && OBLIQUE_NOTE].filter(Boolean).join('，')}</span>}</th>
+        <tbody>{bottom.map(r => <tr key={r.key}><th scope="row">{r.key === 'hip' ? `${side === 'left' ? '左' : '右'}${joints.hip}${source ? SOURCE_SUFFIX[source] : ''}` : r.key === 'trunkLean' ? `${joints.trunkLean}${viewOf('before') === 'oblique' ? SOURCE_SUFFIX['3d'] : ''}` : '小腿前傾'}
+          {r.legs && <span className="metric-note">{r.legs}</span>}</th>
           <td>{tenths(r.before)}</td><td>{tenths(r.after)}</td><td>{tenths(r.change === null ? null : tenth(r.after!) - tenth(r.before!), true)}</td></tr>)}</tbody></table>}
       {set.before.repetitions.length !== set.after.repetitions.length &&
         <p className="small">前後測次數不同。整組各取中位數。</p>}

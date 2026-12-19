@@ -43,7 +43,7 @@ export function lyingDown(landmarks: readonly Landmark[], width: number, height:
 }
 
 /** Lying, or in a plank: shoulder to ankle runs more across than up as well. A deep forward lean on the feet is not lying down. */
-function offFeet(landmarks: readonly Landmark[], width: number, height: number): boolean {
+export function offFeet(landmarks: readonly Landmark[], width: number, height: number): boolean {
   const [ls, rs, la, ra] = [11, 12, 27, 28].map(i => landmarks[i]!) as [Landmark, Landmark, Landmark, Landmark];
   return lyingDown(landmarks, width, height) && Math.abs(la.x + ra.x - ls.x - rs.x) * width > Math.abs(la.y + ra.y - ls.y - rs.y) * height;
 }

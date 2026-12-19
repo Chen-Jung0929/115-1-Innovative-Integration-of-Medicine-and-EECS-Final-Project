@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { trunkLeanFrom } from './shownAngles';
 import { sideViewPose } from '../test/fixtures';
 import { angleModel, blendedPose, facingPose, squatClip } from '../test/squatClip';
 import type { ViewKind } from '../biomechanics/lateral';
@@ -31,7 +32,8 @@ describe('live angles (ADR-169)', () => {
     expect(Math.abs(last.liveAngles!.knee.left! - DEEP)).toBeLessThan(8);
     expect(Math.abs(last.liveAngles!.knee.right! - DEEP)).toBeLessThan(8);
     expect(Math.abs(last.liveAngles!.hip.left! - 0.6 * DEEP)).toBeLessThan(10); // trunk upright, thigh takes 60 %
-    expect(last.liveAngles!.trunkLean).toBeNull(); // the picture cannot show the lean from here
+    const trunk = last.liveAngles!.trunkLean; // upright; not read from the front
+    if (view === 'frontal') expect(trunk).toBeNull(); else expect(trunk).toBeCloseTo(0, 0);
   });
 
   it('side view keeps the 2D value', () => {
@@ -41,7 +43,7 @@ describe('live angles (ADR-169)', () => {
     }
   });
 
-  it('leans: both from the side, shank only (reference) obliquely, none from the front', () => {
+  it('leans: both from the side and obliquely, none from the front; without 3D points an oblique trunk has none', () => {
     const analyzer = createLiveAnalyzer(1000, 1000, fullFrameSelection(1000, 1000)), knee = createLiveAngles(1000, 1000);
     let last!: NonNullable<ReturnType<typeof analyzer.step>>;
     for (let i = 0; i < 5; i++) last = analyzer.step([sideViewPose({ kneeFlexDeg: 40, hipFlexDeg: 60, trunkLeanDeg: 30 })], i * 100)!;
@@ -50,6 +52,11 @@ describe('live angles (ADR-169)', () => {
     expect(side.trunkLean).toBeCloseTo(30, 0); expect(side.hip.left).toBeCloseTo(60, 0); expect(side.knee.left).toBeCloseTo(40, 0);
     expect(side.shankLean!.deg).toBeCloseTo(10, 0); // 60° hip − 30° trunk − 40° knee: knee 10° behind or ahead of the ankle
     expect(knee.read(last, 500, 'oblique')).toMatchObject({ trunkLean: null, shankLean: { side: 'left' } });
+    // Leaning 40° towards a point half-way to the camera: the picture shows less, the 3D points show 40° (ADR-179).
+    const lean = 40 * Math.PI / 180, reach = Math.sin(lean) * Math.SQRT1_2, world = (i: number): [number, number, number] => i === 11 || i === 12 ? [(i === 11 ? .1 : -.1) + reach, -Math.cos(lean), reach] : [i % 2 ? .1 : -.1, 0, 0];
+    const deep = { ...last, landmarks: last.landmarks.map((p, i) => ({ ...p, world: world(i) })) };
+    expect(knee.read(deep, 520, 'oblique').trunkLean).toBeCloseTo(40, 6);
+    expect(trunkLeanFrom('side', deep)).toBeCloseTo(30, 0); expect(trunkLeanFrom('frontal', deep)).toBeNull(); expect(trunkLeanFrom(null, deep)).toBeNull();
     expect(knee.read(last, 600, 'frontal')).toMatchObject({ trunkLean: null, shankLean: null });
     expect(knee.read({ ...last, tracking: { ...last.tracking, accepted: false } }, 700, 'oblique').shankLean).toBeNull();
   });
@@ -127,7 +134,7 @@ describe('live angles (ADR-169)', () => {
     expect(Number(side.shank.at(-1)!.shown_deg)).toBeCloseTo(side.shown!.deg, 6);
     expect(side.shank.at(-1)).toMatchObject({ side: 'left', metric_unit: 'deg', shown_source: '2d', shown_view: 'side' });
     expect(side.shank.at(-1)!.angle_definition_version).not.toContain('reference_only');
-    expect(oblique.shank.at(-1)!.angle_definition_version).toContain('view=oblique;reference_only');
+    expect(oblique.shank.at(-1)!.angle_definition_version).toMatch(/view=oblique$/);
     expect(make('frontal').shank).toEqual([]);
   });
 

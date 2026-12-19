@@ -20,7 +20,7 @@ describe('the other angles of a before/after pair (ADR-176)', () => {
   it('compares a lean only between clips filmed from the same direction', () => {
     const keys = (a: 'side' | 'oblique' | 'frontal' | null, b: typeof a) => bottomRows(clip([[1000, at(80, 30, 20)]], [1000], a), clip([[1000, at(80, 30, 20)]], [1000], b), 'left').map(r => r.key);
     expect(keys('side', 'side')).toEqual(['hip', 'trunkLean', 'shank']);
-    expect(keys('oblique', 'oblique')).toEqual(['hip', 'shank']);
+    expect(keys('oblique', 'oblique')).toEqual(['hip', 'trunkLean', 'shank']);
     for (const [a, b] of [['side', 'oblique'], ['frontal', 'frontal'], [null, null]] as const) expect(keys(a, b)).toEqual(['hip']);
   });
   it('names the leg that was read at the lowest point, and never mixes two legs', () => {

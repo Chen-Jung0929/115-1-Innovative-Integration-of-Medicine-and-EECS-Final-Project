@@ -2,6 +2,8 @@ import { useMemo } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ReferenceLine } from 'recharts';
 import type { LiveFrameGap, Sample } from '../domain/analysis';
 import { sessionFlexion, type SessionPoses } from '../motion/world3d';
+import type { ViewKind } from '../biomechanics/lateral';
+import { trunkLeanFrom } from '../motion/shownAngles';
 import { clinicalFlexion } from '../biomechanics/clinicalFlexion';
 import type { PelvicPoint } from '../motion/pelvicTilt';
 import type { ModelFlexion } from '../motion/modelAngles';
@@ -27,7 +29,7 @@ export const CHART_METRICS: Record<ChartMetric, { label: string; aria: string; a
 /** Source frame size for the signed flexion (aspect-corrected pixels). */
 export interface SourceSize { width: number; height: number }
 /** Flexion shown to people (ADR-100 clinical signed, standing ≈ 0°); stored data stays the inner angle. */
-function values(s: Sample, metric: ChartMetric, poses: SessionPoses | null | undefined, size: SourceSize, pelvic?: ReadonlyMap<number, PelvicPoint> | null, model?: ModelFlexion | null): { left: number | null; right: number | null; value: number | null } {
+function values(s: Sample, metric: ChartMetric, poses: SessionPoses | null | undefined, size: SourceSize, pelvic?: ReadonlyMap<number, PelvicPoint> | null, model?: ModelFlexion | null, view?: ViewKind | null): { left: number | null; right: number | null; value: number | null } {
   const p = s.posture?.final;
   if (metric === 'kneeModel' || metric === 'hipModel') {
     // Same values and gate as the big number on the cards (ADR-114): no model value or an invalid 2D joint → gap.
@@ -43,14 +45,14 @@ function values(s: Sample, metric: ChartMetric, poses: SessionPoses | null | und
   if (metric === 'hip3d') return { left: p?.hip.left.valid ? sessionFlexion(poses, s, 'hip', 'left') : null, right: p?.hip.right.valid ? sessionFlexion(poses, s, 'hip', 'right') : null, value: null };
   if (metric === 'hip') return { left: flex('hip', 'left'), right: flex('hip', 'right'), value: null };
   if (metric === 'pelvicTilt') return { left: null, right: null, value: pelvic?.get(s.sampleIndex)?.changeDeg ?? null };
-  if (metric === 'trunkLean') return { left: null, right: null, value: p?.trunkLean.rawAngleDeg ?? null };
+  if (metric === 'trunkLean') return { left: null, right: null, value: trunkLeanFrom(view ?? 'side', s) };
   return { left: p?.kneeToe.left.value ?? null, right: p?.kneeToe.right.value ?? null, value: null };
 }
-export function AngleChart({ samples, side, timeMs, metric = 'knee', poses, size, pelvic, model, gaps, caution = false }: { samples: Sample[]; side: 'left' | 'right' | 'both'; timeMs: number | null; metric?: ChartMetric; poses?: SessionPoses | null; size: SourceSize; pelvic?: ReadonlyMap<number, PelvicPoint> | null; model?: ModelFlexion | null; gaps?: readonly LiveFrameGap[] | undefined; /** Reference only (oblique view): orange curve. */ caution?: boolean }) {
+export function AngleChart({ samples, side, timeMs, metric = 'knee', poses, size, pelvic, model, gaps, view, caution = false }: { samples: Sample[]; side: 'left' | 'right' | 'both'; timeMs: number | null; metric?: ChartMetric; poses?: SessionPoses | null; size: SourceSize; pelvic?: ReadonlyMap<number, PelvicPoint> | null; model?: ModelFlexion | null; gaps?: readonly LiveFrameGap[] | undefined; /** The clip's camera view: trunk lean comes from 3D obliquely. */ view?: ViewKind | null; /** Reference only (oblique view): orange curve. */ caution?: boolean }) {
   const spec = CHART_METRICS[metric];
   // Recomputed only when the data changes, not on every playback time update.
   const data = useMemo(() => {
-    const points = samples.map(s => ({ seconds: s.sourceTimeMs / 1000, ...values(s, metric, poses, size, pelvic, model) }));
+    const points = samples.map(s => ({ seconds: s.sourceTimeMs / 1000, ...values(s, metric, poses, size, pelvic, model, view) }));
     if (!gaps?.length) return points;
     const breaks = new Set(gaps.map(g => g.afterSampleIndex));
     // A draw-only null breaks the path even if both surrounding measurements are valid.
@@ -59,7 +61,7 @@ export function AngleChart({ samples, side, timeMs, metric = 'knee', poses, size
       if (!next || !breaks.has(samples[i]!.sampleIndex)) return [point];
       return [point, { seconds: (point.seconds + next.seconds) / 2, left: null, right: null, value: null }];
     });
-  }, [samples, metric, poses, size.width, size.height, pelvic, model, gaps]);
+  }, [samples, metric, poses, size.width, size.height, pelvic, model, gaps, view]);
   const name = metric === 'hip' || metric === 'hip3d' || metric === 'hipModel' ? '髖' : '膝';
   return <div className="chart" role="img" aria-label={spec.aria}>
     <ResponsiveContainer width="100%" height={300}><LineChart data={data} margin={{ top: 15, right: 25, bottom: 25, left: 10 }}>

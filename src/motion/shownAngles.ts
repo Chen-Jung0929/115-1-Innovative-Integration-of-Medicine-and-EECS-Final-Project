@@ -10,8 +10,23 @@ import { sessionFlexion, type SessionPoses } from './world3d';
 export type ShownAngles = Omit<LiveAngles, 'source'> & { source: FlexionSource };
 export const UPLOAD_ANGLES_VERSION = 'upload-angles-2d-side-model-or-3d-else-v1';
 
-/** Trunk lean is read from the side only; a turned body hides part of the lean (lab: front off by 23°, side-most camera 3°). */
-export const trunkLeanShown = (view: ViewKind | null | undefined): boolean => view === 'side';
+/** Not from the front: no posture question there needs it. */
+export const trunkLeanShown = (view: ViewKind | null | undefined): boolean => view === 'side' || view === 'oblique';
+export const TRUNK_LEAN_3D_DEFINITION = 'trunk-lean-world-vertical-v1';
+/**
+ * Forward lean of the trunk. Side: on the picture. Oblique (ADR-179): a turned body hides part of the lean on the picture (at
+ * the bottom of a squat 12° too little at 32–41° from the front), so it comes from the 3D estimate, against the camera's vertical.
+ * Lab, 9 people, Full: mean error 4.0–4.5° obliquely, next to 2.6° for the picture from the side.
+ */
+export function trunkLeanFrom(view: ViewKind | null | undefined, s: Sample | undefined): number | null {
+  const flat = s?.posture?.final.trunkLean;
+  if (!s || !flat?.valid || !trunkLeanShown(view)) return null;
+  if (view === 'side') return flat.rawAngleDeg;
+  const [ls, rs, lh, rh] = [11, 12, 23, 24].map(i => s.landmarks[i]?.world);
+  if (![ls, rs, lh, rh].every(p => p?.every(Number.isFinite))) return null;
+  const [x, y, z] = [0, 1, 2].map(i => ls![i]! + rs![i]! - lh![i]! - rh![i]!) as [number, number, number];
+  return Math.hypot(x, y, z) > 0 ? Math.atan2(Math.hypot(x, z), -y) * 180 / Math.PI : null;
+}
 
 /** The numbers on the upload page's cards, per sample (ADR-170). `squat`: the sample belongs to a squat, so its hip, trunk and shank cards are on the page; `bend`: its knee uses the model (also a recording review that only shows the knee). Asked per sample: a clip can hold several exercises, and the file must not depend on where playback is paused. */
 export function uploadShownAngles(samples: readonly Sample[], width: number, height: number,
@@ -28,7 +43,7 @@ export function uploadShownAngles(samples: readonly Sample[], width: number, hei
     return [s.sampleIndex, { view, source,
       knee: { left: of('knee', 'left'), right: of('knee', 'right') },
       hip: isSquat ? { left: of('hip', 'left'), right: of('hip', 'right') } : { left: null, right: null },
-      trunkLean: isSquat && trunkLeanShown(view) && posture?.trunkLean.valid ? posture.trunkLean.rawAngleDeg : null,
+      trunkLean: isSquat ? trunkLeanFrom(view, s) : null,
       shankLean: shank?.tibiaLean.valid ? { deg: shank.tibiaLean.value, side: shank.side } : null }] as const;
   }));
 }

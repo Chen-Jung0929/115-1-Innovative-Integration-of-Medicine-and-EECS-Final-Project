@@ -1,12 +1,12 @@
 import type { Session } from '../domain/analysis';
 import type { AnatomicalSide } from '../domain/measurement';
 import { shankLean } from '../motion/frontalTimeline';
-import { trunkLeanShown } from '../motion/shownAngles';
+import { trunkLeanFrom } from '../motion/shownAngles';
 import type { ComparisonInput } from './session';
 
 /**
- * ADR-176: the angles besides the compared knee, as on the other pages: hip bend in the source both clips share, trunk lean from
- * the side, shank lean from the side or obliquely (reference only). They do not enter the curve, the statistics or the exports.
+ * ADR-176: the angles besides the compared knee, as on the other pages: hip bend in the source both clips share, trunk and
+ * shank lean from the side or obliquely. They do not enter the curve, the statistics or the exports.
  */
 export interface OtherAngles { hip: Record<AnatomicalSide, number | null>; trunkLean: number | null; shank: { deg: number; side: AnatomicalSide } | null }
 
@@ -17,7 +17,7 @@ export function otherAngles(data: ComparisonInput, session: Session): Map<number
     const s = samples.get(f.sourceTimeMs), shank = s && (data.view === 'side' || data.view === 'oblique') ? shankLean(s, w, h) : null;
     return [f.sourceTimeMs, {
       hip: { left: f.angles['hip.left']?.valueDeg ?? null, right: f.angles['hip.right']?.valueDeg ?? null },
-      trunkLean: trunkLeanShown(data.view) ? f.angles['trunkLean.midline']?.valueDeg ?? null : null,
+      trunkLean: data.view === 'side' ? f.angles['trunkLean.midline']?.valueDeg ?? null : trunkLeanFrom(data.view, s),
       shank: shank?.tibiaLean.valid ? { deg: shank.tibiaLean.value, side: shank.side } : null,
     }];
   }));
@@ -42,7 +42,7 @@ export function bottomRows(before: Clip, after: Clip, side: AnatomicalSide): Bot
     return { key, before: a, after: b, change: a === null || b === null ? null : b - a };
   };
   const rows = [row('hip', a => a.hip[side])], same = before.view === after.view ? before.view : null;
-  if (same === 'side') rows.push(row('trunkLean', a => a.trunkLean));
+  if (same === 'side' || same === 'oblique') rows.push(row('trunkLean', a => a.trunkLean));
   if (same === 'side' || same === 'oblique') {
     // The nearer foot is chosen per frame and may swap: keep one leg per clip, the one read most often at the lowest points.
     const leg = (clip: Clip): AnatomicalSide | null => {

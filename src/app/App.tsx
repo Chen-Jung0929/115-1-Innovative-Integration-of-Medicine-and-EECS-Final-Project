@@ -29,7 +29,7 @@ import { Metric } from './Metric';
 import { OBLIQUE_NOTE, PelvicMetric, usePelvicWeights } from './PelvicTilt';
 import { clampBody, pelvisAtTime, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { obliqueLines } from '../motion/liveLines';
-import { BodyReferenceOverlay, lyingDown, referenceView } from '../visualization/BodyReferenceOverlay';
+import { BodyReferenceOverlay, offFeet, referenceView } from '../visualization/BodyReferenceOverlay';
 import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame, pelvisViewForClip } from '../visualization/PelvisOverlay';
 import { angleModelVariant, loadAngleStudent, pelvisModelVariant, usePelvisStudent, type AngleModelVariant } from './studentAsset';
 import type { AngleStudentModel } from '../biomechanics/angleStudent';
@@ -45,7 +45,7 @@ import { frontalTimeline, kneeToeView, occludedSide, sagittalView, shankLean, wh
 import { defaultChartMetric, flexionSource } from '../motion/primaryAngle';
 import { cardAlt, cardValue, signedDeg, SOURCE_SUFFIX, ViewSourceNote, sourceNote } from './flexionDisplay';
 import { flexion3D } from '../biomechanics/lift3d';
-import { trunkLeanShown, uploadShownAngles } from '../motion/shownAngles';
+import { trunkLeanFrom, trunkLeanShown, uploadShownAngles } from '../motion/shownAngles';
 import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
 import { GuideOverlay, heldGuides } from '../visualization/GuideOverlay';
@@ -527,7 +527,7 @@ export function App() {
         </VideoReview>
         {showReferenceLines && useSquatOverlay
           ? <LineLegend names={lineNames} onNames={setLineNames} view={frontalFrame?.view} guides={moreGuides && (frontalFrame?.view === 'side' || !frontalFrame?.approximate)} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />
-          : showReferenceLines && <LineLegend names={lineNames} onNames={setLineNames} view={drawn && referenceView(drawn.landmarks, sourceWidth, sourceHeight, oblique && 'oblique')} checks={false} standing={!!oblique && !!drawn && !lyingDown(drawn.landmarks, sourceWidth, sourceHeight)} pelvis={pelvisDrawing?.kind} />}
+          : showReferenceLines && <LineLegend names={lineNames} onNames={setLineNames} view={drawn && referenceView(drawn.landmarks, sourceWidth, sourceHeight, oblique && 'oblique')} checks={false} standing={!!oblique && !!drawn && !offFeet(drawn.landmarks, sourceWidth, sourceHeight)} pelvis={pelvisDrawing?.kind} />}
         {pelvisDrawing?.source === 'enhancer' && <p className="small muted">目前使用備用的骨盆估計。</p>}
         {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">找不到站穩的畫面，基準線用最接近站直的幾格。</p>}
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>
@@ -563,13 +563,12 @@ export function App() {
             <p>暫定髖屈曲 proxy {angle?.valid ? `${hipFlexionProxy(angle)!.toFixed(1)}°` : 'N/A'}。{qcStatus(angle, !!sample)}</p>
             <p>模型估計（和站直比）{m === null ? 'N/A' : signedDeg(m)}，3D 估計 {w === null ? 'N/A' : `${w.toFixed(1)}°`}。</p></Metric>;
         })}
-        {(clipView === 'side' || !clipView) && <Metric name="上身前傾" warn={showSquatLines && frontalFrame?.view === 'side' && trunkLeanFlagged(frontalFrame.cues)} value={trunkLeanShown(clipView) && sample?.posture?.final.trunkLean.valid ? showDegrees(sample.posture.final.trunkLean.rawAngleDeg) : 'N/A'} note={!trunkLeanShown(clipView) ? clipView ? '只在側面拍攝時顯示' : '看不出拍攝方向，不顯示' : sample?.posture?.final.trunkLean.valid ? '0° = 上身直立' : plainReason(sample?.posture?.final.trunkLean, !!sample, trackNotice)}>
-          <p>兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。從正面或斜前方拍時，畫面上看到的前傾比實際小，所以不顯示。</p><p>{qcStatus(sample?.posture?.final.trunkLean, !!sample)}</p></Metric>}
-        {session && clipView !== 'frontal' && <Metric name="小腿前傾" caution={frameOblique && !!shank?.tibiaLean.valid}
-          value={shank?.tibiaLean.valid ? showDegrees(shank.tibiaLean.value) : 'N/A'}
-          note={shank?.tibiaLean.valid ? frameOblique ? `${OBLIQUE_NOTE}（${sideName(shank.side)}腳）` : `靠鏡頭側：${sideName(shank.side)}腳；0° = 小腿垂直` : !sample || shank ? '這一格看不清楚腳的方向' : '只在側面和斜角拍攝時顯示'}>
+        {clipView !== 'frontal' && <Metric name={`上身前傾${clipView === 'oblique' ? SOURCE_SUFFIX['3d'] : ''}`} warn={showSquatLines && frontalFrame?.view === 'side' && trunkLeanFlagged(frontalFrame.cues)} value={showDegrees(trunkLeanFrom(clipView, sample))} note={!trunkLeanShown(clipView) ? '看不出拍攝方向，不顯示' : trunkLeanFrom(clipView, sample) !== null ? '0° = 上身直立' : plainReason(sample?.posture?.final.trunkLean, !!sample, trackNotice)}>
+          <p>兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。斜前方拍時，畫面上看到的前傾比實際小，所以改用 3D 估計；和動作捕捉比對（9 人深蹲），平均誤差約 4–5°，側面約 3°。正面不顯示。</p><p>{qcStatus(sample?.posture?.final.trunkLean, !!sample)}</p></Metric>}
+        {session && clipView !== 'frontal' && <Metric name="小腿前傾" value={shank?.tibiaLean.valid ? showDegrees(shank.tibiaLean.value) : 'N/A'}
+          note={shank?.tibiaLean.valid ? `靠鏡頭側：${sideName(shank.side)}腳；0° = 小腿垂直` : !sample || shank ? '這一格看不清楚腳的方向' : '只在側面和斜角拍攝時顯示'}>
           <p>取靠近鏡頭的腳，在畫面上量腳踝到膝蓋的連線與垂直線的角度。膝蓋往腳尖方向為正；相機需擺正。這是 2D 姿勢估計，不是踝關節背屈角度。前後測比較列出同一個角度。</p>
-          <p>斜拍時畫面上的角度不等於真正的小腿角度：和動作捕捉比對（9 人深蹲），約 40–55° 的鏡頭平均誤差約 4–5°，越接近正面誤差越大。</p>
+          <p>斜拍時畫面上的角度不等於真正的小腿角度：和動作捕捉比對（9 人深蹲），斜前方的鏡頭平均誤差約 4–6°，和側面的 5° 相近；接近正面時約 13°，所以正面不顯示。</p>
         </Metric>}
         {frameSide && <PelvicMetric point={pelvic?.get(sample!.sampleIndex)} state={pelvicWeights === 'error' ? 'error' : pelvic ? 'ready' : 'loading'} body={body} onBody={setBody} oblique={frameOblique} />}
         {/* As on the live page, a number that does not suit the camera angle is left out (ADR-169). */}
@@ -585,7 +584,7 @@ export function App() {
     {workspace?.hint}
     <section className="card" aria-labelledby="chart-title" hidden={!session}><div className="card-head"><h2 id="chart-title">角度曲線與匯出</h2>
       {session && <label className="compact">曲線指標<select aria-label="曲線指標" value={chartShown} onChange={e=>setChartMetric(e.target.value as ChartMetric)}>{(squatChecks ? (Object.keys(CHART_METRICS) as ChartMetric[]).filter(k => k !== 'kneeLive' && chartOffered(k)) : modelForClip ? [...KNEE_CHART_METRICS, 'kneeModel' as const] : KNEE_CHART_METRICS).map(k=><option key={k} value={k}>{CHART_METRICS[k].label}</option>)}</select></label>}</div>
-      {session ? <><AngleChart samples={session.samples} side={side} timeMs={timeMs} metric={chartShown} poses={poses3d} size={{ width: session.metadata.sourceWidthPx, height: session.metadata.sourceHeightPx }} pelvic={pelvic} model={modelFlexMap} caution={chartShown==='pelvicTilt'&&obliqueIndex.size>0} />{chartShown==='pelvicTilt'&&obliqueIndex.size>0&&<p className="caution-note">{OBLIQUE_NOTE}</p>}{MODEL_CHART_METRICS.includes(chartShown)&&<p className="muted small">模型估計，和站直比彎了多少。</p>}{chartShown.endsWith('3d')&&!session.samples.some(s=>s.landmarks.some(p=>p.world))&&<p>這次分析沒有 3D 骨架點，請重新分析。</p>}{chartShown!=='knee'&&chartShown!=='knee3d'&&chartShown!=='kneeModel'&&!session.samples.some(s=>s.posture)&&<p>此分析版本沒有姿勢指標，請重新分析。</p>}
+      {session ? <><AngleChart samples={session.samples} side={side} timeMs={timeMs} metric={chartShown} poses={poses3d} size={{ width: session.metadata.sourceWidthPx, height: session.metadata.sourceHeightPx }} pelvic={pelvic} model={modelFlexMap} view={clipView} caution={chartShown==='pelvicTilt'&&obliqueIndex.size>0} />{chartShown==='pelvicTilt'&&obliqueIndex.size>0&&<p className="caution-note">{OBLIQUE_NOTE}</p>}{MODEL_CHART_METRICS.includes(chartShown)&&<p className="muted small">模型估計，和站直比彎了多少。</p>}{chartShown.endsWith('3d')&&!session.samples.some(s=>s.landmarks.some(p=>p.world))&&<p>這次分析沒有 3D 骨架點，請重新分析。</p>}{chartShown!=='knee'&&chartShown!=='knee3d'&&chartShown!=='kneeModel'&&!session.samples.some(s=>s.posture)&&<p>此分析版本沒有姿勢指標，請重新分析。</p>}
         <p className="muted small">已分析 {session.samples.length} 格（每秒約 {hz} 格）· 看不清楚的地方曲線會斷開</p>
         <div className="actions">
         <button className="secondary" onClick={() => downloadFile(`knee-${session.metadata.sessionId}.csv`, toCsv(session, { pelvic, body, oblique: obliqueIndex, shown: uploadShownAngles(session.samples, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx, { view: clipView, poses: poses3d, model: modelFlexMap, squat: s => !markerReview && squatAt(s.sourceTimeMs), bend: s => squatAt(s.sourceTimeMs) }) }), 'text/csv;charset=utf-8')}>下載 CSV</button>
@@ -603,7 +602,7 @@ export function App() {
       {squatChecks && <>
         <h3>深蹲姿勢與角度</h3>
         <p>請先站穩約 1 秒。畫面上白色是身體，藍色是參考線，紫色是估計位置，紅色是要注意的地方。正面的藍色基準線是站姿中線，側面的通過近側腳踝。淡色虛線代表基準已移動，請重新站穩。開啟「斜角也判斷」時，斜角的姿勢提示僅供參考。</p>
-        <p>側面以畫面 2D 為主。其他方向優先用團隊模型估計，顯示和站直比彎了多少，和即時鏡頭、前後測比較用同一種算法。無法建立站姿基準時改用 3D 估計，站直時不一定是 0°。上身前傾只在側面顯示，小腿前傾在側面和斜角顯示，斜角僅供參考。</p>
+        <p>側面以畫面 2D 為主。其他方向優先用團隊模型估計，顯示和站直比彎了多少，和即時鏡頭、前後測比較用同一種算法。無法建立站姿基準時改用 3D 估計，站直時不一定是 0°。上身前傾、小腿前傾在側面和斜角顯示，斜角的上身前傾用 3D 估計。骨盆前傾變化在斜角僅供參考。</p>
         <p>團隊依 Full 或 Heavy 選用對應的角度模型。模型以實驗室 9 人的深蹲資料驗證，日常手機拍攝仍待確認。不同來源的角度不宜直接相減。提示依據 2D，門檻仍待治療師確認。</p>
       </>}
       <h3>3D 骨架與匯出</h3>

@@ -5,6 +5,7 @@ import { createCausalLifter, flexion3D, type Vec3 } from '../biomechanics/lift3d
 import type { ViewKind } from '../biomechanics/lateral';
 import { predictAngles, type AngleStudentModel } from '../biomechanics/angleStudent';
 import { shankLean } from './frontalTimeline';
+import { trunkLeanFrom } from './shownAngles';
 import { fromStanding, standingBase, type FlexKey } from './modelAngles';
 
 /**
@@ -70,7 +71,7 @@ export function createLiveAngles(width: number, height: number, angleModel: () =
       return {
         view: shown, source,
         knee: { left: of('knee', 'left'), right: of('knee', 'right') }, hip: { left: of('hip', 'left'), right: of('hip', 'right') },
-        trunkLean: shown === 'side' && posture?.trunkLean.valid ? posture.trunkLean.rawAngleDeg : null,
+        trunkLean: trunkLeanFrom(shown, sample),
         shankLean: shank?.tibiaLean.valid ? { deg: shank.tibiaLean.value, side: shank.side } : null,
       };
     },
