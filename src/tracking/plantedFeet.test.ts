@@ -233,9 +233,13 @@ describe('walking is not a person change (walking-step-v1, ADR-184)', ()=>{
   expect(jumps).toBeGreaterThan(2);
  });
  it('accepts left/right labels swapped for one sample while the legs cross', ()=>{
-  const a=swing(person(0),0,-40),b=swing(person(0,{dx:30}),1,90);
+  const a=swing(person(0),1,-60),b=swing(swing(person(0,{dx:30}),0,-30),1,90); // foot 0 stands still
   const swapped=b.map((q,i)=>i>=25&&i<=32?b[i%2?i+1:i-1]!:q);
-  expect(walkingStep(b,a,100,W,H)).toBe(walkingStep(swapped,a,100,W,H));
+  // The shoulders turn by 0.08 torso length, so the nearly-identical-body rule does not apply; only a foot that stayed can.
+  const turn=(p:Landmark[])=>p.map((q,i)=>i===11||i===12?{...q,x:q.x+(i===11?.08:-.08)*166/W}:q);
+  expect(walkingStep(turn(swapped),a,100,W,H)).toBe(true);
+  const noFoot=turn(swapped);for(const i of [27,28,29,30])noFoot[i]={...noFoot[i]!,x:noFoot[i]!.x+.2};
+  expect(walkingStep(noFoot,a,100,W,H)).toBe(false);
  });
  it('a cut to another build, a whole-body jump, or feet jumping under a torso at rest is not walking', ()=>{
   const a=person(0,{hipWidth:50});

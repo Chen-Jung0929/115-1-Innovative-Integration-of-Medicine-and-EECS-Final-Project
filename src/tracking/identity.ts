@@ -35,7 +35,7 @@ export const RESTART_POLICY={version:'restart-after-still-standing-v1',restartMs
  * real squat at 10 Hz moves the torso centre up to 0.36 torso length per step (99th percentile, dataset
  * squat videos), so a fast squat looked like a jump, then the short recovery window ran out and locked.
  * In controlled single-person mode one candidate whose torso centre moved ≤ 5 torso lengths per second
- * (0.5 per 10 Hz step) and never more than 0.6 torso length in one step, whose torso size changed ≤ 1.5×, within 300 ms, and whose feet did not teleport, is continuous.
+ * (0.5 per 10 Hz step) and never more than 0.6 torso length in one step, whose torso size changed ≤ 1.5×, within 300 ms, and whose feet did not teleport (or made a walking step, ADR-184), is continuous.
  */
 export const STEADY_RESTART_POLICY={version:'restart-after-steady-single-person-v1',steadyMs:1000,maxCenterTorsoPerSecond:5,maxStepCenterTorso:.6,maxNetSideShiftTorso:.75,maxStepScale:1.5,maxStepGapMs:300} as const;
 /** One smooth step of a single candidate (smooth-single-step-v1, ADR-099). */
