@@ -498,6 +498,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   }
 
   if (!visible) return null;
+  const angleOffer = anglesFor(roles.map(viewOf).find(v => v === 'side' || v === 'oblique'));
   return <>
     <section className="pair-workflow" aria-labelledby="pair-title">
       <div className="card-head pair-heading">
@@ -532,7 +533,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         {playbackError && <p role="status">影片暫時播不動，請用進度條或三個動作按鈕對照。</p>}
       </div>}
       {showLines && report && [...legends].map(([key,{view,kind,oldBaseline}],i)=><LineLegend key={key} view={view} checks={view !== null && view !== 'oblique'} standing={view === 'oblique'} oldBaseline={oldBaseline} pelvis={kind} names={lineNames} {...(i===0?{onNames:setLineNames}:{})}/>)}
-      {showLines && report && <AnglePicker offer={anglesFor(roles.map(viewOf).find(v => v === 'side' || v === 'oblique'))}/>}
+      {showLines && report && <AnglePicker offer={angleOffer}/>}
       <div className="compare-pair">{roles.map(role => {
         const clip = clips[role], session = sessions?.[role], frame = report ? shownFrames?.[role] : undefined;
         // Drawn poses may be smoothed for playback. A displayed measurement always comes from the saved sample.
@@ -562,7 +563,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
             {session && drawn && posture && pills[role]?.tone === 'bad' && <CueLines cues={posture.cues} landmarks={(sampleWithFootHold(drawn, posture.footHold) ?? drawn).landmarks} width={width} height={height}/>}
             {session && showLines && pelvis[role] && <PelvisOverlay sample={sampleWithFootHold(pelvis[role].sample, posture?.footHold) ?? pelvis[role].sample} points={pelvis[role].points} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
             {/* Only the compared leg. Also while playing: the value is the saved sample's, as on the upload page. */}
-            {session && frame && showLines && <AngleWords sample={drawn} shown={view} angles={{ knee: { [side]: showDegrees(frame.sample && readings?.[role].get(frame.sample.sourceTimeMs)) }, hip: { [side]: showDegrees(now?.hip[side]) }, trunk: showDegrees(now?.trunkLean), shank: now?.shank && { side: now.shank.side, text: showDegrees(now.shank.deg) } }} width={width} height={height} board={wordBoards[role]}/>}
+            {session && frame && showLines && <AngleWords sample={drawn} shown={view} offer={anglesFor(view)} moving={playing} angles={{ knee: { [side]: showDegrees(frame.sample && readings?.[role].get(frame.sample.sourceTimeMs)) }, hip: { [side]: showDegrees(now?.hip[side]) }, trunk: showDegrees(now?.trunkLean), shank: now?.shank && { side: now.shank.side, text: showDegrees(now.shank.deg) } }} width={width} height={height} board={wordBoards[role]}/>}
             {session && frame && showLines && <OverlayWords board={wordBoards[role]} width={width} height={height}/>}
             {session && <StatusPill pill={pills[role]}/>}
           </div>

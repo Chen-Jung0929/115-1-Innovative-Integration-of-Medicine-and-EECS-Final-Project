@@ -75,3 +75,16 @@ export function kneeWedge(ctx: CanvasRenderingContext2D, toe: Point, knee: Point
   ctx.strokeStyle = color; ctx.lineWidth = unit * 1.8; ctx.stroke();
   ctx.restore();
 }
+
+/** Whether the video this layer lies on is running. */
+export function useRunning(ref: RefObject<HTMLCanvasElement | null>) {
+  const [running, setRunning] = useState(false);
+  useEffect(() => {
+    const video = ref.current?.parentElement?.querySelector('video');
+    if (!video) return;
+    const read = () => setRunning(!video.paused && !video.ended), events = ['play', 'playing', 'pause', 'ended', 'emptied'];
+    read(); events.forEach(e => video.addEventListener(e, read));
+    return () => events.forEach(e => video.removeEventListener(e, read));
+  }, [ref]);
+  return running;
+}

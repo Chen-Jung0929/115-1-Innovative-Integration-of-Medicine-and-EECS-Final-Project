@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { Point } from '../biomechanics/knee';
-import { ALERT, BODY, hintAt, overlayUnit, tagAt, tagFont, useTextScale } from './overlayStyle';
+import { ALERT, BODY, hintAt, overlayUnit, tagAt, tagFont, useRunning, useTextScale } from './overlayStyle';
+import { usePictureAngles } from './pictureAngles';
 
 /**
  * One layer for every word on the video. The line layers only say what they want written and where; placing them
@@ -40,10 +41,10 @@ export interface Word {
   color?: string;
 }
 /** What one line layer puts on the board: its words, and the marks words should keep clear of. */
-export interface BoardEntry { words: readonly Word[]; marks: readonly Point[]; /** The marks have names of their own (ASIS, 重心): a word on top would look like that name. */ named?: boolean; /** Names and values the other layers leave to this one, by their first word; a warning stays and this layer's own goes. */ hides?: readonly string[] }
+export interface BoardEntry { words: readonly Word[]; marks: readonly Point[]; /** The marks have names of their own (ASIS, 重心): a word on top would look like that name. */ named?: boolean; /** Names and values the other layers leave to this one, by their first word; a warning stays and this layer's own goes. */ hides?: readonly string[]; /** Places this layer has drawn on itself. */ taken?: readonly Box[]; /** Numbers it already lists elsewhere on the picture: a warning about one then says only what is wrong, so two numbers never disagree. */ told?: readonly string[] }
 export type WordBoard = Map<string, BoardEntry>;
 
-interface Box { x: number; y: number; w: number; h: number }
+export interface Box { x: number; y: number; w: number; h: number }
 export interface PlacedWord extends Box { word: Word; /** Moved away from its part: join them with a thin line. */ leader: boolean; /** Where that line runs, box to part. */ from?: Point; to?: Point }
 /** A name that must stay level with its slanted line has few places, so it chooses before names that can go anywhere. */
 const turn = (w: Word) => w.point ? 0 : w.value ? 1 : w.slope !== undefined || w.level !== 'name' ? 2 : 3;
@@ -141,7 +142,7 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
 }
 
 /** Where the status label sits, in picture pixels with a little room around it; null when there is none. */
-function pillBox(canvas: HTMLCanvasElement, width: number, height: number): Box | null {
+export function pillBox(canvas: HTMLCanvasElement, width: number, height: number): Box | null {
   const pill = canvas.parentElement?.querySelector('.status-pill')?.getBoundingClientRect(), c = canvas.getBoundingClientRect();
   if (!pill || !(c.width > 0 && c.height > 0)) return null;
   const sx = width / c.width, sy = height / c.height, pad = 4;
@@ -161,13 +162,16 @@ export function paintWords(ctx: CanvasRenderingContext2D, placed: readonly Place
 /** Last of the overlays in the stage: effects run in order, so every line layer has filled the board by now. */
 export function OverlayWords({ board, width, height }: { board: WordBoard; width: number; height: number }) {
   const ref = useRef<HTMLCanvasElement>(null), memory = useRef<WordMemory>(new Map()), textScale = useTextScale(ref);
+  // Drawn again when these change, not only with a new frame.
+  usePictureAngles(); useRunning(ref);
   // No dependency list on purpose: the board is filled outside React, whenever the stage renders a new frame.
   useEffect(() => {
     const ctx = ref.current?.getContext('2d'); if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
     const unit = overlayUnit(width) * textScale;
     ctx.font = tagFont(unit);
-    const placed = placeWords(board.values(), t => ctx.measureText(t).width, width, height, unit, pillBox(ref.current!, width, height), memory.current);
+    const told = [...board.values()].flatMap(e => e.told ?? []), brief = (w: Word) => { const name = w.text.split(' ')[0]!; return w.level === 'alert' && told.includes(name) ? { ...w, text: `${name}太多` } : w; };
+    const placed = placeWords([...board.values()].map(e => told.length ? { ...e, words: e.words.map(brief) } : e), t => ctx.measureText(t).width, width, height, unit, pillBox(ref.current!, width, height), memory.current, [...board.values()].flatMap(e => e.taken ?? []));
     paintWords(ctx, placed, unit, width);
   });
   return <canvas ref={ref} width={width} height={height} className="words-layer" aria-hidden="true" />;

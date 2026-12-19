@@ -568,7 +568,7 @@ export function App() {
             {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} {...(generalNow ? { clip: { trunk: lyingNow ? null : trunkLeanFrom('side', sample) }, lines: sample && general?.get(sample.sampleIndex), ...(oblique && { shown: 'oblique' as const }) } : oblique && { shown: 'oblique' as const, lines: sample && oblique.get(sample.sampleIndex) })} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
             {session && !selecting && pill?.tone === 'bad' && cue.frame && drawnFeet && <CueLines cues={cue.exercise.length ? cue.exercise : cue.frame.cues} landmarks={drawnFeet.landmarks} width={sourceWidth} height={sourceHeight} />}
             {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
-            {showReferenceLines && session && !selecting && <AngleWords sample={sample && drawn} shown={clipView} angles={pictureAngles} width={sourceWidth} height={sourceHeight} board={wordBoard} />}
+            {showReferenceLines && session && !selecting && <AngleWords sample={sample && drawn} shown={clipView} angles={pictureAngles} offer={angleOffer} width={sourceWidth} height={sourceHeight} board={wordBoard} />}
             {showReferenceLines && <OverlayWords board={wordBoard} width={sourceWidth} height={sourceHeight} />}
             {session && !selecting && <StatusPill pill={pill} />}
             {workspace?.overlay}

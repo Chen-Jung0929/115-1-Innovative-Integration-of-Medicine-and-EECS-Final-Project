@@ -22,7 +22,7 @@ function recording(view = 'Cam1') {
     arc(x: number, y: number, radius: number) { circles.push({ x, y, radius, width: this.lineWidth }); },
     clearRect: vi.fn(), fillText: vi.fn(), measureText: (text: string) => ({ width: text.length * 16 }),
     save: noop, restore: noop, beginPath: noop, moveTo: vi.fn(), lineTo: vi.fn(), setLineDash: noop,
-    stroke: noop, fill: noop, strokeText: noop,
+    stroke: noop, fill: noop, strokeText: noop, rect: noop,
   };
   vi.stubGlobal('document', { createElement: () => ({ getContext: () => context }) });
   const annotate = createRecordingLayer(W, H)!;
@@ -103,13 +103,13 @@ describe('live annotated recording', () => {
     const written = (angles: RecordingStyle['angles'], pelvis: string | null = null) => {
       context.fillText.mockClear();
       annotate(output, { sample: item, pelvisView: 'side', shown: 'side', pelvis }, { ...style, ...(angles && { angles }) });
-      return context.fillText.mock.calls.map(([text]) => String(text)).filter(t => t.endsWith('°')).map(t => t.split(' ')[0]).sort();
+      return context.fillText.mock.calls.map(([text]) => String(text)).filter(t => !t.endsWith('（估計）'));
     };
     expect(written(undefined)).toEqual([]);
-    expect(written(new Set(['knee', 'hip', 'trunk']))).toEqual(['上身前傾', '膝', '髖'].sort());
-    expect(written(new Set(['trunk']))).toEqual(['上身前傾']);
-    expect(written(new Set(['pelvis']), '+3°')).toEqual(['骨盆變化']);
-    expect(written(new Set(['pelvis']), 'N/A')).toEqual([]);
+    expect(written(new Set())).toEqual([]);
+    expect(written(new Set(['knee', 'hip', 'trunk']))).toEqual(['膝', '14°', '髖', '23°', '上身前傾', '8°']);
+    expect(written(new Set(['trunk']))).toEqual(['上身前傾', '8°']);
+    expect(written(new Set(['pelvis']), '+3°')).toEqual(['骨盆變化', '+3°']);
   });
 
   it('never composites a cached layer onto a rejected or manually invalidated observation', () => {

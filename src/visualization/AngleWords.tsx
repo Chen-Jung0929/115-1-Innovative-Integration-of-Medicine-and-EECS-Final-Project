@@ -1,12 +1,13 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { sourcePoint, type Point } from '../biomechanics/knee';
 import { nearSide, type ViewKind } from '../biomechanics/lateral';
 import type { Sample } from '../domain/analysis';
 import { referenceView } from './BodyReferenceOverlay';
 import { showDegrees } from '../app/plain';
 import { connections } from './Overlay';
-import { BODY, overlayUnit } from './overlayStyle';
-import type { Word, WordBoard } from './OverlayWords';
+import { angleRows, createAngleTable, drawAngleTable, type AngleTable } from './angleTable';
+import { BODY, overlayUnit, useRunning, useTextScale } from './overlayStyle';
+import { pillBox, type Word, type WordBoard } from './OverlayWords';
 import { usePictureAngles, type AngleId } from './pictureAngles';
 
 type SideKey = 'left' | 'right';
@@ -17,7 +18,7 @@ export interface AngleTexts { knee?: Pair; hip?: Pair; elbow?: Pair; arm?: Pair;
 const JOINTS = [['hip', '髖', 23], ['knee', '膝', 25], ['elbow', '手肘', 13], ['arm', '上臂', 11]] as const;
 /** Farthest a number may sit from its place beside the joint, in word heights. */
 const REACH = 2.2;
-const isAngle = (t: string | null | undefined): t is string => !!t?.endsWith('°');
+export const isAngle = (t: string | null | undefined): t is string => !!t?.endsWith('°');
 
 /**
  * ADR-185: the chosen angles beside the part they belong to. The values come from the page, so the picture and the cards
@@ -74,16 +75,25 @@ export const liveAngleTexts = ({ liveAngles: a }: Sample, side: SideKey | 'both'
   return a ? { knee: pair(a.knee), hip: pair(a.hip), trunk: showDegrees(a.trunkLean), shank: a.shankLean && { side: a.shankLean.side, text: showDegrees(a.shankLean.deg) }, pelvis } : {};
 };
 
-/** Puts the numbers on the word board; draws nothing itself. */
-export function AngleWords({ sample, angles, shown, width, height, board, mirrored = false }: { sample: Sample | undefined; angles: AngleTexts; shown: ViewKind | null | undefined; width: number; height: number; board: WordBoard; mirrored?: boolean }) {
-  const chosen = usePictureAngles();
+/** Paused: the numbers go on the word board, beside the joints. Moving: a table in one corner. */
+export function AngleWords({ sample, angles, offer, shown, width, height, board, mirrored = false, moving }: { sample: Sample | undefined; angles: AngleTexts; /** What this camera direction has. */ offer: readonly AngleId[]; shown: ViewKind | null | undefined; width: number; height: number; board: WordBoard; mirrored?: boolean; /** Left out: follows the video below. */ moving?: boolean }) {
+  const chosen = usePictureAngles(), ref = useRef<HTMLCanvasElement>(null), table = useRef<AngleTable | null>(null), textScale = useTextScale(ref);
+  const running = useRunning(ref), inTable = moving ?? running;
   // No dependency list on purpose, like OverlayWords: the values are rebuilt on every render.
   useEffect(() => {
+    const ctx = ref.current?.getContext('2d');
+    ctx?.clearRect(0, 0, width, height);
+    if (inTable) {
+      const pill = pillBox(ref.current!, width, height);
+      const box = ctx && sample && drawAngleTable(ctx, table.current ??= createAngleTable(), angleRows(angles, chosen, offer, sample, shown === 'side'), sample, width, height, overlayUnit(width) * textScale, performance.now(), { mirrored, covered: pill ? [pill] : [] });
+      board.set('angles', { marks: [], words: [], hides: ['上身前傾'], ...(box && { taken: [box], ...(chosen.has('trunk') && offer.includes('trunk') && { told: ['上身前傾'] }) }) });
+      return () => { board.delete('angles'); };
+    }
     const words = angleWords(sample, angles, chosen, width, height, shown), has = (t: string) => words.some(w => w.text.startsWith(t));
     // A number takes the place of the name of its line. The trunk number is written here only, and not at all when it is not chosen.
     board.set('angles', { marks: [], hides: ['上身前傾', ...(has('上身前傾') ? ['上身', '身體中線'] : []), ...(has('小腿前傾') ? ['小腿'] : [])],
       words: !mirrored ? words : words.map(w => ({ ...w, at: { x: width - w.at.x, y: w.at.y }, part: { x: width - w.part!.x, y: w.part!.y }, ...(w.apart && { apart: w.apart.map(p => ({ x: width - p.x, y: p.y })) }), ...(w.clear && { clear: w.clear.map(([a, b]) => [{ x: width - a.x, y: a.y }, { x: width - b.x, y: b.y }] as const) }), ...(w.slope === undefined ? {} : { slope: -w.slope }), align: w.align === 'center' ? 'center' : w.align === 'left' ? 'right' : 'left' })) });
     return () => { board.delete('angles'); };
   });
-  return null;
+  return <canvas ref={ref} width={width} height={height} className="words-layer" aria-hidden="true" />;
 }

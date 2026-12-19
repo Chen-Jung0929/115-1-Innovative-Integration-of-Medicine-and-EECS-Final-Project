@@ -397,7 +397,9 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     const s = current.sample;
     target.annotate(ctx, current, recordingStyle.current);
     const k = s.liveAngles?.knee;
-    const text = `左膝彎曲 ${showDegrees(k?.left)}　右膝彎曲 ${showDegrees(k?.right)}${s.liveAngles ? SOURCE_SUFFIX[s.liveAngles.source] : ''}　${(s.sourceTimeMs / 1000).toFixed(1)} 秒`;
+    const source = s.liveAngles ? SOURCE_SUFFIX[s.liveAngles.source] : '', style = recordingStyle.current;
+    // The table beside the body already lists the knees: writing them twice would show two numbers that differ by a moment.
+    const text = `${style.referenceLines && style.angles?.has('knee') ? source && `膝、髖${source}　` : `左膝彎曲 ${showDegrees(k?.left)}　右膝彎曲 ${showDegrees(k?.right)}${source}　`}${(s.sourceTimeMs / 1000).toFixed(1)} 秒`;
     drawCaption(ctx, text);
   }
 
@@ -822,7 +824,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
           {live && !frameStalled && !measuring && hint && <PositionGuide hint={hint} held={(ready?.heldMs ?? 0) / READY_POLICY.holdMs} width={size.width} height={size.height} mirrored={mirrored} />}
           {live && measuring && startCue > 0 && <StartCue key={startCue} squat={squatCues} good={startGood} width={size.width} height={size.height} onDone={() => setStartCue(0)} />}
           {markerSample && pelvisDrawing && <PelvisOverlay sample={markerSample} points={pelvisDrawing} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} names={lineNames} />}
-          {showReferenceLines && sample?.liveAngles && <AngleWords sample={sample} shown={cameraView} angles={liveAngleTexts(sample, side, livePelvic?.side ? showTiltChange(livePelvic.point.changeDeg) : null)} width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} />}
+          {showReferenceLines && sample?.liveAngles && <AngleWords sample={sample} shown={cameraView} angles={liveAngleTexts(sample, side, livePelvic?.side ? showTiltChange(livePelvic.point.changeDeg) : null)} offer={anglesFor(cameraView, { pelvis: true })} moving width={size.width} height={size.height} board={wordBoard} mirrored={mirrored} />}
           {showReferenceLines && <OverlayWords board={wordBoard} width={size.width} height={size.height} />}
         </div>
         {live && referenceLines && markers.failed && <div className="actions">
