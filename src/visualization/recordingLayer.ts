@@ -79,7 +79,7 @@ export function createRecordingLayer(width: number, height: number) {
         // A recording never stands still, so its numbers change a few times a second, as in the live picture.
         const now = sample.sourceTimeMs, angles = steady.numbers(liveAngleTexts(sample, style.side, frame.pelvis ?? null), now);
         const words = !style.angles ? [] : placeWords([
-          { words: angleWords(sample, angles, style.angles, width, height, frame.shown, unit, (key, sign) => steady.side(key, sign, now)), marks: joints }, { words: [], marks: rings, named: true },
+          { words: angleWords(sample, angles, style.angles, width, height, frame.shown, unit, (key, sign) => steady.side(key, sign, now)).map(w => ({ ...w, now })), marks: joints }, { words: [], marks: rings, named: true },
         ], t => ctx.measureText(t).width, width, height, unit, null, memory, [{ x: 0, y: 0, w: width, h: unit * 10 }]);
         ctx.restore();
         if (points) {

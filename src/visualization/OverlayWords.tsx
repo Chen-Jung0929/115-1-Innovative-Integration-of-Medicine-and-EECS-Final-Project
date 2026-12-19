@@ -14,8 +14,8 @@ export interface Word {
   about?: string;
   /** Places to try for its middle, best first, instead of beside `at`: all on one side of the joint, so it never jumps across. */
   spots?: readonly Point[];
-  /** A paused picture: the best place for this frame, whatever came before. */
-  still?: boolean;
+  /** With `spots`, time of this frame in ms while the picture moves. None: paused, so the best place for this frame, whatever came before. */
+  now?: number;
   /** The small arc this number belongs to: drawn only when the number is. */
   arc?: Arc;
   /** Wanted place: the text starts here (`left`), ends here (`right`) or is centred here. */
@@ -77,7 +77,7 @@ const touches = (a: Point, b: Point, box: Box) => {
 const shared = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 
 /** Where each word sat on the last frame, as the spot it took among its choices: beside its part `left`-th way out, `k` steps up or down. */
-export type WordMemory = Map<string, { left: number; k: number; /** Left out: frames still to wait, so it does not blink. */ wait?: number }>;
+export type WordMemory = Map<string, { left: number; k: number; /** Left out: when it may come back, so it does not blink. */ until?: number }>;
 /**
  * What it costs to leave last frame's spot (ADR-178). Each frame used to pick its best spot from scratch, so near a tie a word
  * jumped up and down while the body moved. A spot that now covers a joint or another word is given up at once.
@@ -87,8 +87,8 @@ const STAY = 110;
 /** Farthest a name may sit from its part, in word heights; past that it is left out (names are optional). */
 const NAME_REACH = 3;
 
-/** Frames an angle must have room again before it comes back, about half a second. */
-const BACK = 15;
+/** How long (ms) an angle must have room again before it comes back. */
+const BACK_MS = 500;
 /**
  * Most important first; each word takes the free spot closest to where it wants to be (ADR-165: only a few steps away,
  * so a word stays next to its line). A name with no free spot nearby is left out; a moved word gets a leader line.
@@ -108,7 +108,7 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
     const across = word.align === 'center' ? here : word.align === 'right' ? x + unit * 10 : x - unit * 10 - w;
     const home = word.part ?? { x: word.align === 'left' ? x - unit * 2.5 : word.align === 'right' ? x + unit * 2.5 : x, y }, stop = unit * (word.point ? 3 : 0.8);
     // The same word whatever its number; two ASIS are told apart by their order.
-    const plain = `${word.about ?? ''}${word.text.replace(/[-−\d]+/g, '#')}|${word.align}`, count = (nth.get(plain) ?? 0) + 1, key = `${plain}|${count}`, last = word.still ? undefined : memory?.get(key);
+    const plain = `${word.about ?? ''}${word.text.replace(/[-−\d]+/g, '#')}|${word.align}`, count = (nth.get(plain) ?? 0) + 1, key = `${plain}|${count}`, last = word.spots && word.now === undefined ? undefined : memory?.get(key);
     nth.set(plain, count);
     type Spot = { box: Box; cost: number; hit: number; spoilt: boolean; leader: boolean; from: Point; to: Point; spot: { left: number; k: number } };
     let best: Spot | null = null, stayed: Spot | null = null;
@@ -148,9 +148,9 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
     // Not when last frame's spot now covers a joint or another word, or would leave the word out, while another spot is free.
     if (stayed && best && (!(stayed as Spot).spoilt || (best as Spot).spoilt) && (stayed as Spot).cost < (best as Spot).cost + STAY) best = stayed;
     const free = best !== null && (best as Spot).hit === 0;
-    if (free && last?.wait) { memory!.set(key, { ...last, wait: last.wait - 1 }); continue; }
+    if (free && last?.until !== undefined && word.now! < last.until && last.until - word.now! <= BACK_MS) continue;
     if (free) memory?.set(key, (best as Spot).spot);
-    else if (word.spots && !word.still) memory?.set(key, { left: last?.left ?? 0, k: 0, wait: BACK });
+    else if (word.spots && word.now !== undefined) memory?.set(key, { left: last?.left ?? 0, k: 0, until: word.now + BACK_MS });
     if (!best || (best.hit > 0 && word.level === 'name')) continue;
     const b = best.box, far = Math.hypot(Math.max(b.x - x, 0, x - b.x - w), Math.max(b.y - y, 0, y - b.y - h));
     if (word.level === 'name' && !word.spots && far > h * NAME_REACH) continue;

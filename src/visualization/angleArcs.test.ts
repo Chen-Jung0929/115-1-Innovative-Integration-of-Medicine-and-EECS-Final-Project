@@ -77,6 +77,11 @@ describe('numbers while the picture moves', () => {
     expect(at('24°', 900)).toBe('24°');
     expect(at('90°', 950)).toBe('90°');
   });
+  it('a cut seen in one angle starts all of them again', () => {
+    const s = createSteadyNumbers();
+    s.numbers({ knee: { left: '88°' }, trunk: '46°' }, 1000);
+    expect(s.numbers({ knee: { left: '15°' }, trunk: '20°' }, 1050)).toMatchObject({ knee: { left: '15°' }, trunk: '20°' });
+  });
   it('keeps the sign of a pelvis change', () => {
     const s = createSteadyNumbers();
     expect(s.numbers({ pelvis: '+5°' }, 0).pelvis).toBe('+5°');

@@ -64,8 +64,9 @@ export function angleWords(sample: Sample | undefined, angles: AngleTexts, chose
   if (chosen.has('trunk') && isAngle(angles.trunk)) mark('上身前傾', angles.trunk, hip, up, to(hip, shoulder), 8, TRUNK, -front);
   if (chosen.has('side-lean') && isAngle(angles['side-lean'])) mark('上身側彎', angles['side-lean'], hip, up, to(hip, shoulder), 8, TRUNK, -1);
   if (chosen.has('shank') && angles.shank && isAngle(angles.shank.text)) { const o = angles.shank.side === 'left' ? 0 : 1; mark('小腿前傾', angles.shank.text, at(27 + o), up, to(at(27 + o), at(25 + o)), 8, o ? RIGHT : LEFT, -front); }
-  // The trunk's number stays above the hips and its thin line starts on the trunk, or it would look like one of the hip's.
-  for (const w of words) if (w.color === TRUNK && w.part && hip && shoulder) { const on = to(hip, shoulder); if (on && on.y < -.5) { w.spots = w.spots!.map(q => ({ x: q.x, y: Math.min(q.y, hip.y - unit * 7) })); w.part = { x: hip.x + on.x * unit * 8, y: hip.y + on.y * unit * 8 }; } }
+  // The trunk's number stays beside the trunk, and its thin line starts well above the hips: lower it would look like one of
+  // the hip's, or run through the rings of the pelvis and be left out.
+  for (const w of words) if (w.color === TRUNK && w.part && hip && shoulder && shoulder.y < hip.y) { const up = (q: number) => ({ x: hip.x + (shoulder.x - hip.x) * q, y: hip.y + (shoulder.y - hip.y) * q }), low = side ? hip.y - unit * 7 : up(.3).y; w.spots = w.spots!.map(q => ({ x: q.x, y: Math.min(q.y, low) })); w.part = up(.45); }
   // No arc can show these two, so they keep a word: a change since standing, and how straight the body is.
   const gap = unit * 5;
   if (chosen.has('pelvis') && isAngle(angles.pelvis) && hip) { const back = side ? -front : -1; words.push({ text: `骨盆 ${angles.pelvis}`, at: { x: hip.x + back * gap * 1.4, y: hip.y }, part: hip, align: back > 0 ? 'left' : 'right', level: 'name', color: EST, value: true, drop: .6, within: 2.2 }); }
@@ -93,7 +94,7 @@ export function AngleWords({ sample, angles: given, shown, width, height, board,
     const keep = steady.current, now = performance.now(), flip = (p: Point) => ({ x: width - p.x, y: p.y });
     const words = angleWords(sample, keep ? keep.numbers(given, now) : given, chosen, width, height, shown, overlayUnit(width) * textScale, keep ? (key, sign) => keep.side(key, sign, now) : undefined);
     // The trunk number is written here only, and not at all when it is not chosen.
-    if (!keep) for (const w of words) w.still = true;
+    if (keep) for (const w of words) w.now = now;
     board.set('angles', { marks: [], hides: ['上身前傾'],
       words: !mirrored ? words : words.map(w => ({ ...w, at: flip(w.at), part: flip(w.part!), ...(w.spots && { spots: w.spots.map(flip) }), ...(w.apart && { apart: w.apart.map(flip) }), ...(w.clear && { clear: w.clear.map(([a, b]) => [flip(a), flip(b)] as const) }),
         ...(w.arc && { arc: { ...w.arc, at: flip(w.arc.at), from: { x: -w.arc.from.x, y: w.arc.from.y }, to: { x: -w.arc.to.x, y: w.arc.to.y } } }),

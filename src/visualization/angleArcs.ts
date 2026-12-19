@@ -53,12 +53,14 @@ function smooth(list: readonly { v: number; at: number }[], now: number): number
 /** Keeps the numbers of one moving picture readable. `now` in ms. One that is missing now goes at once. */
 export function createSteadyNumbers() {
   const seen = new Map<string, { list: { v: number; at: number }[]; text: string; at: number }>(), sides = new Map<string, { sign: number; since: number | null }>();
+  const value = (t: string | null | undefined) => t?.endsWith('°') ? parseFloat(t.replace('−', '-')) : NaN;
+  const cut = (key: string, t: string | null | undefined) => { const last = seen.get(key)?.list.at(-1); return last !== undefined && Math.abs(value(t) - last.v) >= CUT_DEG; };
   const one = (key: string, t: string | null | undefined, now: number): string | null => {
-    const v = t?.endsWith('°') ? parseFloat(t.replace('−', '-')) : NaN;
+    const v = value(t);
     if (!Number.isFinite(v)) { seen.delete(key); return null; }
     let s = seen.get(key);
     const last = s?.list.at(-1);
-    if (!s || !last || now < last.at || now - last.at > MEAN_MS || Math.abs(v - last.v) >= CUT_DEG) { s = { list: [], text: '', at: -Infinity }; seen.set(key, s); }
+    if (!s || !last || now < last.at || now - last.at > MEAN_MS) { s = { list: [], text: '', at: -Infinity }; seen.set(key, s); }
     s.list = [...s.list.filter(q => now - q.at < MEAN_MS), { v, at: now }];
     if (now - s.at >= NUMBER_UPDATE_MS) {
       const mean = Math.round(smooth(s.list, now)) || 0;
@@ -68,6 +70,8 @@ export function createSteadyNumbers() {
   };
   return {
     numbers(angles: AngleTexts, now: number): AngleTexts {
+      // One angle tells of a cut: all start again, or the others would show the old picture for a moment.
+      if ((['knee', 'hip', 'elbow', 'arm'] as const).some(id => (['left', 'right'] as const).some(s => cut(`${id}-${s}`, angles[id]?.[s]))) || (['trunk', 'body-line', 'side-lean'] as const).some(id => cut(id, angles[id]))) seen.clear();
       const pair = (id: 'knee' | 'hip' | 'elbow' | 'arm') => angles[id] && { [id]: Object.fromEntries((['left', 'right'] as const).filter(s => s in angles[id]!).map(s => [s, one(`${id}-${s}`, angles[id]![s], now)])) };
       const shank = angles.shank && one(`shank-${angles.shank.side}`, angles.shank.text, now);
       return { ...pair('knee'), ...pair('hip'), ...pair('elbow'), ...pair('arm'), trunk: one('trunk', angles.trunk, now), pelvis: one('pelvis', angles.pelvis, now), 'body-line': one('body-line', angles['body-line'], now), 'side-lean': one('side-lean', angles['side-lean'], now), shank: shank ? { side: angles.shank!.side, text: shank } : null };
