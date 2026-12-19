@@ -1059,6 +1059,9 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
 test('file buttons stay on one line on phones @smoke', async ({ page }) => {
   await page.goto('');
   await page.getByRole('button', { name: '前後測比較', exact: true }).click();
+  // A loaded clip adds 清除 to the row, which squeezed the button most.
+  await page.getByLabel('前測影片', { exact: true }).setInputFiles(video);
+  await expect(page.getByRole('button', { name: '清除前測影片' })).toBeVisible();
   for (const width of [320, 344, 360, 375, 390, 430]) {
     await page.setViewportSize({ width, height: 800 });
     for (const button of await page.locator('.pair-sources .file-btn').all()) {
