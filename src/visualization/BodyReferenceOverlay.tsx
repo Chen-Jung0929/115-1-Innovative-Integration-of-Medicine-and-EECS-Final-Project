@@ -116,7 +116,7 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
     }
   }
   /** Joint dots of the live page, as on the upload page. */
-  const dots = (ps: readonly (Point | string)[], r = gap * 1.6) => { for (const p of ps) if (live && typeof p !== 'string') { ctx.fillStyle = BODY; ctx.strokeStyle = '#101b1e'; ctx.lineWidth = gap * 0.5; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); } };
+  const dots = (ps: readonly (Point | string)[], r = gap * 1.6) => { for (const p of ps) if ((live || view === 'oblique') && typeof p !== 'string') { ctx.fillStyle = BODY; ctx.strokeStyle = '#101b1e'; ctx.lineWidth = gap * 0.5; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); } };
   if (view === 'side') {
     const [shoulder, hip, knee, ankle, heel, toe] = LATERAL_INDICES[nearSide(sample.landmarks)];
     const s = point(shoulder), h = point(hip);
@@ -144,10 +144,13 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
       return [{ x: a.x + dx, y: a.y + dy }, { x: b.x - dx, y: b.y - dy }];
     };
     const shoulders = longer(ls, rs), hips = longer(lh, rh);
+    // Oblique (ADR-178): no check lines here, so the legs are drawn as well, and the nearer one is named.
+    const legs = view === 'oblique' ? ([[23, 25, 27], [24, 26, 28]] as const).map(leg => leg.map(point)) : [];
+    for (const [h, k, a] of legs) { stroke(h!, k!, BODY); stroke(k!, a!, BODY); }
     stroke(...shoulders, BODY);
     stroke(...hips, BODY);
     for (const [[a, b], text] of [[shoulders, '肩線'], [hips, '髖關節連線']] as const) {
-      if (typeof a !== 'string' && typeof b !== 'string') { const end = a.x > b.x ? a : b; name(text, { x: end.x + gap * (live ? 2 : 5), y: end.y }, end, 'left', text === '肩線' ? { ends: [a, b] } : {}); }
+      if (typeof a !== 'string' && typeof b !== 'string') { const end = a.x > b.x ? a : b; name(text, { x: end.x + gap * (live && view === 'frontal' ? 2 : 5), y: end.y }, end, 'left', text === '肩線' ? { ends: [a, b] } : {}); }
     }
     if (typeof ls !== 'string' && typeof rs !== 'string' && typeof lh !== 'string' && typeof rh !== 'string') {
       const top = midpoint(ls, rs), low = midpoint(lh, rh), part = { x: top.x + (low.x - top.x) * 0.4, y: top.y + (low.y - top.y) * 0.4 };
@@ -155,12 +158,22 @@ export function drawBodyReferences(ctx: CanvasRenderingContext2D, sample: Sample
       // The other side from 肩線 and 髖關節連線, where there is room between them.
       name('身體中線', { x: part.x - gap * 4, y: part.y }, part, 'right', along(top, low));
     }
-    dots([ls, rs, lh, rh, point(25), point(26)], gap * 2);
+    if (legs.length) {
+      const near = nearSide(sample.landmarks) === 'left' ? 0 : 1, leg = legs[near]!, other = legs[1 - near]!;
+      for (const [i, text] of [[0, '大腿'], [1, '小腿']] as const) {
+        const a = leg[i]!, b = leg[i + 1]!, c = other[i + 1]!;
+        if (typeof a === 'string' || typeof b === 'string') continue;
+        // On the side away from the other leg.
+        const m = midpoint(a, b), out = typeof c !== 'string' && c.x > b.x ? -1 : 1;
+        name(text, { x: m.x + out * gap * 5, y: m.y }, m, out > 0 ? 'left' : 'right', along(a, b));
+      }
+    }
+    dots([ls, rs, lh, rh, point(25), point(26), ...(legs.length ? [point(27), point(28)] : [])], gap * 2);
   }
   return words;
 }
 
-export function BodyReferenceOverlay({ sample, shown, lines, references = true, width, height, board, mirrored = false, names = false }: { sample: Sample | undefined; /** Live page: the view on the label. */ shown?: ViewKind | null; /** Live page: what it draws besides the body lines. */ lines?: LiveLines | null | undefined; /** Draw the blue lines among them. */ references?: boolean; width: number; height: number; board: WordBoard; mirrored?: boolean; /** Also write what each line is called. */ names?: boolean }) {
+export function BodyReferenceOverlay({ sample, shown, lines, references = true, width, height, board, mirrored = false, names = false }: { sample: Sample | undefined; /** The view on the label: live page, and oblique clips on the others. */ shown?: ViewKind | null; /** What is drawn besides the body lines (live page, and oblique clips on the others). */ lines?: LiveLines | null | undefined; /** Draw the blue lines among them. */ references?: boolean; width: number; height: number; board: WordBoard; mirrored?: boolean; /** Also write what each line is called. */ names?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d');
@@ -169,7 +182,7 @@ export function BodyReferenceOverlay({ sample, shown, lines, references = true, 
     const words = drawBodyReferences(ctx, sample, width, height, shown, lines, references);
     // CSS mirrors the lines; the words sit on their own layer, so only their places are flipped.
     // The knee and ankle dots of the live page: no word on top of them.
-    const joints = !sample || !lines ? [] : [25, 26, 27, 28].flatMap(i => { const p = sourcePoint(sample.landmarks, i, width, height); return typeof p === 'string' ? [] : [mirrored ? { x: width - p.x, y: p.y } : p]; });
+    const joints = !sample || !lines ? [] : (shown === 'oblique' ? [23, 24, 25, 26, 27, 28] : [25, 26, 27, 28]).flatMap(i => { const p = sourcePoint(sample.landmarks, i, width, height); return typeof p === 'string' ? [] : [mirrored ? { x: width - p.x, y: p.y } : p]; });
     board.set('body', { marks: joints, words: !names ? [] : !mirrored ? words : words.map(w => ({ ...w, at: { x: width - w.at.x, y: w.at.y }, ...(w.part && { part: { x: width - w.part.x, y: w.part.y } }), ...(w.ends && { ends: w.ends.map(p => ({ x: width - p.x, y: p.y })) }), ...(w.slope === undefined ? {} : { slope: -w.slope }), align: w.align === 'left' ? 'right' : 'left' })) });
     return () => { board.delete('body'); };
   }, [sample, shown, lines, references, width, height, board, mirrored, names]);

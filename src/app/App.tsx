@@ -28,6 +28,7 @@ import { hipFlexionProxy } from '../biomechanics/posture';
 import { Metric } from './Metric';
 import { OBLIQUE_NOTE, PelvicMetric, usePelvicWeights } from './PelvicTilt';
 import { clampBody, pelvisAtTime, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
+import { obliqueLines } from '../motion/liveLines';
 import { BodyReferenceOverlay, referenceView } from '../visualization/BodyReferenceOverlay';
 import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame, pelvisViewForClip } from '../visualization/PelvisOverlay';
 import { angleModelVariant, loadAngleStudent, pelvisModelVariant, usePelvisStudent, type AngleModelVariant } from './studentAsset';
@@ -292,6 +293,9 @@ export function App() {
   const pose3d = poses3d && session && sample ? (held ? poseAt(session.samples, poses3d, timeMs, held, smoothMaxGapMs(hz)) : poses3d.get(sample.sampleIndex)) : undefined;
   const frontal = useMemo(() => session && info ? frontalTimeline(session.samples, info.width, info.height, baselineSource, obliqueRef, viewChoice, angleModelVariant(session.metadata.model) !== 'heavy') : [], [session, info, baselineSource, obliqueRef, viewChoice]);
   const frontalFrame = sample ? frontal.find(f => f.sampleIndex === sample.sampleIndex) : undefined;
+  /** Oblique clip, not being checked as another view: the blue reference lines, drawn only (ADR-178). */
+  const obliqueClip = frontal.find(f => f.clipView)?.clipView === 'oblique';
+  const oblique = useMemo(() => obliqueClip && session && info ? obliqueLines(session.samples, info.width, info.height) : null, [obliqueClip, session, info]);
   const guideHold = useMemo(() => {
     if (!moreGuides || !session || !info) return null;
     const frames = new Map(frontal.map(f => [f.sampleIndex, f]));
@@ -513,7 +517,7 @@ export function App() {
             {/* Beta guides sit under the check lines, so no guide line crosses a value on the picture. */}
             {showReferenceLines && useSquatOverlay && moreGuides && <GuideOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} held={sample && guideHold?.get(sample.sampleIndex)} />}
             {showReferenceLines && useSquatOverlay && <FrontalOverlay sample={drawnFeet} frame={frontalFrame} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
-            {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
+            {showReferenceLines && !useSquatOverlay && <BodyReferenceOverlay sample={drawn} {...(oblique && { shown: 'oblique' as const, lines: sample && oblique.get(sample.sampleIndex) })} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
             {session && !selecting && pill?.tone === 'bad' && cue.frame && drawnFeet && <CueLines cues={cue.frame.cues} landmarks={drawnFeet.landmarks} width={sourceWidth} height={sourceHeight} />}
             {markerSample && pelvisDrawing && <PelvisOverlay sample={sampleWithFootHold(markerSample, frontalFrame?.footHold) ?? markerSample} points={pelvisDrawing} width={sourceWidth} height={sourceHeight} board={wordBoard} names={lineNames} />}
             {showReferenceLines && <OverlayWords board={wordBoard} width={sourceWidth} height={sourceHeight} />}
@@ -523,7 +527,7 @@ export function App() {
         </VideoReview>
         {showReferenceLines && useSquatOverlay
           ? <LineLegend names={lineNames} onNames={setLineNames} view={frontalFrame?.view} guides={moreGuides && (frontalFrame?.view === 'side' || !frontalFrame?.approximate)} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />
-          : showReferenceLines && <LineLegend names={lineNames} onNames={setLineNames} view={drawn && referenceView(drawn.landmarks, sourceWidth, sourceHeight)} checks={false} pelvis={pelvisDrawing?.kind} />}
+          : showReferenceLines && <LineLegend names={lineNames} onNames={setLineNames} view={drawn && referenceView(drawn.landmarks, sourceWidth, sourceHeight, oblique && 'oblique')} checks={false} standing={!!oblique} pelvis={pelvisDrawing?.kind} />}
         {pelvisDrawing?.source === 'enhancer' && <p className="small muted">目前使用備用的骨盆估計。</p>}
         {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">找不到站穩的畫面，基準線用最接近站直的幾格。</p>}
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>

@@ -1,9 +1,9 @@
-import type { Landmark } from '../domain/analysis';
+import type { Landmark, Sample } from '../domain/analysis';
 import { footInView } from '../biomechanics/feet';
 import { frontalFrame, heelMidpoint, measureFrontal, FRONTAL_LANDMARKS as L } from '../biomechanics/frontal';
 import { flexionProxy, kneeAngle, sourcePoint, type Point } from '../biomechanics/knee';
 import { classifyView, LATERAL_INDICES, measureLateral, measureSidePlumb, nearSide, sideAnchor, type ViewKind } from '../biomechanics/lateral';
-import { createBaselineAnchor } from './baseline';
+import { BASELINE_POLICY, createBaselineAnchor } from './baseline';
 import { createFootHold, FOOT_POINTS, withHeldFoot } from './footHold';
 import { neutralFrom, SIDE_BASELINE_POLICY, STANDING_MAX_KNEE_FLEXION_DEG, type Neutral } from './frontalTimeline';
 
@@ -30,6 +30,9 @@ export interface LiveLines {
 /** Front view: hips this much lower over the heels than when standing = squatting (暫定). Knee bend is under-read from the front. */
 export const LOWERED_SHARE = 0.95;
 
+/** Oblique: the two hips nearly overlap near a side view, so the feet are judged still against this share of the trunk length at least. */
+const OBLIQUE_HIP_SHARE = 0.4;
+
 /** Feed every measured frame in camera time, also while waiting to start, so the line is there when measuring begins. */
 export function createLiveLines(width: number, height: number, holdFeet = true) {
   const front = createBaselineAnchor(), side = createBaselineAnchor(SIDE_BASELINE_POLICY), foot = createFootHold(width, height);
@@ -37,13 +40,13 @@ export function createLiveLines(width: number, height: number, holdFeet = true) 
   const hipHeight = (lm: readonly Landmark[]): number | null => { const b = frontalFrame(lm, width, height), h = heelMidpoint(lm, width, height); return typeof b === 'string' || typeof h === 'string' ? null : h.y - b.hipMid.y; };
   return (timeMs: number, landmarks: readonly Landmark[] | null, view: ViewKind | null): LiveLines | null => {
     const at = (lm: readonly Landmark[], i: number): Point | null => { const p = sourcePoint(lm, i, width, height); return typeof p === 'string' ? null : p; };
-    const isFront = !!landmarks && view === 'frontal', isSide = !!landmarks && view === 'side';
+    const isOblique = !!landmarks && view === 'oblique', isFront = isOblique || (!!landmarks && view === 'frontal'), isSide = !!landmarks && view === 'side';
     const flex = (s: 'left' | 'right') => landmarks && flexionProxy(kneeAngle(landmarks, s, width, height));
     const straight = (v: number | null) => v !== null && v <= STANDING_MAX_KNEE_FLEXION_DEG;
 
-    const f = isFront ? frontalFrame(landmarks, width, height) : null, heel = isFront ? heelMidpoint(landmarks, width, height) : null;
+    const f = isFront ? frontalFrame(landmarks!, width, height, ...(isOblique ? [0] : [])) : null, heel = isFront ? heelMidpoint(landmarks!, width, height) : null;
     const body = f && typeof f !== 'string' ? f : null;
-    const frontLine = front.update({ timeMs, heel: heel && typeof heel !== 'string' ? heel : null, hipWidthPx: body?.hipWidth ?? null,
+    const frontLine = front.update({ timeMs, heel: heel && typeof heel !== 'string' ? heel : null, hipWidthPx: body && (isOblique ? Math.max(body.hipWidth, OBLIQUE_HIP_SHARE * Math.hypot(body.shoulderMid.x - body.hipMid.x, body.shoulderMid.y - body.hipMid.y)) : body.hipWidth),
       centerX: body && (body.shoulderMid.x + body.hipMid.x) / 2, standing: straight(flex('left')) && straight(flex('right')) });
 
     // The slopes of the same second that set the baseline, as on an uploaded clip.
@@ -62,14 +65,15 @@ export function createLiveLines(width: number, height: number, holdFeet = true) 
     const held = foot.observe({ timeMs, landmarks: landmarks ?? [], side: holdFeet ? near : null, nearFlexDeg: nearFlex });
 
     // Turned away while the label still says frontal (it takes a few seconds): nothing, as on an uploaded clip.
-    if (isFront && !body) return null;
+    if (isFront && !isOblique && !body) return null;
     if (isFront) {
       const toes = ([['left', L.leftToe, L.leftKnee, L.leftHip, L.rightHip], ['right', L.rightToe, L.rightKnee, L.rightHip, L.leftHip]] as const).flatMap(([s, toe, knee, hip, other]) => {
         const t = footInView(landmarks, s) ? at(landmarks, toe) : null, k = at(landmarks, knee);
         return t && k ? [{ x: t.x, y: t.y, kneeY: k.y, out: Math.sign((landmarks[hip]?.x ?? 0) - (landmarks[other]?.x ?? 0)) || 1 }] : [];
       });
       return { baseline: frontLine.state === 'locked' ? { x: frontLine.x, footY: frontLine.heelY, old: front.away() } : null, toes,
-        ...(neutral && body ? { standing: { shoulderDeg: neutral.shoulderTilt, hipDeg: neutral.pelvisTilt, leftDir: body.leftDir }, neutral, lowered: (hipHeight(landmarks) ?? Infinity) < standingHeight * LOWERED_SHARE } : {}) };
+        // ADR-178: from an oblique view the lines are drawn only; nothing is judged against this person's standing values.
+        ...(neutral && body && !isOblique ? { standing: { shoulderDeg: neutral.shoulderTilt, hipDeg: neutral.pelvisTilt, leftDir: body.leftDir }, neutral, lowered: (hipHeight(landmarks) ?? Infinity) < standingHeight * LOWERED_SHARE } : {}) };
     }
     // Facing the camera while the label still says side; only upright, a deep squat widens the shoulders by itself.
     if (near && landmarks && straight(nearFlex) && classifyView(landmarks, width, height) === 'frontal') return null;
@@ -86,4 +90,23 @@ export function createLiveLines(width: number, height: number, holdFeet = true) 
     }
     return null;
   };
+}
+
+/** The same lines for a clip that was analysed as a whole (upload and before/after pages, oblique views: ADR-178), by sample index. */
+export function obliqueLines(samples: readonly Sample[], width: number, height: number): Map<number, LiveLines | null> {
+  const step = createLiveLines(width, height), lines = samples.map(s => step(s.sourceTimeMs, s.tracking.accepted ? s.landmarks : null, 'oblique'));
+  // Before the first full second of standing (or when there is none) the line comes from every upright sample, as on the other views.
+  const feet = samples.map((s, i) => {
+    const b = lines[i] && frontalFrame(s.landmarks, width, height, 0), h = b && heelMidpoint(s.landmarks, width, height);
+    return !b || !h || typeof b === 'string' || typeof h === 'string' ? null
+      : { heel: h, x: (b.shoulderMid.x + b.hipMid.x) / 2, scale: Math.max(b.hipWidth, OBLIQUE_HIP_SHARE * Math.hypot(b.shoulderMid.x - b.hipMid.x, b.shoulderMid.y - b.hipMid.y)) };
+  });
+  const upright = feet.filter((f, i): f is NonNullable<typeof f> => !!f && (['left', 'right'] as const).every(s => (flexionProxy(kneeAngle(samples[i]!.landmarks, s, width, height)) ?? Infinity) <= STANDING_MAX_KNEE_FLEXION_DEG));
+  const median = (v: number[]) => v.sort((a, b) => a - b)[v.length >> 1]!;
+  const first = lines.findIndex(l => l?.baseline);
+  if (upright.length >= BASELINE_POLICY.minLockSamples && first !== 0) {
+    const x = median(upright.map(f => f.x)), footY = median(upright.map(f => f.heel.y)), heelX = median(upright.map(f => f.heel.x));
+    feet.slice(0, first < 0 ? undefined : first).forEach((f, i) => { if (f && Math.abs(f.heel.x - heelX) <= BASELINE_POLICY.relockDistanceHipWidths * f.scale) lines[i] = { ...lines[i]!, baseline: { x, footY, old: false } }; });
+  }
+  return new Map(samples.map((s, i) => [s.sampleIndex, lines[i] ?? null]));
 }

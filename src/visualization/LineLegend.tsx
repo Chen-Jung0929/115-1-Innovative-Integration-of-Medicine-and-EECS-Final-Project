@@ -12,13 +12,13 @@ export function LineLegend({ view, checks = true, standing = false, guides = fal
   /** Line names written on the picture, and the switch for it (left out where the overlay cannot show them). */ names?: boolean; onNames?: (on: boolean) => void;
   /** Switch for the blue lines (live page; left out where the view has none). */ onStanding?: ((on: boolean) => void) | undefined;
 }) {
-  const side = view === 'side', items: Item[] = [];
+  const side = view === 'side', oblique = view === 'oblique', items: Item[] = [];
   if (side) items.push([checks || live ? '上身（髖到肩）和小腿' : '上身（髖到肩）', BODY, false]);
-  else items.push(['肩線、髖關節連線、身體中線', BODY, false]);
+  else items.push([oblique ? '肩線、髖關節連線、身體中線、大腿、小腿' : '肩線、髖關節連線、身體中線', BODY, false]);
   if (checks || standing) {
     items.push(side ? ['基準線：站直時過腳踝的垂直線', REF, false] : ['基準線：站直時的身體中線', REF, false]);
     if (oldBaseline) items.push(['淡色基準線：腳已移動，暫不判斷', REF_OLD, true]);
-    items.push(['腳尖線：看膝蓋的位置', REF, true], side ? ['過髖的垂直線：看上身前傾', REF, true] : ['站直時的肩線和髖線：看有沒有歪', REF, true]);
+    items.push(['腳尖線：看膝蓋的位置', REF, true], ...(oblique ? [] : [side ? ['過髖的垂直線：看上身前傾', REF, true] as Item : ['站直時的肩線和髖線：看有沒有歪', REF, true] as Item]));
   }
   if (guides) {
     items.push(['手腳對齊線：舉手時才出現', REF, true]);
@@ -31,6 +31,7 @@ export function LineLegend({ view, checks = true, standing = false, guides = fal
     <summary aria-label="標線說明"><span className="line-key">{key.map(([t, c]) => <span key={t}><i style={{ background: c }} />{t}</span>)}</span></summary>
     <ul>{items.map(([t, c, dashed]) => <li key={t}><span className="swatch"><i style={{ borderTopColor: c, borderTopStyle: dashed ? 'dashed' : 'solid' }} /></span>{t}</li>)}</ul>
     <p>字的顏色和它說的線相同。{checks ? '骨架變紅的地方和紅底白字：超過門檻；' : alerts && '骨架變紅的地方和左上角的紅色標籤：要注意的地方；'}有框的字：值得留意的觀察或狀態；沒有框的字：線的名稱或正常數值。</p>
+    {oblique && standing && <p>斜角只畫線，不判斷姿勢：從斜的方向看，膝蓋和腳尖線本來就會錯開。</p>}
     {side && (checks || standing) && <p>「%」是和小腿長度相比。</p>}
     {onNames && <p>{checks && '平常只寫偏掉的地方。'}打開「顯示全部文字」會寫出每條線的名稱和數值。</p>}
   </details>

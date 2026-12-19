@@ -66,4 +66,13 @@ describe('words on the video', () => {
     const dy = p.y + p.h / 2 - 300, dx = p.x + p.w / 2 - 200;
     expect(Math.abs(dy)).toBeGreaterThan(0); expect(dx).toBeCloseTo(dy, 0);
   });
+  it('keeps its spot while it is nearly as good as another, and moves when another word needs it', () => {
+    const spots = (memory?: Map<string, { left: number; k: number }>) => (dx: number, other: Word[] = []) => placeWords([{ words: [...other, { ...word('PSIS', 200, 300, 'name'), point: true, part: { x: 188, y: 300 } }], marks: [{ x: 215 + dx, y: 300 }] }], t => t.length * 12, W, H, U, null, memory);
+    const free = spots(), held = spots(new Map()), where = (o: ReturnType<typeof free>) => { const p = o.find(q => q.word.text === 'PSIS')!; return [p.x, p.y]; };
+    expect(where(free(0))).not.toEqual(where(free(60)));
+    const start = where(held(60));
+    for (const dx of [0, 60, 0, 60]) expect(where(held(dx))).toEqual(start);
+    const [a, b] = held(60, [word('上身前傾 46°', 200, 300, 'alert')]);
+    expect(apart(a!, b!)).toBe(true);
+  });
 });

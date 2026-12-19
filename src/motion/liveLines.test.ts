@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Landmark } from '../domain/analysis';
 import { drawBodyReferences } from '../visualization/BodyReferenceOverlay';
 import { makeSample } from '../test/fixtures';
-import { createLiveLines } from './liveLines';
+import { createLiveLines, obliqueLines } from './liveLines';
 
 const W = 1000, H = 1000;
 const pose = (points: Record<number, [number, number]>, visibility = 1): Landmark[] => Array.from({ length: 33 }, (_, i) => ({ x: points[i]?.[0] ?? 0.5, y: points[i]?.[1] ?? 0.2, visibility }));
@@ -32,9 +32,21 @@ describe('standing lines of the live picture', () => {
     const raw = createLiveLines(W, H, false); run(raw, 0, 1500, side(), 'side');
     expect(run(raw, 1600, 2500, side(.1, .04), 'side')!.toes[0]!.x).toBeCloseTo(520);
   });
-  it('oblique or no person: no lines; a hidden foot has no toe line', () => {
+  it('oblique: baseline and toe lines, but no standing values to judge against', () => {
+    const turned = front().map((p, i) => i === 11 ? { ...p, x: .55 } : i === 12 ? { ...p, x: .45 } : i === 23 ? { ...p, x: .52 } : i === 24 ? { ...p, x: .48 } : p);
+    const a = run(createLiveLines(W, H), 0, 1500, turned, 'oblique')!;
+    expect(a.baseline!.x).toBeCloseTo(500); expect(a.toes).toHaveLength(2);
+    expect(a).not.toHaveProperty('neutral'); expect(a).not.toHaveProperty('standing'); expect(a.side).toBeUndefined();
+    const ink = new Proxy({}, { get: () => () => undefined, set: () => true }) as CanvasRenderingContext2D;
+    expect(drawBodyReferences(ink, makeSample({ landmarks: turned }), W, H, 'oblique', a).map(w => w.text)).toEqual(['基準線', '腳尖線', '肩線', '髖關節連線', '身體中線', '大腿', '小腿']);
+    const samples = Array.from({ length: 16 }, (_, i) => makeSample({ sampleIndex: i, sourceTimeMs: i * 100, landmarks: turned }));
+    for (const i of [0, 15]) expect(obliqueLines(samples, W, H).get(i)!.baseline!.x).toBeCloseTo(500);
+    // Half a second of standing is too short to lock; the whole clip still gives the line.
+    expect(obliqueLines(samples.slice(0, 6), W, H).get(2)!.baseline!.x).toBeCloseTo(500);
+    expect(obliqueLines(samples.slice(0, 3), W, H).get(2)!.baseline).toBeNull();
+  });
+  it('no person: no lines; a hidden foot has no toe line', () => {
     const step = createLiveLines(W, H);
-    expect(run(step, 0, 1500, front(), 'oblique')).toBeNull();
     expect(step(1600, null, 'frontal')).toBeNull();
     const hidden = front().map((p, i) => i === 31 ? { ...p, visibility: .6 } : p);
     expect(step(1700, hidden, 'frontal')!.toes.map(t => Math.round(t.x))).toEqual([420]);

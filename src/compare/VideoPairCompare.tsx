@@ -17,6 +17,7 @@ import { AnalysisProgress } from '../app/AnalysisProgress';
 import type { LiveKeep } from '../app/LivePanel';
 import { durationLabel } from '../app/analysisTiming';
 import { PairReviewWindow } from './PairReviewWindow';
+import { obliqueLines } from '../motion/liveLines';
 import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
 import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
@@ -278,6 +279,13 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       s.metadata.sourceHeightPx,undefined,undefined,undefined,angleModelVariant(s.metadata.model)!=='heavy').map(f=>[f.sampleIndex,f]));
     return {before:build(sessions.before),after:build(sessions.after)};
   },[sessions]);
+  /** Oblique clips: the blue reference lines, drawn only (ADR-178). */
+  const beforeView = viewOf('before'), afterView = viewOf('after');
+  const oblique = useMemo(() => {
+    if (!sessions) return null;
+    const build = (s: Session, view: typeof beforeView) => view === 'oblique' ? obliqueLines(s.samples, s.metadata.sourceWidthPx, s.metadata.sourceHeightPx) : null;
+    return { before: build(sessions.before, beforeView), after: build(sessions.after, afterView) };
+  }, [sessions, beforeView, afterView]);
   /** Hip, trunk and shank of both clips, in the same source as the compared knee. */
   const others = useMemo(() => {
     if (!sessions || !inputs) return null;
@@ -477,7 +485,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   const legends = new Map(roles.flatMap(r => {
     const f = postureFor(r);
     if (!f?.tracked) return [];
-    const view = linesDrawn(f) ? f.view : null, kind = pelvis[r]?.points.kind, oldBaseline = view === 'side' ? f.sideFootAway : view !== null && f.footAway;
+    const view = linesDrawn(f) ? f.view : oblique?.[r] ? 'oblique' as const : null, kind = pelvis[r]?.points.kind, oldBaseline = view === 'side' ? f.sideFootAway : view === 'frontal' && f.footAway;
     return [[[view, kind, oldBaseline].join(), { view, kind, oldBaseline }] as const];
   }));
   const changeText = (deg: number | null) => deg === null ? '無法估計' :
@@ -546,7 +554,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
             {session && frame && <Overlay sample={sampleWithFootHold(frame.drawn ?? frame.sample, posture?.footHold)} width={width} height={height} side="both" muted={showLines} />}
             {session && frame && showLines && <FrontalOverlay sample={sampleWithFootHold(frame.drawn ?? frame.sample, posture?.footHold)} frame={posture} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
             {/* Oblique: no posture checks, so only the body lines, like the live and upload pages. */}
-            {session && frame && showLines && !linesDrawn(posture) && <BodyReferenceOverlay sample={frame.drawn ?? frame.sample} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
+            {session && frame && showLines && !linesDrawn(posture) && <BodyReferenceOverlay sample={frame.drawn ?? frame.sample} {...(oblique?.[role] && { shown: 'oblique' as const, lines: frame.sample && oblique[role]!.get(frame.sample.sampleIndex) })} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
             {session && drawn && posture && pills[role]?.tone === 'bad' && <CueLines cues={posture.cues} landmarks={(sampleWithFootHold(drawn, posture.footHold) ?? drawn).landmarks} width={width} height={height}/>}
             {session && showLines && pelvis[role] && <PelvisOverlay sample={sampleWithFootHold(pelvis[role].sample, posture?.footHold) ?? pelvis[role].sample} points={pelvis[role].points} width={width} height={height} board={wordBoards[role]} names={lineNames}/>}
             {session && frame && showLines && <OverlayWords board={wordBoards[role]} width={width} height={height}/>}
@@ -627,7 +635,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       </div>}
       {report && <div className="pair-notes">
         {!playing && !shownFrames && !seekError && <p className="small">正在對照影格…</p>}
-        {showLines && [...legends].map(([key,{view,kind,oldBaseline}],i)=><LineLegend key={key} view={view} checks={view !== null} oldBaseline={oldBaseline} pelvis={kind} names={lineNames} {...(i===0?{onNames:setLineNames}:{})}/>)}
+        {showLines && [...legends].map(([key,{view,kind,oldBaseline}],i)=><LineLegend key={key} view={view} checks={view !== null && view !== 'oblique'} standing={view === 'oblique'} oldBaseline={oldBaseline} pelvis={kind} names={lineNames} {...(i===0?{onNames:setLineNames}:{})}/>)}
       </div>}
       </PairReviewWindow>
     </section>
