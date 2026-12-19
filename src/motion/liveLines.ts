@@ -35,7 +35,8 @@ const OBLIQUE_HIP_SHARE = 0.4;
 
 /** Feed every measured frame in camera time, also while waiting to start, so the line is there when measuring begins. */
 export function createLiveLines(width: number, height: number, holdFeet = true) {
-  const front = createBaselineAnchor(), side = createBaselineAnchor(SIDE_BASELINE_POLICY), foot = createFootHold(width, height);
+  // Oblique has its own: standing turned away must not become what a front view is compared with.
+  const front = createBaselineAnchor(), slant = createBaselineAnchor(), side = createBaselineAnchor(SIDE_BASELINE_POLICY), foot = createFootHold(width, height);
   let upright: { timeMs: number; landmarks: readonly Landmark[] }[] = [], lockedAt: number | null = null, neutral: Neutral | null = null, standingHeight = 0;
   const hipHeight = (lm: readonly Landmark[]): number | null => { const b = frontalFrame(lm, width, height), h = heelMidpoint(lm, width, height); return typeof b === 'string' || typeof h === 'string' ? null : h.y - b.hipMid.y; };
   return (timeMs: number, landmarks: readonly Landmark[] | null, view: ViewKind | null): LiveLines | null => {
@@ -46,11 +47,13 @@ export function createLiveLines(width: number, height: number, holdFeet = true) 
 
     const f = isFront ? frontalFrame(landmarks!, width, height, ...(isOblique ? [0] : [])) : null, heel = isFront ? heelMidpoint(landmarks!, width, height) : null;
     const body = f && typeof f !== 'string' ? f : null;
-    const frontLine = front.update({ timeMs, heel: heel && typeof heel !== 'string' ? heel : null, hipWidthPx: body && (isOblique ? Math.max(body.hipWidth, OBLIQUE_HIP_SHARE * Math.hypot(body.shoulderMid.x - body.hipMid.x, body.shoulderMid.y - body.hipMid.y)) : body.hipWidth),
-      centerX: body && (body.shoulderMid.x + body.hipMid.x) / 2, standing: straight(flex('left')) && straight(flex('right')) });
+    const feet = { timeMs, heel: heel && typeof heel !== 'string' ? heel : null, hipWidthPx: body && (isOblique ? Math.max(body.hipWidth, OBLIQUE_HIP_SHARE * Math.hypot(body.shoulderMid.x - body.hipMid.x, body.shoulderMid.y - body.hipMid.y)) : body.hipWidth),
+      centerX: body && (body.shoulderMid.x + body.hipMid.x) / 2, standing: straight(flex('left')) && straight(flex('right')) };
+    const nobody = { ...feet, heel: null, hipWidthPx: null, centerX: null };
+    const frontLine = front.update(isOblique ? nobody : feet), slantLine = slant.update(isOblique ? feet : nobody);
 
     // The slopes of the same second that set the baseline, as on an uploaded clip.
-    if (body && straight(flex('left')) && straight(flex('right'))) upright = [...upright.filter(q => timeMs - q.timeMs <= 1000), { timeMs, landmarks: landmarks! }];
+    if (body && !isOblique && straight(flex('left')) && straight(flex('right'))) upright = [...upright.filter(q => timeMs - q.timeMs <= 1000), { timeMs, landmarks: landmarks! }];
     if (frontLine.state !== 'locked') { neutral = null; lockedAt = null; }
     else if (frontLine.lockedAtMs !== lockedAt) {
       lockedAt = frontLine.lockedAtMs;
@@ -71,7 +74,8 @@ export function createLiveLines(width: number, height: number, holdFeet = true) 
         const t = footInView(landmarks, s) ? at(landmarks, toe) : null, k = at(landmarks, knee);
         return t && k ? [{ x: t.x, y: t.y, kneeY: k.y, out: Math.sign((landmarks[hip]?.x ?? 0) - (landmarks[other]?.x ?? 0)) || 1 }] : [];
       });
-      return { baseline: frontLine.state === 'locked' ? { x: frontLine.x, footY: frontLine.heelY, old: front.away() } : null, toes,
+      const line = isOblique ? slantLine : frontLine;
+      return { baseline: line.state === 'locked' ? { x: line.x, footY: line.heelY, old: (isOblique ? slant : front).away() } : null, toes,
         // ADR-178: from an oblique view the lines are drawn only; nothing is judged against this person's standing values.
         ...(neutral && body && !isOblique ? { standing: { shoulderDeg: neutral.shoulderTilt, hipDeg: neutral.pelvisTilt, leftDir: body.leftDir }, neutral, lowered: (hipHeight(landmarks) ?? Infinity) < standingHeight * LOWERED_SHARE } : {}) };
     }
@@ -81,8 +85,8 @@ export function createLiveLines(width: number, height: number, holdFeet = true) 
       const lm = withHeldFoot(landmarks, held), [, , knee, , heelAt, toeAt] = LATERAL_INDICES[near];
       const t = footInView(landmarks, near) ? at(lm, toeAt) : null, k = at(lm, knee), e = at(lm, heelAt);
       // Held heel and toe only; the ankle that scales the distance stays raw (ADR-152).
-      const feet = held && { ...held, points: held.points.filter(q => q.index !== FOOT_POINTS[held.side][0]) };
-      const past = measureLateral(withHeldFoot(landmarks, feet), width, height).kneeForward;
+      const heldFeet = held && { ...held, points: held.points.filter(q => q.index !== FOOT_POINTS[held.side][0]) };
+      const past = measureLateral(withHeldFoot(landmarks, heldFeet), width, height).kneeForward;
       const shoulder = measureSidePlumb(landmarks, width, height, near, side.away() ? null : sideLine.x).shoulder;
       return { side: { near, facing: e && t ? Math.sign(t.x - e.x) || 1 : 1, shoulderAhead: shoulder.valid ? shoulder.value : null, kneePast: t && past.valid ? past.value : null },
         baseline: sideLine.state === 'locked' ? { x: sideLine.x, footY: sideLine.heelY, old: side.away() } : null,

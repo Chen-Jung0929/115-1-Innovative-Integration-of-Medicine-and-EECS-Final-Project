@@ -70,9 +70,18 @@ describe('words on the video', () => {
     const spots = (memory?: Map<string, { left: number; k: number }>) => (dx: number, other: Word[] = []) => placeWords([{ words: [...other, { ...word('PSIS', 200, 300, 'name'), point: true, part: { x: 188, y: 300 } }], marks: [{ x: 215 + dx, y: 300 }] }], t => t.length * 12, W, H, U, null, memory);
     const free = spots(), held = spots(new Map()), where = (o: ReturnType<typeof free>) => { const p = o.find(q => q.word.text === 'PSIS')!; return [p.x, p.y]; };
     expect(where(free(0))).not.toEqual(where(free(60)));
-    const start = where(held(60));
-    for (const dx of [0, 60, 0, 60]) expect(where(held(dx))).toEqual(start);
+    const start = where(held(0)); // Moved off the joint; it does not go back and forth with it.
+    expect(start).not.toEqual(where(free(60)));
+    for (const dx of [60, 0, 60, 0]) expect(where(held(dx))).toEqual(start);
     const [a, b] = held(60, [word('上身前傾 46°', 200, 300, 'alert')]);
     expect(apart(a!, b!)).toBe(true);
+    // A joint comes under the word: every place it can come from, the word neither stays on it nor disappears while there is room.
+    for (const point of [true, false]) for (let dx = -20; dx <= 60; dx += 5) for (let dy = -30; dy <= 30; dy += 5) {
+      const memory = new Map(), put = (marks: { x: number; y: number }[]) => placeWords([{ words: [{ ...word('肩線', 200, 300, 'name'), part: { x: 188, y: 300 }, ...(point ? { point } : {}) }], marks }], t => t.length * 12, W, H, U, null, memory);
+      const mark = { x: 200 + dx, y: 300 + dy }, covers = (q: { x: number; y: number; w: number; h: number }) => mark.x > q.x && mark.x < q.x + q.w && mark.y > q.y && mark.y < q.y + q.h;
+      put([]); for (let i = 0; i < 5; i++) put([mark]);
+      const now = put([mark]);
+      expect(now, `${dx},${dy}`).toHaveLength(1); expect(covers(now[0]!), `${dx},${dy}`).toBe(false);
+    }
   });
 });

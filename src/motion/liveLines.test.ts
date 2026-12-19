@@ -45,6 +45,13 @@ describe('standing lines of the live picture', () => {
     expect(obliqueLines(samples.slice(0, 6), W, H).get(2)!.baseline!.x).toBeCloseTo(500);
     expect(obliqueLines(samples.slice(0, 3), W, H).get(2)!.baseline).toBeNull();
   });
+  it('standing oblique first does not change what a front view is compared with', () => {
+    const tilted = front().map((p, i) => i === 11 ? { ...p, x: .56, y: p.y + .02 } : i === 12 ? { ...p, x: .44 } : p);
+    const step = createLiveLines(W, H); run(step, 0, 3000, tilted, 'oblique');
+    const a = run(step, 3100, 7000, front(), 'frontal')!;
+    expect(a.standing!.shoulderDeg).toBeCloseTo(0, 3); expect(a.neutral).toBeDefined();
+    expect(run(step, 7100, 7300, front(.15), 'frontal')!.lowered).toBe(true);
+  });
   it('no person: no lines; a hidden foot has no toe line', () => {
     const step = createLiveLines(W, H);
     expect(step(1600, null, 'frontal')).toBeNull();

@@ -29,7 +29,7 @@ import { Metric } from './Metric';
 import { OBLIQUE_NOTE, PelvicMetric, usePelvicWeights } from './PelvicTilt';
 import { clampBody, pelvisAtTime, sessionPelvicTiltAsync, type BodySize, type PelvicPoint } from '../motion/pelvicTilt';
 import { obliqueLines } from '../motion/liveLines';
-import { BodyReferenceOverlay, referenceView } from '../visualization/BodyReferenceOverlay';
+import { BodyReferenceOverlay, lyingDown, referenceView } from '../visualization/BodyReferenceOverlay';
 import { canDrawPelvis, PelvisOverlay, pelvisPointsForFrame, pelvisViewForClip } from '../visualization/PelvisOverlay';
 import { angleModelVariant, loadAngleStudent, pelvisModelVariant, usePelvisStudent, type AngleModelVariant } from './studentAsset';
 import type { AngleStudentModel } from '../biomechanics/angleStudent';
@@ -527,7 +527,7 @@ export function App() {
         </VideoReview>
         {showReferenceLines && useSquatOverlay
           ? <LineLegend names={lineNames} onNames={setLineNames} view={frontalFrame?.view} guides={moreGuides && (frontalFrame?.view === 'side' || !frontalFrame?.approximate)} oldBaseline={frontalFrame?.view === 'side' ? !!frontalFrame?.sideFootAway : !!frontalFrame?.footAway} pelvis={pelvisDrawing?.kind} />
-          : showReferenceLines && <LineLegend names={lineNames} onNames={setLineNames} view={drawn && referenceView(drawn.landmarks, sourceWidth, sourceHeight, oblique && 'oblique')} checks={false} standing={!!oblique} pelvis={pelvisDrawing?.kind} />}
+          : showReferenceLines && <LineLegend names={lineNames} onNames={setLineNames} view={drawn && referenceView(drawn.landmarks, sourceWidth, sourceHeight, oblique && 'oblique')} checks={false} standing={!!oblique && !!drawn && !lyingDown(drawn.landmarks, sourceWidth, sourceHeight)} pelvis={pelvisDrawing?.kind} />}
         {pelvisDrawing?.source === 'enhancer' && <p className="small muted">目前使用備用的骨盆估計。</p>}
         {showSquatLines && session && !selecting && frontalFrame?.calibration==='whole-video' && frontalFrame.view==='frontal' && !everStoodStill && <p className="muted small">找不到站穩的畫面，基準線用最接近站直的幾格。</p>}
         <div className="speed" role="group" aria-label="播放速度"><span className="muted small">播放速度</span><div className="segmented small-seg">{SPEEDS.map(r=><button key={r} aria-pressed={speed===r} onClick={()=>setSpeed(r)}>{r===1?'正常':`${r}×`}</button>)}</div></div>

@@ -37,7 +37,8 @@ export type WordBoard = Map<string, BoardEntry>;
 
 interface Box { x: number; y: number; w: number; h: number }
 export interface PlacedWord extends Box { word: Word; /** Moved away from its part: join them with a thin line. */ leader: boolean; /** Where that line runs, box to part. */ from?: Point; to?: Point }
-const turn = (w: Word) => w.point ? 0 : w.value ? 1 : 2;
+/** A name that must stay level with its slanted line has few places, so it chooses before names that can go anywhere. */
+const turn = (w: Word) => w.point ? 0 : w.value ? 1 : w.slope !== undefined || w.level !== 'name' ? 2 : 3;
 const RANK = { hint: 0, alert: 0, note: 1, name: 2 } as const;
 /** Size of a hint next to the other words, kept narrow enough for one line on a phone. */
 const hintScale = (unit: number, width: number) => Math.min(1.8, width * 0.056 / (unit * 5));
@@ -50,7 +51,7 @@ const shared = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - 
 export type WordMemory = Map<string, { left: number; k: number }>;
 /**
  * What it costs to leave last frame's spot (ADR-178). Each frame used to pick its best spot from scratch, so near a tie a word
- * jumped up and down while the body moved. Covering another word still costs far more, so it moves when it has to.
+ * jumped up and down while the body moved. A spot that now covers a joint or another word is given up at once.
  */
 const STAY = 110;
 
@@ -77,7 +78,8 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
     // The same word whatever its number; two ASIS are told apart by their order.
     const plain = `${word.text.replace(/[-−\d]+/g, '#')}|${word.align}`, count = (nth.get(plain) ?? 0) + 1, key = `${plain}|${count}`, last = memory?.get(key);
     nth.set(plain, count);
-    let best: { box: Box; cost: number; hit: number; leader: boolean; from: Point; to: Point; spot: { left: number; k: number } } | null = null;
+    type Spot = { box: Box; cost: number; hit: number; spoilt: boolean; leader: boolean; from: Point; to: Point; spot: { left: number; k: number } };
+    let best: Spot | null = null, stayed: Spot | null = null;
     // Beside its part first, then a little further out on the same side, then across it.
     const out = word.align === 'center' ? 0 : word.align === 'right' ? -unit : unit;
     // On a slanted line: on it, or just beside it.
@@ -98,10 +100,15 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
       const crossed = placed.some(p => (leader && runsThrough(from, to, p)) || (p.leader && runsThrough(p.from!, p.to!, box)));
       // Past someone else's ring or line end it would be read as theirs: a plain name is then left out.
       const passed = leader ? marks.filter(m => m.named && Math.hypot(m.x - part.x, m.y - part.y) > unit * 4 && runsThrough(from, to, { x: m.x - unit * 2, y: m.y - unit * 2, w: unit * 4, h: unit * 4 })).length : 0;
-      const cost = (crossed ? 500 : 0) + passed * 60 + (leader ? 12 + reach / unit * (word.point ? 4 : 2) : 0) + Math.max(0, Math.abs(k * step) - run) / step * 120 + (hit > 0 ? 1000 + hit * 1000 : 0) + onMarks + Math.abs(by + h / 2 - y) / step * 22 + (left === across && left !== here ? 30 : Math.abs(left - here) / unit * 1.6) + Math.abs(bx - left - slide) / unit * 2 + (last && (last.left !== way || last.k !== k) ? STAY : 0);
-      if (!best || cost < best.cost) best = { box, cost, hit: hit + (crossed || ((passed > 0 || onMarks >= 130) && !word.point && !word.value) ? 1 : 0), leader, from, to, spot: { left: way, k } };
+      const cost = (crossed ? 500 : 0) + passed * 60 + (leader ? 12 + reach / unit * (word.point ? 4 : 2) : 0) + Math.max(0, Math.abs(k * step) - run) / step * 120 + (hit > 0 ? 1000 + hit * 1000 : 0) + onMarks + Math.abs(by + h / 2 - y) / step * 22 + (left === across && left !== here ? 30 : Math.abs(left - here) / unit * 1.6) + Math.abs(bx - left - slide) / unit * 2;
+      const blocked = hit + (crossed || ((passed > 0 || onMarks >= 130) && !word.point && !word.value) ? 1 : 0);
+      const it: Spot = { box, cost, hit: blocked, spoilt: blocked > 0 || passed > 0 || onMarks >= 130, leader, from, to, spot: { left: way, k } };
+      if (last && last.left === way && last.k === k) stayed = it;
+      if (!best || cost < best.cost) best = it;
     }
-    if (best) memory?.set(key, best.spot);
+    // Not when last frame's spot now covers a joint or another word, or would leave the word out, while another spot is free.
+    if (stayed && best && (!(stayed as Spot).spoilt || (best as Spot).spoilt) && (stayed as Spot).cost < (best as Spot).cost + STAY) best = stayed;
+    if (best && (best as Spot).hit === 0) memory?.set(key, (best as Spot).spot);
     if (!best || (best.hit > 0 && word.level === 'name')) continue;
     const b = best.box, far = Math.hypot(Math.max(b.x - x, 0, x - b.x - w), Math.max(b.y - y, 0, y - b.y - h));
     if (word.level === 'name' && far > h * NAME_REACH) continue;

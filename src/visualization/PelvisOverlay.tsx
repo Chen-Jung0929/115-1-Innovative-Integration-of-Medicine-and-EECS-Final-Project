@@ -275,6 +275,15 @@ export function drawPelvis(ctx: CanvasRenderingContext2D, sample: Sample, points
   }
 }
 
+/**
+ * Which way the person faces on the picture, 1 to the right: the near foot's direction, not which mark is further left, since
+ * deep in a squat ASIS and PSIS pass each other and their names swapped sides. With the foot end-on, the marks decide.
+ */
+export function facingOnPicture(landmarks: Sample['landmarks'], asisX: number, psisX: number, width: number, mirrored: boolean): 1 | -1 {
+  const [, , , , heel, toe] = LATERAL_INDICES[nearSide(landmarks)], foot = ((landmarks[toe]?.x ?? 0) - (landmarks[heel]?.x ?? 0)) * width;
+  return (Math.abs(foot) > overlayUnit(width) * 3 ? (mirrored ? -foot : foot) : asisX - psisX) < 0 ? -1 : 1;
+}
+
 export function PelvisOverlay({ sample, points, width, height, board, mirrored = false, names = false }: { sample: Sample; points: PelvisDrawing; width: number; height: number; board: WordBoard; mirrored?: boolean; /** Write ASIS, PSIS and C7 beside the marks. */ names?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -286,9 +295,7 @@ export function PelvisOverlay({ sample, points, width, height, board, mirrored =
     const unit = overlayUnit(width), flip = (p: Point): Point => mirrored ? { x: width - p.x, y: p.y } : p;
     const marks: [string, Point][] = points.kind === 'frontal' ? [['ASIS', points.asisLeft], ['ASIS', points.asisRight]] : [['ASIS', points.asis], ['PSIS', points.psis], ...(points.c7 ? [['C7', points.c7] as [string, Point]] : [])];
     const at = marks.map(([name, p]) => ({ name, p: flip(p) })), mid = (at[0]!.p.x + at[1]!.p.x) / 2;
-    // The way the near foot points, not which mark is further left: deep in a squat the two marks pass each other and the names swapped sides.
-    const [, , , , heel, toe] = LATERAL_INDICES[nearSide(sample.landmarks)], foot = (sample.landmarks[toe]?.x ?? 0) - (sample.landmarks[heel]?.x ?? 0);
-    const forward = Math.sign(points.kind === 'side' && Math.abs(foot * width) > unit * 3 ? (mirrored ? -foot : foot) : at[0]!.p.x - at[1]!.p.x) || 1;
+    const forward = facingOnPicture(sample.landmarks, at[0]!.p.x, at[1]!.p.x, width, mirrored);
     const words = !names ? [] : at.map(({ name, p }): Word => {
       const right = points.kind === 'frontal' ? p.x >= mid : name === 'ASIS' ? forward > 0 : forward < 0;
       return { text: name, at: { x: p.x + (right ? 5 : -5) * unit, y: p.y }, align: right ? 'left' : 'right', level: 'name', point: true, color: EST, part: p };
