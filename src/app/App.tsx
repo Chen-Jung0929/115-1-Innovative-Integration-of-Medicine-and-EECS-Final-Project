@@ -23,7 +23,7 @@ import type { AngleValue } from '../domain/measurement';
 import { downloadFile, toCsv } from '../export/csv';
 import { Overlay } from '../visualization/Overlay';
 import type { SubjectSelection } from '../domain/tracking';
-import { AngleChart, CHART_METRICS, MODEL_CHART_METRICS, type ChartMetric } from '../visualization/AngleChart';
+import { AngleChart, CHART_METRICS, MODEL_CHART_METRICS, UPRIGHT_CHART_METRICS, type ChartMetric } from '../visualization/AngleChart';
 import { hipFlexionProxy } from '../biomechanics/posture';
 import { Metric } from './Metric';
 import { OBLIQUE_NOTE, PelvicMetric, usePelvicWeights } from './PelvicTilt';
@@ -74,7 +74,6 @@ const SCOPE_TEXT: Record<VideoActivity, string> = {
   'push-up': '顯示骨架、膝、髖角度與這個動作的角度。', other: '顯示骨架、膝、髖角度與這個動作的角度。', unspecified: '顯示骨架、標線和角度，不指定動作。',
 };
 /** Curves about the posture of a body on its feet. */
-const UPRIGHT_CHART_METRICS: readonly ChartMetric[] = ['trunkLean', 'kneeToe', 'pelvicTilt'];
 /** Which readouts a recognised exercise gets: squat and sit-to-stand have their own; the rest show skeleton and knee angles. */
 function recognisedView(a: RecognisedActivity | null): VideoActivity {
   return a === 'squat' || a === 'sit-to-stand' || a === 'push-up' ? a : a ? 'other' : 'unspecified';
@@ -317,14 +316,15 @@ export function App() {
   const farLegLength = useMemo(() => nearLegLength(poses3d, farSide), [poses3d, farSide]);
   /** Not checked as a squat (ADR-180): the same lines as the live page for any movement. */
   const general = useMemo(() => !squatChecks && clipView && session && info ? clipLines(session.samples, info.width, info.height, clipView) : null, [squatChecks, clipView, session, info]);
-  /** Mostly off the feet (push-up, lying): a lean from the vertical says nothing about the posture there. */
   /** Off the feet (push-up, lying), sample by sample; a squat never is. Nothing measured against the vertical means anything there. */
-  const lyingAt = (s: Sample | undefined) => !!s?.tracking.accepted && !!info && !squatAt(s.sourceTimeMs) && offFeet(s.landmarks, info.width, info.height);
+  const lyingAt = useCallback((s: Sample | undefined) => !!s?.tracking.accepted && !!info && !squatAt(s.sourceTimeMs) && offFeet(s.landmarks, info.width, info.height),
+    // squatAt is rebuilt on every render; these are what it reads.
+    [info, segments, chosenActivity, markerReview, liveUsedModel]);
   const lyingNow = lyingAt(sample);
   /** Obliquely, the lean of a trunk that stays near upright is read on the picture (ADR-181). */
   const trunkViewAt = useCallback((s: Sample) => clipView === 'oblique' && !squatAt(s.sourceTimeMs) && !TRUNK_BENDS.includes(exerciseAt(s.sourceTimeMs)) ? 'side' as const : clipView,
     // squatAt and exerciseAt are rebuilt on every render; these are what they read.
-    [clipView, segments, chosenActivity, liveUsedModel]);
+    [clipView, segments, chosenActivity, markerReview, liveUsedModel]);
   const trunkView = sample ? trunkViewAt(sample) : clipView;
   const lyingClip = !!session && session.samples.some(s => s.tracking.accepted) && session.samples.every(s => !s.tracking.accepted || lyingAt(s));
   const sideIndex = useMemo(() => new Set(frontal.filter(sagittalView).map(f => f.sampleIndex)), [frontal]);
@@ -350,7 +350,7 @@ export function App() {
   const exerciseRows = exerciseReadings(shownExercise, sample?.landmarks, sourceWidth, sourceHeight, exerciseView(clipView, cameraView), sample?.tracking.armJump)
     // The same number as the general card below.
     .filter(row => row.id !== 'trunk-forward' || lyingNow);
-  /** The marker model learned squats and sit-to-stand only; other movements get the points too, with a line saying so (ADR-180). */
+  /** The marker model learned squats and sit-to-stand only; other movements get the points too (ADR-180). */
   const markersTrained = squatChecks || activity === 'sit-to-stand';
   const markerSample = showReferenceLines && canDrawPelvis(drawn, sourceWidth, sourceHeight) && (markersTrained || !offFeet(drawn.landmarks, sourceWidth, sourceHeight)) ? drawn : undefined;
   const wholeFrameMarkers = session?.run?.pipeline.id !== 'roi-crop';
@@ -606,7 +606,7 @@ export function App() {
     {workspace?.hint}
     <section className="card" aria-labelledby="chart-title" hidden={!session}><div className="card-head"><h2 id="chart-title">角度曲線與匯出</h2>
       {session && <label className="compact">曲線指標<select aria-label="曲線指標" value={chartShown} onChange={e=>setChartMetric(e.target.value as ChartMetric)}>{(Object.keys(CHART_METRICS) as ChartMetric[]).filter(k => k !== 'kneeLive' && chartOffered(k)).map(k=><option key={k} value={k}>{CHART_METRICS[k].label}</option>)}</select></label>}</div>
-      {session ? <><AngleChart samples={session.samples} side={side} timeMs={timeMs} metric={chartShown} poses={poses3d} size={{ width: session.metadata.sourceWidthPx, height: session.metadata.sourceHeightPx }} pelvic={pelvic} model={modelFlexMap} view={trunkViewAt} caution={chartShown==='pelvicTilt'&&obliqueIndex.size>0} />{chartShown==='pelvicTilt'&&obliqueIndex.size>0&&<p className="caution-note">{OBLIQUE_NOTE}</p>}{MODEL_CHART_METRICS.includes(chartShown)&&<p className="muted small">模型估計，和站直比彎了多少。</p>}{chartShown.endsWith('3d')&&!session.samples.some(s=>s.landmarks.some(p=>p.world))&&<p>這次分析沒有 3D 骨架點，請重新分析。</p>}{chartShown!=='knee'&&chartShown!=='knee3d'&&chartShown!=='kneeModel'&&!session.samples.some(s=>s.posture)&&<p>此分析版本沒有姿勢指標，請重新分析。</p>}
+      {session ? <><AngleChart samples={session.samples} side={side} timeMs={timeMs} metric={chartShown} poses={poses3d} size={{ width: session.metadata.sourceWidthPx, height: session.metadata.sourceHeightPx }} pelvic={pelvic} model={modelFlexMap} view={trunkViewAt} hidden={lyingAt} caution={chartShown==='pelvicTilt'&&obliqueIndex.size>0} />{chartShown==='pelvicTilt'&&obliqueIndex.size>0&&<p className="caution-note">{OBLIQUE_NOTE}</p>}{MODEL_CHART_METRICS.includes(chartShown)&&<p className="muted small">模型估計，和站直比彎了多少。</p>}{chartShown.endsWith('3d')&&!session.samples.some(s=>s.landmarks.some(p=>p.world))&&<p>這次分析沒有 3D 骨架點，請重新分析。</p>}{chartShown!=='knee'&&chartShown!=='knee3d'&&chartShown!=='kneeModel'&&!session.samples.some(s=>s.posture)&&<p>此分析版本沒有姿勢指標，請重新分析。</p>}
         <p className="muted small">已分析 {session.samples.length} 格（每秒約 {hz} 格）· 看不清楚的地方曲線會斷開</p>
         <div className="actions">
         <button className="secondary" onClick={() => downloadFile(`knee-${session.metadata.sessionId}.csv`, toCsv(session, { pelvic, body, oblique: obliqueIndex, shown: uploadShownAngles(session.samples, session.metadata.sourceWidthPx, session.metadata.sourceHeightPx, { view: clipView, poses: poses3d, model: modelFlexMap, bend: s => modelAt(s.sourceTimeMs), lying: lyingAt, trunkView: trunkViewAt }) }), 'text/csv;charset=utf-8')}>下載 CSV</button>

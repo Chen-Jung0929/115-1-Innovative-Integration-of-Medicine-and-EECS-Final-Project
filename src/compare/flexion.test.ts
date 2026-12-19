@@ -116,5 +116,9 @@ describe('before/after bending uses the same source rule as the other pages (ADR
     const mixed = uploadShownAngles(side('c', 80).samples, 1000, 1000, { view: 'side', poses: null, model: null, bend: () => true, lying: s => s.sampleIndex < 20 });
     expect(mixed.get(19)).toMatchObject({ trunkLean: null, shankLean: null }); expect(mixed.get(19)!.hip.left).not.toBeNull();
     expect(mixed.get(21)).toEqual(from);
+    // An oblique trunk read on the picture is exported as 2D, not by its view (ADR-181).
+    const clip = side('c', 80), by = (v: 'side' | 'oblique') => toCsv(clip, { shown: uploadShownAngles(clip.samples, 1000, 1000, { view: 'oblique', poses: null, model: null, bend: () => true, trunkView: () => v }) });
+    const source = (csv: string) => { const [head, ...lines] = csv.trim().split('\r\n').map(l => l.slice(1, -1).split('","')); return new Set(lines.filter(l => l[head!.indexOf('joint')] === 'trunk_lean' && l[head!.indexOf('shown_deg')]).map(l => l[head!.indexOf('shown_source')])); };
+    expect([...source(by('side'))]).toEqual(['2d']); expect(source(by('oblique')).has('2d')).toBe(false);
   });
 });

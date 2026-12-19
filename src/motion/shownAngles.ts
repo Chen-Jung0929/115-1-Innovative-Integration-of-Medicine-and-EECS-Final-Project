@@ -8,9 +8,9 @@ import { flexionSource, type FlexionSource } from './primaryAngle';
 import { sessionFlexion, type SessionPoses } from './world3d';
 
 /** What a page showed for one sample. Live samples carry their own (`liveAngles`); uploads are worked out here for the CSV. */
-export type ShownAngles = Omit<LiveAngles, 'source'> & { source: FlexionSource };
+export type ShownAngles = Omit<LiveAngles, 'source'> & { source: FlexionSource; /** How the trunk lean was read, when not simply by the view (ADR-181). */ trunkSource?: '2d' | '3d' };
 export const TRUNK_LEAN_3D_DEFINITION = 'trunk-lean-world-vertical-v1';
-export const UPLOAD_ANGLES_VERSION = `upload-angles-2d-side-model-or-3d-else-v2;oblique-trunk=${TRUNK_LEAN_3D_DEFINITION}`;
+export const UPLOAD_ANGLES_VERSION = `upload-angles-2d-side-model-or-3d-else-v3;oblique-trunk=image-unless-bending;bending-trunk=${TRUNK_LEAN_3D_DEFINITION}`;
 
 /** Side and oblique. Left out from the front, where the lean is not what a front-view clip is filmed for. */
 export const trunkLeanShown = (view: ViewKind | null | undefined): boolean => view === 'side' || view === 'oblique';
@@ -43,10 +43,11 @@ export function uploadShownAngles(samples: readonly Sample[], width: number, hei
         : source === '3d' ? sessionFlexion(poses, s, joint, side) : clinicalFlexion(s.landmarks, width, height, joint, side, angle)?.valueDeg ?? null;
     };
     const shank = !lying && (view === 'side' || view === 'oblique') ? shankLean(s, width, height) : null;
-    return [s.sampleIndex, { view, source,
+    const trunkBy = trunkView ? trunkView(s) : view;
+    return [s.sampleIndex, { view, source, trunkSource: trunkBy === 'oblique' ? '3d' : '2d',
       knee: { left: of('knee', 'left'), right: of('knee', 'right') },
       hip: { left: of('hip', 'left'), right: of('hip', 'right') },
-      trunkLean: !lying ? trunkLeanFrom(trunkView ? trunkView(s) : view, s) : null,
+      trunkLean: !lying ? trunkLeanFrom(trunkBy, s) : null,
       shankLean: shank?.tibiaLean.valid ? { deg: shank.tibiaLean.value, side: shank.side } : null }] as const;
   }));
 }

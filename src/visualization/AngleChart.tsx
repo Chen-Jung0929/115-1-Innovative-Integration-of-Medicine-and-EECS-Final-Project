@@ -26,12 +26,22 @@ export const CHART_METRICS: Record<ChartMetric, { label: string; aria: string; a
   pelvicTilt: { label: '骨盆前傾變化（相對站直，試驗）', aria: '骨盆前傾相對站直時的變化時間曲線（試驗，側面或斜角拍攝）；+ = 更往前傾，− = 往後捲；無效取樣為斷點', axis: '相對站直（°，+ 前傾）', domain: ['auto', 'auto'], bilateral: false },
   kneeToe: { label: '膝對腳尖線', aria: '左右膝相對腳尖鉛垂線位置時間曲線；無效取樣為斷點', axis: '髖寬（+ = 膝在內側）', domain: ['auto', 'auto'], bilateral: true },
 };
-/** Source frame size for the signed flexion (aspect-corrected pixels). */
 /** The view the trunk lean is read by: one for the clip, or per sample (ADR-181). */
 type TrunkView = ViewKind | null | ((s: Sample) => ViewKind | null);
+/** Source frame size for the signed flexion (aspect-corrected pixels). */
 export interface SourceSize { width: number; height: number }
+/** Measured against the vertical or the feet: no value for a body off its feet (push-up, lying), like the cards and the CSV (ADR-180). */
+export const UPRIGHT_CHART_METRICS: readonly ChartMetric[] = ['trunkLean', 'kneeToe', 'pelvicTilt'];
+/** Where the trunk lean of this curve was read; a clip can hold both (ADR-181). */
+export function trunkCurveName(samples: readonly Sample[], view?: TrunkView, hidden?: (s: Sample) => boolean): string {
+  const label = CHART_METRICS.trunkLean.label;
+  if (typeof view !== 'function') return view === 'oblique' ? `${label}（3D 估計）` : label;
+  const used = new Set(samples.filter(s => s.tracking.accepted && !hidden?.(s)).map(s => view(s) === 'oblique'));
+  return !used.has(true) ? label : used.has(false) ? `${label}（部分是 3D 估計）` : `${label}（3D 估計）`;
+}
 /** Flexion shown to people (ADR-100 clinical signed, standing ≈ 0°); stored data stays the inner angle. */
-function values(s: Sample, metric: ChartMetric, poses: SessionPoses | null | undefined, size: SourceSize, pelvic?: ReadonlyMap<number, PelvicPoint> | null, model?: ModelFlexion | null, view?: TrunkView): { left: number | null; right: number | null; value: number | null } {
+function values(s: Sample, metric: ChartMetric, poses: SessionPoses | null | undefined, size: SourceSize, pelvic?: ReadonlyMap<number, PelvicPoint> | null, model?: ModelFlexion | null, view?: TrunkView, hidden?: (s: Sample) => boolean): { left: number | null; right: number | null; value: number | null } {
+  if (UPRIGHT_CHART_METRICS.includes(metric) && hidden?.(s)) return { left: null, right: null, value: null };
   const p = s.posture?.final;
   if (metric === 'kneeModel' || metric === 'hipModel') {
     // Same values and gate as the big number on the cards (ADR-114): no model value or an invalid 2D joint → gap.
@@ -50,11 +60,11 @@ function values(s: Sample, metric: ChartMetric, poses: SessionPoses | null | und
   if (metric === 'trunkLean') return { left: null, right: null, value: trunkLeanFrom((typeof view === 'function' ? view(s) : view) ?? 'side', s) };
   return { left: p?.kneeToe.left.value ?? null, right: p?.kneeToe.right.value ?? null, value: null };
 }
-export function AngleChart({ samples, side, timeMs, metric = 'knee', poses, size, pelvic, model, gaps, view, caution = false }: { samples: Sample[]; side: 'left' | 'right' | 'both'; timeMs: number | null; metric?: ChartMetric; poses?: SessionPoses | null; size: SourceSize; pelvic?: ReadonlyMap<number, PelvicPoint> | null; model?: ModelFlexion | null; gaps?: readonly LiveFrameGap[] | undefined; /** The clip's camera view: trunk lean comes from 3D obliquely. */ view?: TrunkView; /** Reference only (oblique view): orange curve. */ caution?: boolean }) {
+export function AngleChart({ samples, side, timeMs, metric = 'knee', poses, size, pelvic, model, gaps, view, hidden, caution = false }: { samples: Sample[]; side: 'left' | 'right' | 'both'; timeMs: number | null; metric?: ChartMetric; poses?: SessionPoses | null; size: SourceSize; pelvic?: ReadonlyMap<number, PelvicPoint> | null; model?: ModelFlexion | null; gaps?: readonly LiveFrameGap[] | undefined; /** The clip's camera view: trunk lean comes from 3D obliquely. */ /** Samples without an upright value (push-up, lying). */ hidden?: (s: Sample) => boolean; view?: TrunkView; /** Reference only (oblique view): orange curve. */ caution?: boolean }) {
   const spec = CHART_METRICS[metric];
   // Recomputed only when the data changes, not on every playback time update.
   const data = useMemo(() => {
-    const points = samples.map(s => ({ seconds: s.sourceTimeMs / 1000, ...values(s, metric, poses, size, pelvic, model, view) }));
+    const points = samples.map(s => ({ seconds: s.sourceTimeMs / 1000, ...values(s, metric, poses, size, pelvic, model, view, hidden) }));
     if (!gaps?.length) return points;
     const breaks = new Set(gaps.map(g => g.afterSampleIndex));
     // A draw-only null breaks the path even if both surrounding measurements are valid.
@@ -63,7 +73,7 @@ export function AngleChart({ samples, side, timeMs, metric = 'knee', poses, size
       if (!next || !breaks.has(samples[i]!.sampleIndex)) return [point];
       return [point, { seconds: (point.seconds + next.seconds) / 2, left: null, right: null, value: null }];
     });
-  }, [samples, metric, poses, size.width, size.height, pelvic, model, gaps, view]);
+  }, [samples, metric, poses, size.width, size.height, pelvic, model, gaps, view, hidden]);
   const name = metric === 'hip' || metric === 'hip3d' || metric === 'hipModel' ? '髖' : '膝';
   return <div className="chart" role="img" aria-label={spec.aria}>
     <ResponsiveContainer width="100%" height={300}><LineChart data={data} margin={{ top: 15, right: 25, bottom: 25, left: 10 }}>
@@ -71,7 +81,7 @@ export function AngleChart({ samples, side, timeMs, metric = 'knee', poses, size
       <YAxis domain={spec.domain} label={{ value: spec.axis, angle: -90, position: 'insideLeft' }} /><Tooltip /><Legend verticalAlign="top" />
       {spec.bilateral && side !== 'right' && <Line dataKey="left" name={`左${name}`} stroke="#0071e3" dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />}
       {spec.bilateral && side !== 'left' && <Line dataKey="right" name={`右${name}`} stroke="#e8590c" dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />}
-      {!spec.bilateral && <Line dataKey="value" name={metric === 'trunkLean' && view === 'oblique' ? `${spec.label}（3D 估計）` : spec.label} stroke={caution ? '#e07b00' : '#5e5ce6'} dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />}
+      {!spec.bilateral && <Line dataKey="value" name={metric === 'trunkLean' ? trunkCurveName(samples, view, hidden) : spec.label} stroke={caution ? '#e07b00' : '#5e5ce6'} dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />}
       {(metric === 'kneeToe' || metric === 'pelvicTilt' || ((metric === 'knee' || metric === 'kneeLive' || metric === 'hip' || metric === 'kneeModel' || metric === 'hipModel') && data.some(d => (d.left ?? 0) < 0 || (d.right ?? 0) < 0))) && <ReferenceLine y={0} stroke="#8a94a6" strokeDasharray="4 4" />}
       {timeMs !== null && <ReferenceLine x={timeMs / 1000} stroke="#4a5870" />}
     </LineChart></ResponsiveContainer>

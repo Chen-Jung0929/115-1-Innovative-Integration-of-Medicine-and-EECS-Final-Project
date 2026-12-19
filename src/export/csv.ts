@@ -59,7 +59,7 @@ export function toCsv(session: Session, extras?: { /** ADR-170: the numbers on t
     const p = s.posture;
     if (p) { // Sessions before schema 10 have knee rows only.
       for (const side of ['left', 'right'] as const) rows.push(row(s, { ...angleRow('hip', side, p.final.hip[side], p.raw.hip[side], p.automatic.hip[side], POSTURE_POLICY.hipDefinition, POSTURE_POLICY.hipProxyDefinition, hipFlexionProxy(p.final.hip[side]), side), clinical: clinical(s, 'hip', side, p.final.hip[side]) }).concat(shown(s, at?.hip[side], at?.source)));
-      rows.push(row(s, angleRow('trunk_lean', 'midline', p.final.trunkLean, p.raw.trunkLean, p.automatic.trunkLean, POSTURE_POLICY.trunkLeanDefinition, '', null, null)).concat(shown(s, at?.trunkLean, at?.view === 'oblique' ? '3d' : '2d')));
+      rows.push(row(s, angleRow('trunk_lean', 'midline', p.final.trunkLean, p.raw.trunkLean, p.automatic.trunkLean, POSTURE_POLICY.trunkLeanDefinition, '', null, null)).concat(shown(s, at?.trunkLean, at?.trunkSource ?? (at?.view === 'oblique' ? '3d' : '2d'))));
       // ADR-169: the near-side shank lean, only for samples filmed from a view that shows it.
       const view = at?.view;
       if (view === 'side' || view === 'oblique') {
