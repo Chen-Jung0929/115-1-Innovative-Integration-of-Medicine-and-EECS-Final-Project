@@ -7,7 +7,7 @@ import { ANGLE_OUTPUTS, parseAngleStudent, predictAngles } from './angleStudent'
 /** Synthetic average poses (mean over many frames of 9 people, no individual's landmarks) with the Python forward pass. */
 const CASES = [
   ['Heavy (v1)', 'angles-student-v1.json', 'angleStudent.synthetic.json'],
-  ['Full (v2, ADR-115)', 'angles-student-v2-full.json', 'angleStudentFull.synthetic.json'],
+  ['Full (v3, ADR-182)', 'angles-student-v3-full.json', 'angleStudentFull.synthetic.json'],
 ] as const;
 
 describe.each(CASES)('knee/hip angle model port, %s (ADR-112)', (_name, modelFile, fixture) => {

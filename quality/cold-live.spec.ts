@@ -63,7 +63,7 @@ test('one click prepares the public Full set, persists across reload and never s
   const button = (name: string) => page.getByRole('button', { name, exact:true });
   const done = page.getByText('Full 與團隊模型已就緒', { exact:true });
   const expected = ['models/pose_landmarker_full.task', 'student/pelvis-student-v5-full.json',
-    'student/angles-student-v2-full.json', 'enhancer/meta.json', 'enhancer/weights.bin'].sort();
+    'student/angles-student-v3-full.json', 'enhancer/meta.json', 'enhancer/weights.bin'].sort();
   const calls: string[] = [], other: string[] = [];
   let blocked = false;
   await page.addInitScript(() => {

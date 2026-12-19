@@ -58,7 +58,7 @@ import { VideoReview } from './VideoReview';
 import { VideoResultSummary } from './VideoResultSummary';
 import { videoResultSummary, videoTrackingMessage } from './videoResultStatus';
 import { ShootingTips } from './shootingTips';
-import { ACTIVITY_LABELS, recogniseSegments, modelRuleAt, segmentAt, squatRuleAt, TRUNK_BENDS, type RecognisedActivity } from './activityModel';
+import { ACTIVITY_LABELS, recogniseSegments, MODEL_MOVEMENTS, modelRuleAt, segmentAt, squatRuleAt, TRUNK_BENDS, type RecognisedActivity } from './activityModel';
 import { ACTIVITY_MODEL } from './activityWeights';
 import { clipCameraView, exerciseReadings, exerciseView } from './exerciseAngles';
 
@@ -69,9 +69,10 @@ type ActivityChoice = 'markers' | 'auto' | 'unspecified' | RecognisedActivity;
 type VideoOrigin = 'upload' | 'recording';
 const clock = (ms: number) => { const t = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const ACTIVITY_CHOICES: [ActivityChoice, string][] = [['auto', '自動辨識'], ...Object.entries(ACTIVITY_LABELS) as [RecognisedActivity, string][], ['unspecified', '不指定動作']];
-const SCOPE_TEXT: Record<VideoActivity, string> = {
+const LEGS_ONLY: readonly (RecognisedActivity | null)[] = ['walking', 'lunge', 'leg-raise', 'jump-landing'];
+const SCOPE_TEXT: Record<VideoActivity | 'legs', string> = {
   squat: '顯示全部角度與姿勢提示。', 'sit-to-stand': '顯示骨架、膝、髖角度與骨盆估計點。',
-  'push-up': '顯示骨架、膝、髖角度與這個動作的角度。', other: '顯示骨架、膝、髖角度與這個動作的角度。', unspecified: '顯示骨架、標線和角度，不指定動作。',
+  'push-up': '顯示骨架、膝、髖角度與這個動作的角度。', other: '顯示骨架、膝、髖角度與這個動作的角度。', legs: '顯示骨架、標線和膝、髖角度。', unspecified: '顯示骨架、標線和角度，不指定動作。',
 };
 /** Curves about the posture of a body on its feet. */
 /** Which readouts a recognised exercise gets: squat and sit-to-stand have their own; the rest show skeleton and knee angles. */
@@ -139,9 +140,9 @@ export function App() {
   const squatChecks = activity === 'squat';
   /** Per sample, not per playback position. Opened from 單片分析, a recording keeps the model the camera page read it with (ADR-171). */
   const squatAt = (t: number) => markerReview && liveUsedModel || (chosenActivity === 'auto' || markerReview ? squatRuleAt(segments, t, liveUsedModel) : squatChecks);
-  /** Knee and hip from the team's angle model: squat and sit-to-stand, where it beats the 3D estimate (ADR-181). */
-  const modelAt = (t: number) => squatAt(t) || (chosenActivity === 'auto' || markerReview ? modelRuleAt(segments, t, liveUsedModel) : activity === 'sit-to-stand');
-  const bendNow = modelAt(timeMs), anyModel = squatChecks || activity === 'sit-to-stand' || liveUsedModel || segments.some(s => s.activity === 'squat' || s.activity === 'sit-to-stand');
+  /** Knee and hip from the team's angle model: the movements it learned, where it beats the 3D estimate (ADR-182). */
+  const modelAt = (t: number) => squatAt(t) || (chosenActivity === 'auto' || markerReview ? modelRuleAt(segments, t, liveUsedModel) : !!shownExercise && MODEL_MOVEMENTS.includes(shownExercise));
+  const bendNow = modelAt(timeMs), anyModel = !!shownExercise && MODEL_MOVEMENTS.includes(shownExercise) || liveUsedModel || segments.some(s => s.activity !== null && MODEL_MOVEMENTS.includes(s.activity));
   const exerciseAt = (t: number): RecognisedActivity | null => chosenActivity === 'auto' ? segmentAt(segments, t)?.activity ?? null : markerReview || chosenActivity === 'unspecified' ? null : chosenActivity;
   const showSquatLines = squatChecks && frontalView;
   const [baselineSource,setBaselineSource]=useState<BaselineSource>('standing-trunk');
@@ -464,8 +465,8 @@ export function App() {
             ? !session ? '分析後會自動辨識動作。'
               : segments.length > 1 ? `這支影片有 ${segments.length} 段不同動作，畫面會跟著目前這段切換。目前這段：${recognisedNow ? ACTIVITY_LABELS[recognisedNow] : '沒有認出特定動作'}。`
               : !recognisedNow ? '沒有認出特定動作，先顯示骨架、標線和膝、髖角度。'
-              : `看起來是${ACTIVITY_LABELS[recognisedNow]}（系統自動辨識）。${SCOPE_TEXT[activity]}`
-            : chosenActivity === 'unspecified' ? SCOPE_TEXT.unspecified : `已改為${ACTIVITY_LABELS[chosenActivity]}（整支影片）。${SCOPE_TEXT[activity]}`}
+              : `看起來是${ACTIVITY_LABELS[recognisedNow]}（系統自動辨識）。${SCOPE_TEXT[LEGS_ONLY.includes(recognisedNow) ? 'legs' : activity]}`
+            : chosenActivity === 'unspecified' ? SCOPE_TEXT.unspecified : `已改為${ACTIVITY_LABELS[chosenActivity]}（整支影片）。${SCOPE_TEXT[LEGS_ONLY.includes(shownExercise) ? 'legs' : activity]}`}
         </p>
         {chosenActivity === 'auto' && segments.length > 1 && <ol className="activity-segments" aria-label="各段動作">
           {segments.map(seg => <li key={seg.startMs}>
@@ -589,7 +590,7 @@ export function App() {
             <p>模型估計（和站直比）{m === null ? 'N/A' : signedDeg(m)}，3D 估計 {w === null ? 'N/A' : `${w.toFixed(1)}°`}。</p></Metric>;
         })}
         {clipView !== 'frontal' && !lyingNow && <Metric name={`上身前傾${trunkView === 'oblique' ? SOURCE_SUFFIX['3d'] : ''}`} warn={showSquatLines && frontalFrame?.view === 'side' && trunkNumberHot(clipView, frontalFrame.cues)} value={showDegrees(trunkLeanFrom(trunkView, sample))} note={!trunkLeanShown(clipView) ? '看不出拍攝方向，不顯示' : trunkLeanFrom(trunkView, sample) !== null ? '0° = 上身直立' : plainReason(sample?.posture?.final.trunkLean, !!sample, trackNotice)}>
-          <p>兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。側面在畫面上量。斜前方拍時，彎得多的動作（深蹲、坐到站、划船）畫面上看到的前傾比實際小，所以改用 3D 估計；上身大致直立的動作在畫面上量比較準。和動作捕捉比對：深蹲側面平均誤差約 3°，斜前方約 4–5°；走路約 2°。正面不顯示。</p><p>{qcStatus(sample?.posture?.final.trunkLean, !!sample)}</p></Metric>}
+          <p>兩髖中點→兩肩中點連線與畫面垂直線的夾角（0° = 直立；手機需擺正）。側面在畫面上量。斜前方拍時，彎得多的動作（深蹲、坐到站、划船、跳下落地）和腿側抬，畫面上看到的前傾和實際差比較多，所以改用 3D 估計；上身大致直立的動作在畫面上量比較準。和動作捕捉比對：深蹲側面平均誤差約 3°，斜前方約 4–5°；走路約 2°。正面不顯示。</p><p>{qcStatus(sample?.posture?.final.trunkLean, !!sample)}</p></Metric>}
         {clipView !== 'frontal' && !lyingNow && <Metric name="小腿前傾" value={shank?.tibiaLean.valid ? showDegrees(shank.tibiaLean.value) : 'N/A'}
           note={shank?.tibiaLean.valid ? `靠鏡頭側：${sideName(shank.side)}腳；0° = 小腿垂直` : !sample || shank ? '這一格看不清楚腳的方向' : '只在側面和斜角拍攝時顯示'}>
           <p>取靠近鏡頭的腳，在畫面上量腳踝到膝蓋的連線與垂直線的角度。膝蓋往腳尖方向為正；相機需擺正。這是 2D 姿勢估計，不是踝關節背屈角度。前後測比較列出同一個角度。</p>

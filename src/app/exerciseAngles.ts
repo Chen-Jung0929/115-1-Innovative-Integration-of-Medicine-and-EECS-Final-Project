@@ -96,6 +96,9 @@ export function exerciseReadings(activity: RecognisedActivity | null, landmarks:
         ? { ...r, value: null, note: FRONT_HIDDEN } : r)];
     case 'tricep-extension':
       return [...elbows, ...armRaise('上臂上舉', '180° = 上臂直直舉過頭；伸展時應盡量不動')];
+    case 'arm-raise':
+      // Arms lifted out to the side move towards or away from a side camera: nothing to measure there.
+      return armRaise('手臂上舉', '0° = 手臂垂下；90° = 平舉').map(r => view === 'side' ? { ...r, value: null, note: '側面拍攝時不顯示' } : r);
     case 'shoulder-press':
       return [...armRaise('手臂上舉', '0° = 手臂垂下；180° = 舉到頭頂正上方'), ...elbowFlex];
     case 'bent-over-row':
@@ -113,5 +116,6 @@ export function exerciseReadings(activity: RecognisedActivity | null, landmarks:
         note: view !== 'front' ? '只在正面拍攝時顯示' : !facing ? '這一格身體沒有正對鏡頭，不判斷' : bentOver ? '上身沒有直立（可能正在彎腰），這一格不判斷' : lean === null || Math.abs(lean) < 2 ? '0° = 上身直立' : `往畫面${lean > 0 ? '右' : '左'}邊彎`,
         how: '兩髖中點到兩肩中點的連線和垂直線的夾角。從正面拍時最準。' }];
     }
+    default: return []; // Legs and whole body: the knee, hip and trunk readings say it all.
   }
 }
