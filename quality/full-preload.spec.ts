@@ -57,7 +57,7 @@ test('@smoke Full preload handles cancellation, retries after a bad model and st
   });
   let fail = true;
   // Hold the student request as well so cancellation cannot warm it.
-  await page.route('**/student/angles-student-v2-full.json*', async route => {
+  await page.route('**/student/angles-student-v3-full.json*', async route => {
     await pending;
     if (fail) await route.fulfill({ body:'invalid weights' });
     else await route.continue();

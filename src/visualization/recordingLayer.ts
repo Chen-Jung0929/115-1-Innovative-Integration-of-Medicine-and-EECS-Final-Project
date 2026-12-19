@@ -2,28 +2,37 @@ import type { Sample } from '../domain/analysis';
 import type { AnatomicalSide } from '../domain/measurement';
 import type { PelvisStudentModel } from '../biomechanics/pelvisStudent';
 import type { ViewKind } from '../biomechanics/lateral';
+import type { LiveLines } from '../motion/liveLines';
 import { drawSkeleton } from './Overlay';
 import { drawBodyReferences } from './BodyReferenceOverlay';
 import { canDrawPelvis, createPelvisViewHold, drawPelvis, pelvisPointsForFrame } from './PelvisOverlay';
 
 export interface LiveOverlayFrame {
+  /** The view on the status label, when there is one. */
+  shown?: ViewKind;
   sample: Sample;
   pelvisView: ViewKind | null;
+  /** What the live page draws besides the body lines, when this frame has it. */
+  lines?: LiveLines;
 }
 
 /** One decision per measurement, shared by React and the faster recording loop.
  * A new segment always starts with its own camera view, even within the same file. */
 export function createLiveOverlayFrames(width: number, height: number) {
   const hold = createPelvisViewHold();
-  return (sample: Sample): LiveOverlayFrame => ({
+  return (sample: Sample, shown?: ViewKind | null, lines?: LiveLines | null): LiveOverlayFrame => ({
     sample,
-    pelvisView: canDrawPelvis(sample, width, height) ? hold(sample, width, height) : null,
+    pelvisView: canDrawPelvis(sample, width, height) ? hold(sample, width, height, shown) : null,
+    ...(shown ? { shown } : {}),
+    ...(lines ? { lines } : {}),
   });
 }
 
 export interface RecordingStyle {
   side: AnatomicalSide | 'both';
   referenceLines: boolean;
+  /** The blue lines among them (the switch under the live picture); on unless turned off. */
+  blueLines?: boolean;
   student: PelvisStudentModel | undefined;
 }
 
@@ -39,7 +48,7 @@ export function createRecordingLayer(width: number, height: number) {
   return (output: Pick<CanvasRenderingContext2D, 'drawImage'>, frame: LiveOverlayFrame, style: RecordingStyle) => {
     const { sample, pelvisView } = frame;
     if (!sample.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return;
-    if (sample !== last?.sample || pelvisView !== last.pelvisView || previous?.side !== style.side || previous.referenceLines !== style.referenceLines ||
+    if (sample !== last?.sample || frame.shown !== last.shown || pelvisView !== last.pelvisView || previous?.side !== style.side || previous.referenceLines !== style.referenceLines || previous.blueLines !== style.blueLines ||
         previous.student !== style.student) {
       ctx.clearRect(0, 0, width, height);
       ctx.save();
@@ -47,7 +56,7 @@ export function createRecordingLayer(width: number, height: number) {
       ctx.restore();
       if (style.referenceLines) {
         ctx.save();
-        drawBodyReferences(ctx, sample, width, height);
+        drawBodyReferences(ctx, sample, width, height, frame.shown, frame.lines, style.blueLines ?? true);
         ctx.restore();
         // Mirror the live display only. The original and its annotated copy
         // share camera coordinates and the label text must read left to right.

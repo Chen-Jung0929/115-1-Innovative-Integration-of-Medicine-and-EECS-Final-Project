@@ -54,7 +54,7 @@ cameras. No HSMR/SKEL/OSSO output is used for this file. Leave-one-person-out, s
 seeds, change from standing (what the app shows): knee 3.9° (the app's 2D formula 4.5°), hip 4.8° (2D 6.3°). One lab, 9
 people, phone videos untested; not a clinical measurement. Same non-commercial research/education restriction as above.
 
-## angles-student-v2-full.json (knee/hip flexion on Full landmarks, ADR-115)
+## angles-student-v2-full.json (knee/hip flexion on Full landmarks, ADR-115; replaced by v3 below, no longer in this folder)
 
 Same recipe, network size and training people as angles-student-v1.json, but trained on MediaPipe Pose Landmarker
 **Full** landmarks of the same LabValidation videos (the web app's default for uploads). Targets are motion-capture angles
@@ -62,3 +62,20 @@ only (no HSMR/SKEL/OSSO output). Leave-one-person-out, both legs, change from st
 side view knee 4.5°, hip 5.3°; clips the app calls frontal knee 5.3°, hip 4.8°. The app uses this file only for sessions
 analysed with the official Full bundle. One lab, 9 people, phone videos untested; not a clinical measurement. Same
 non-commercial research/education restriction as above.
+
+## angles-student-v3-full.json (knee/hip flexion, more movements, ADR-182)
+
+Current angle file for sessions analysed with the official Full bundle. Same input features as v2; two networks (2 hidden
+layers × 64, seeds 0 and 1) averaged and stored as one network of twice the width. Contains only weights and
+normalisation constants, no video, image or per-person landmark. Targets are motion-capture angles only (no
+HSMR/SKEL/OSSO output).
+
+| Source | Used for | Licence |
+|---|---|---|
+| OpenCap LabValidation (Uhlrich et al., 2023), 9 people: squat, sit-to-stand, walking, drop landings | input landmarks and mocap angles | as listed above |
+| REHAB24-6 (A. Černek, J. Sedmidubský, P. Budíková, "REHAB24-6: Physical Therapy Dataset for Analyzing Pose Estimation Methods", SISAP 2024, DOI 10.1007/978-3-031-75823-2_2), 10 people: arm raises, arm V–W, table push-ups, leg raises, lunges, squats | input landmarks and mocap angles (hip shifted by 6.5° to the OpenCap definition) | CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/) |
+
+**Non-commercial research/education only.** Person-held-out errors by movement and view, and what it is not good at:
+docs/updates/more-movements-model.md. Two labs, 19 people, phone videos untested; not a clinical measurement. The activity
+recogniser in `src/app/activityWeights.ts` was also trained on landmarks from REHAB24-6, the fitness dataset above and
+OpenCap, so the same non-commercial restriction applies to it.

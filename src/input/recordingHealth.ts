@@ -59,9 +59,9 @@ export function createStallMonitor(thresholdMs = STALL_THRESHOLD_MS, graceMs = S
 export function stallAdvice(h: RecordingHealth, skeletonRecorded: boolean): string | null {
   if (!h.stalls) return null;
   const longest = (h.longestStallMs / 1000).toFixed(1);
-  if (h.endedDuringStall) return `影格中斷，停止前未接回。預覽共停頓 ${h.stalls} 次，最長 ${longest} 秒。請核對原片與最後量測，必要時重錄。`;
-  return `錄影預覽有 ${h.stalls} 次停頓超過 ${STALL_THRESHOLD_MS / 1000} 秒（最長 ${longest} 秒）。請先核對原片。` +
-    `若動作中斷，重錄前可關閉其他程式${skeletonRecorded ? '或關掉「同時錄含骨架影片」' : ''}。`;
+  if (h.endedDuringStall) return `錄影時畫面卡住 ${h.stalls} 次，最長 ${longest} 秒，停止前還沒恢復。請先看一下原片，必要時重錄。`;
+  return `錄影時畫面卡住 ${h.stalls} 次，最長 ${longest} 秒。請先看一下原片。` +
+    `如果動作不連續，重錄前可關閉其他程式${skeletonRecorded ? '或關掉「同時錄含骨架影片」' : ''}。`;
 }
 
 /** Short description of what the browser actually recorded, e.g. "MP4 · 1280×720 · 每秒 30 格". */

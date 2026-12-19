@@ -6,6 +6,7 @@ import { AlignmentError, angleKind, alignedCoordinates, resolveAlignment, type A
 import { plannedCoverage } from './coverage';
 import pkg from '../../package.json';
 import { serializeCsv } from '../export/csv';
+import { comparedSource, matchFlexion, viewWarning } from './flexion';
 import { unknown, type ComparisonInput, type Descriptor, type Metric } from './session';
 
 export interface Interval { startMs: number; endMs: number }
@@ -47,11 +48,13 @@ function describe({ data, origin, interval }: Selection, metric: Metric, measure
     warnings.push('時間序列有缺口，可能錯過峰值。');
   const knee = metric.startsWith('knee.') && measurement.definition === 'knee-image-interior-v1';
   const hip = metric.startsWith('hip.') && measurement.definition === 'hip-image-interior-v1';
-  const proxy = (knee || hip) && measurement.method === 'image-plane-geometry' && measurement.space === 'image-plane-2d'
+  // A bending measure (ADR-170) is its own largest bend; a stored interior angle is turned round first.
+  const proxy = angleKind(measurement.definition) === 'flexion' ? { definition: measurement.definition, maxDeg: valid ? max : null }
+    : (knee || hip) && measurement.method === 'image-plane-geometry' && measurement.space === 'image-plane-2d'
     ? { definition: knee ? PROXY_DEFINITION : POSTURE_POLICY.hipProxyDefinition,
         maxDeg: valid ? (knee ? flexionProxy : hipFlexionProxy)({ valid: true, rawAngleDeg: min, invalidReasons: [] }) : null }
     : null;
-  return { origin, source: data.source, measurement, interval, samples, warnings, flexionProxy: proxy, plannedCoverage: plannedCoverage(data, interval),
+  return { origin, source: data.source, view: data.view === undefined ? 'unknown' as const : data.view, measurement, interval, samples, warnings, flexionProxy: proxy, plannedCoverage: plannedCoverage(data, interval),
     stats: { maxDeg: valid ? max : null, minDeg: valid ? min : null, romDeg: valid >= 2 ? max - min : null,
       valid, total, validRate: total ? valid / total : null, durationMs: endMs - startMs, gaps } };
 }
@@ -59,7 +62,14 @@ function difference(after: number | null, before: number | null) {
   return after === null || before === null ? null : after - before;
 }
 
+/** Both clips in one angle source (2D, angle model or 3D), so every number, curve and repetition of the pair is like for like. */
+function matched(before: Selection, after: Selection): readonly [Selection, Selection] {
+  const [a, b] = matchFlexion(before.data, after.data);
+  return [{ ...before, data: a }, { ...after, data: b }];
+}
 function compatible(before: Selection, after: Selection, metric: Metric) {
+  if (metric === 'trunkLean.midline' && [before, after].some(s => s.data.view !== undefined && s.data.view !== 'side'))
+    throw new Error('上身前傾只能比較側面拍攝的影片。');
   const a = before.data.measures[metric], b = after.data.measures[metric];
   if (!a || !b) throw new Error('兩份資料都必須有選定關節與側別的量測。');
   if (a.space === unknown || a.space !== b.space || a.method === unknown || a.method !== b.method || a.definition === unknown || a.definition !== b.definition)
@@ -72,6 +82,8 @@ function compatible(before: Selection, after: Selection, metric: Metric) {
 
 /** Shown when either recording lacks the shooting direction or movement instructions. */
 export const COMPARABILITY_CHECK = '請確認兩次都從同一側拍攝，並照相同要求做深蹲。若方向不同，建議重拍。';
+/** The camera direction is already known, so only the instructions are left to check. */
+export const PROTOCOL_CHECK = '請確認兩次都照相同要求做深蹲。';
 const qcKeys = ['qcPolicyVersion','trackingPolicyVersion','identityPolicyVersion','jointPolicyVersion','replayStrategy'] as const;
 function differentQc(a: ComparisonInput['source'], b: ComparisonInput['source']) {
   return qcKeys.some(key=>a[key]!==b[key]);
@@ -89,8 +101,10 @@ function compareRanges(before: Selection, after: Selection, metric: Metric, buil
   if (first.sessionId !== unknown && first.sessionId === second.sessionId) warnings.push('兩份資料的 Session ID 相同，請確認選取的量測。');
   // Shooting direction (view) and movement instructions (protocol) are not recorded for uploaded videos.
   // Tell the user what to check in plain words, once, instead of naming the missing fields.
+  const views = [before.data.view, after.data.view] as const, direction = viewWarning(...views, comparedSource(a));
+  if (direction) warnings.push(direction);
   if ([first, second].some(src => src.view === unknown || src.protocol === unknown))
-    warnings.push(COMPARABILITY_CHECK);
+    warnings.push(views[0] === undefined || views[1] === undefined ? COMPARABILITY_CHECK : PROTOCOL_CHECK);
   for (const [name, src] of [['前測', first], ['後測', second]] as const) {
     const missing = ([
       ['Session ID', src.sessionId], ['來源 ID', src.sourceId], ['輸入類型', src.inputKind], ['程式版本', src.applicationVersion],
@@ -106,7 +120,7 @@ function compareRanges(before: Selection, after: Selection, metric: Metric, buil
     return { ...record, samples: record.samples.map(sample => ({ ...sample,
       ...alignedCoordinates(sample.sourceTimeMs, record.interval, alignment, role) })) };
   }
-  return { schemaVersion: 'pre-post-comparison-v2', alignment, generator: { version: pkg.version, buildRevision }, joint, side, unit: 'deg', changeConvention: 'after-minus-before',
+  return { schemaVersion: 'pre-post-comparison-v3', alignment, generator: { version: pkg.version, buildRevision }, joint, side, unit: 'deg', changeConvention: 'after-minus-before',
     before: aligned(left, 'before'), after: aligned(right, 'after'), warnings,
     flexionProxyChangeDeg: difference(right.flexionProxy?.maxDeg ?? null, left.flexionProxy?.maxDeg ?? null),
     change: { peakDeg: difference(right.stats.maxDeg, left.stats.maxDeg), minDeg: difference(right.stats.minDeg, left.stats.minDeg),
@@ -145,11 +159,13 @@ export function incompleteText(set: Pick<SquatSet, 'before' | 'after'>): string 
   return `前測 ${count('before')} 次、後測 ${count('after')} 次看不到完整的站姿（追蹤中斷、影片頭尾或中間沒站直），` +
     '這幾次只比較膝蓋最彎時，活動範圍只用完整的次數計算（沒有完整的次數就不計算）。';
 }
-export function compareSquatSeries(before: Selection, after: Selection, metric: Metric, buildRevision: string = unknown) {
+export function compareSquatSeries(beforeClip: Selection, afterClip: Selection, metric: Metric, buildRevision: string = unknown) {
+  const [before, after] = matched(beforeClip, afterClip);
   const { a,b,first,second } = compatible(before,after,metric);
-  if (!metric.startsWith('knee.') || a.space !== 'image-plane-2d' || a.method !== 'image-plane-geometry' ||
+  const readable = (a.space === 'image-plane-2d' && a.method === 'image-plane-geometry') || comparedSource(a) !== null;
+  if (!metric.startsWith('knee.') || !readable ||
       first.inputKind !== 'video' || second.inputKind !== 'video')
-    throw new AlignmentError('自動對齊目前需要兩份影片的同側 2D 膝角。');
+    throw new AlignmentError('自動對齊需要兩支影片同一側的膝彎曲。');
   if (first.assetSha256 === unknown || first.packageVersion === unknown ||
       first.assetSha256 !== second.assetSha256 || first.packageVersion !== second.packageVersion ||
       first.qcPolicyVersion === unknown || differentQc(first,second))
@@ -216,7 +232,7 @@ export function compare(before: Selection, after: Selection, metric: Metric, bui
       Math.min(options.repetitions?.before ?? 1,series.before.repetitions.length),
       Math.min(options.repetitions?.after ?? 1,series.after.repetitions.length));
   }
-  return compareRanges(before,after,metric,buildRevision,options);
+  return compareRanges(...matched(before,after),metric,buildRevision,options);
 }
 
 export function comparisonCsv(report: Report): string {
@@ -225,7 +241,7 @@ export function comparisonCsv(report: Report): string {
   const header = ['comparison_schema','role','origin','comparison_app_version','comparison_build_revision',...sourceFields,'joint','side','method','measurement_space','definition','unit',
     'start_ms','end_ms','duration_ms','valid_samples','recorded_samples','valid_rate','time_gaps','max_deg','min_deg','rom_deg',
     'change_convention','peak_change_deg','rom_change_deg','min_change_deg','alignment_method','alignment_version','axis_unit','event_name','event_source_ms','event_confirmation','detector_version',
-    'coverage_basis','planned_slots','recorded_slots','planned_coverage','flexion_proxy_definition','max_flexion_proxy_deg','flexion_proxy_change_deg','selected_repetition','valid_repetitions','skipped_segments','set_median_peak_flexion_deg','set_median_rom_deg','set_median_peak_flexion_change_deg','set_median_rom_change_deg','warnings'];
+    'coverage_basis','planned_slots','recorded_slots','planned_coverage','flexion_proxy_definition','max_flexion_proxy_deg','flexion_proxy_change_deg','selected_repetition','valid_repetitions','skipped_segments','set_median_peak_flexion_deg','set_median_rom_deg','set_median_peak_flexion_change_deg','set_median_rom_change_deg','shooting_view','warnings'];
   return serializeCsv([header, ...sides.map(role => {
     const r = report[role], s = r.stats;
     return [report.schemaVersion,role,r.origin,report.generator.version,report.generator.buildRevision,...sourceFields.map(field => r.source[field]),report.joint,report.side,r.measurement.method,r.measurement.space,r.measurement.definition,report.unit,
@@ -237,7 +253,7 @@ export function comparisonCsv(report: Report): string {
       r.flexionProxy?.definition ?? null,r.flexionProxy?.maxDeg ?? null,report.flexionProxyChangeDeg,report.squatSet?.selected[role] ?? null,
       report.squatSet?.[role].repetitions.length ?? null,report.squatSet?.[role].skippedSegments ?? null,
       report.squatSet?.[role].medianPeakFlexionDeg ?? null,report.squatSet?.[role].medianRomDeg ?? null,
-      report.squatSet?.medianPeakFlexionChangeDeg ?? null,report.squatSet?.medianRomChangeDeg ?? null,[...report.warnings,...r.warnings].join(' ')];
+      report.squatSet?.medianPeakFlexionChangeDeg ?? null,report.squatSet?.medianRomChangeDeg ?? null,r.view,[...report.warnings,...r.warnings].join(' ')];
   })]);
 }
 

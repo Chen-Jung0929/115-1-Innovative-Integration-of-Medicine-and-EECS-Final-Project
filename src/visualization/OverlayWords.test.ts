@@ -18,6 +18,21 @@ describe('words on the video', () => {
       expect(p.x).toBeGreaterThanOrEqual(0); expect(p.x + p.w).toBeLessThanOrEqual(W); expect(p.y).toBeGreaterThanOrEqual(0); expect(p.y + p.h).toBeLessThanOrEqual(H * 0.92);
     }
   });
+  it('keeps every word out from under the status label; the name of a vertical line starts just below it', () => {
+    const pill = { x: 8, y: 8, w: 200, h: 60 };
+    const words: Word[] = [{ ...word('基準線', 120, 15, 'name'), slides: true }, word('肩線', 215, 50, 'name'), word('上身側傾', 60, 50, 'alert')];
+    const out = placeWords([{ words, marks: [] }], t => t.length * 12, W, H, U, pill);
+    expect(out).toHaveLength(3);
+    for (const p of out) expect(apart(p, pill), p.word.text).toBe(true);
+    const line = out.find(p => p.word.slides)!;
+    expect(line.x).toBeCloseTo(120, 6); expect(line.y).toBeLessThan(pill.y + pill.h + 10); expect(line.leader).toBe(false);
+    // Beside the label there is room, so it stays at the top.
+    expect(placeWords([{ words: [{ ...word('基準線', 300, 15, 'name'), slides: true }], marks: [] }], t => t.length * 12, W, H, U, pill)[0]!.y).toBeLessThan(10);
+  });
+  it('a hint is larger than the other words and still fits across a narrow picture', () => {
+    const at = (unit: number) => placeWords([{ words: [word('請讓雙腳完整入鏡，並移開遮擋物', W / 2, H * .87, 'hint', 'center')], marks: [] }], t => t.length * unit * 5, W, H, unit)[0]!;
+    for (const unit of [W / 170, W / 170 * 1.6]) { const p = at(unit); expect(p.w).toBeLessThan(W * .95); expect(p.x + p.w / 2).toBeCloseTo(W / 2, 0); expect(p.h).toBeGreaterThan(W / 170 * 7 * 1.5); }
+  });
   it('avoids marks (joints, pelvis rings) when there is room beside them', () => {
     const [p] = placeWords([{ words: [word('重心', 200, 300, 'name')], marks: [{ x: 215, y: 300 }] }], t => t.length * 12, W, H, U);
     expect(apart(p!, { x: 215 - U, y: 300 - U, w: U * 2, h: U * 2 })).toBe(true);
@@ -32,10 +47,41 @@ describe('words on the video', () => {
     expect(name).toBeDefined(); expect(Math.abs(name!.y + name!.h / 2 - 300)).toBeLessThan(U * 7 * 3 + U * 7);
     out.filter(p => Math.hypot(Math.max(p.x - 200, 0, 200 - p.x - p.w), Math.max(p.y - 300, 0, 300 - p.y - p.h)) > U * 4).forEach(p => expect(p.leader, p.word.text).toBe(true));
   });
+  it('a moved word points at its own part, and never through another word', () => {
+    const part = { x: 200, y: 300 }, words: Word[] = ['ASIS', 'PSIS', 'C7'].map((t, i) => ({ ...word(t, 210 + i * 4, 300 + i * 10, 'name'), point: true, part: { x: 200 + i * 4, y: 300 + i * 10 } }));
+    const out = place([{ ...word('肩在線前 51%', 208, 296, 'alert'), part }, ...words, { ...word('重心', 212, 306, 'name'), part: { x: 202, y: 306 } }]);
+    for (const p of out.filter(q => q.leader)) {
+      expect(Math.hypot(p.to!.x - p.word.part!.x, p.to!.y - p.word.part!.y)).toBeLessThan(U * 3.1);
+      for (const q of out) if (q !== p) for (let i = 0; i <= 20; i++) expect(apart({ x: p.from!.x + (p.to!.x - p.from!.x) * i / 20, y: p.from!.y + (p.to!.y - p.from!.y) * i / 20, w: 0, h: 0 }, { x: q.x + 2, y: q.y + 2, w: q.w - 4, h: q.h - 4 }), `${p.word.text} / ${q.word.text}`).toBe(true);
+    }
+  });
+  it('a value stays next to its slanted line, between the ends, or gets a leader', () => {
+    const lean: Word = { ...word('上身前傾 49°', 200, 300, 'name', 'center'), slope: 0, run: 20, part: { x: 200, y: 300 } };
+    const p = place([word('上身側傾', 200, 290, 'alert', 'center'), word('左膝往內', 200, 310, 'alert', 'center')], [lean]).find(q => q.word === lean);
+    if (p) expect(Math.hypot(Math.max(p.x - 200, 0, 200 - p.x - p.w), Math.max(p.y - 320, 0, 280 - p.y - p.h)) <= U * 5 || p.leader).toBe(true);
+  });
   it('a word on a slanted line slides along the line when its spot is taken (ADR-165)', () => {
     const blocker = word('上身側傾', 200, 300, 'alert', 'center'), lean: Word = { ...word('上身前傾 49°', 200, 300, 'alert', 'center'), slope: 1 };
     const p = place([blocker], [lean]).find(q => q.word.text === '上身前傾 49°')!;
     const dy = p.y + p.h / 2 - 300, dx = p.x + p.w / 2 - 200;
     expect(Math.abs(dy)).toBeGreaterThan(0); expect(dx).toBeCloseTo(dy, 0);
+  });
+  it('keeps its spot while it is nearly as good as another, and moves when another word needs it', () => {
+    const spots = (memory?: Map<string, { left: number; k: number }>) => (dx: number, other: Word[] = []) => placeWords([{ words: [...other, { ...word('PSIS', 200, 300, 'name'), point: true, part: { x: 188, y: 300 } }], marks: [{ x: 215 + dx, y: 300 }] }], t => t.length * 12, W, H, U, null, memory);
+    const free = spots(), held = spots(new Map()), where = (o: ReturnType<typeof free>) => { const p = o.find(q => q.word.text === 'PSIS')!; return [p.x, p.y]; };
+    expect(where(free(0))).not.toEqual(where(free(60)));
+    const start = where(held(0)); // Moved off the joint; it does not go back and forth with it.
+    expect(start).not.toEqual(where(free(60)));
+    for (const dx of [60, 0, 60, 0]) expect(where(held(dx))).toEqual(start);
+    const [a, b] = held(60, [word('上身前傾 46°', 200, 300, 'alert')]);
+    expect(apart(a!, b!)).toBe(true);
+    // A joint comes under the word: every place it can come from, the word neither stays on it nor disappears while there is room.
+    for (const point of [true, false]) for (let dx = -20; dx <= 60; dx += 5) for (let dy = -30; dy <= 30; dy += 5) {
+      const memory = new Map(), put = (marks: { x: number; y: number }[]) => placeWords([{ words: [{ ...word('肩線', 200, 300, 'name'), part: { x: 188, y: 300 }, ...(point ? { point } : {}) }], marks }], t => t.length * 12, W, H, U, null, memory);
+      const mark = { x: 200 + dx, y: 300 + dy }, covers = (q: { x: number; y: number; w: number; h: number }) => mark.x > q.x && mark.x < q.x + q.w && mark.y > q.y && mark.y < q.y + q.h;
+      put([]); for (let i = 0; i < 5; i++) put([mark]);
+      const now = put([mark]);
+      expect(now, `${dx},${dy}`).toHaveLength(1); expect(covers(now[0]!), `${dx},${dy}`).toBe(false);
+    }
   });
 });

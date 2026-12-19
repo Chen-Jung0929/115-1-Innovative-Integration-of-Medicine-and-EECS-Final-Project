@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { frontalTimeline, occludedSide } from './frontalTimeline';
+import { frontalImpossible, frontalTimeline, kneeToeView, occludedSide, sagittalView, shankLean } from './frontalTimeline';
 import { humanPose, makeSample } from '../test/fixtures';
 import type { Landmark } from '../domain/analysis';
 const v = (x: number, y: number): Landmark => ({ x, y, visibility: 1 });
@@ -90,6 +90,39 @@ describe('frontal timeline over analysed samples', () => {
     expect(on[5]!.lateral).not.toBeNull();
     expect(on.every(f => f.footHold === null)).toBe(true); // ADR-152: foot hold only in true side views
   });
+  it('ADR-166: a clip just inside the side ratio but not turned side-on is checked as oblique, without a knee-inward prompt', () => {
+    const turned = (half: number, deg: number) => {
+      const r = deg * Math.PI / 180, p = pose(); p[25] = v(.5, .7); // left knee far inside its toe
+      p[11] = { ...v(.5 - half, .2), world: [-Math.cos(r), 0, -Math.sin(r)] }; p[12] = { ...v(.5 + half, .2), world: [Math.cos(r), 0, Math.sin(r)] };
+      return p;
+    };
+    const bent = { valid: true as const, rawAngleDeg: 110, invalidReasons: [] as [] };
+    const run = (p: Landmark[], choice: 'auto' | 'frontal' = 'auto') => frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, p)).concat([6, 7, 8].map(i => at(i, p, { left: bent, right: bent }))), 100, 100, 'standing-trunk', true, choice)[8]!;
+    expect(run(turned(.0435, 61))).toMatchObject({ view: 'side', clipView: 'oblique', approximate: true });
+    expect(run(turned(.0435, 80))).toMatchObject({ view: 'side', clipView: 'side', approximate: false });
+    const half = frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, turned(.0435, i % 2 ? 61 : 80))), 100, 100, 'standing-trunk', true);
+    expect(half.every(f => f.clipView === 'oblique' && f.approximate)).toBe(true); // side by ratio, but the turn agrees on only half
+    expect(run(turned(.08, 45))).toMatchObject({ view: 'frontal', approximate: true });
+    expect(run(turned(.08, 45)).cues.map(c => c.id)).not.toContain('knee-left');
+    expect(run(turned(.08, 45), 'frontal').cues.map(c => c.id)).toContain('knee-left'); // chosen by hand: still checked
+    const impossible = run(turned(.0435, 61), 'frontal'); // chosen by hand, but too side-on for the frontal lines
+    expect(frontalImpossible(impossible)).toBe(true);
+    expect(impossible.cues.map(c => c.id)).not.toContain('knee-left');
+    expect([run(turned(.08, 45)), run(turned(.0435, 61)), impossible, run(turned(.08, 45), 'frontal'), run(turned(.0435, 80))].map(kneeToeView)).toEqual(['oblique', 'oblique', 'oblique', 'frontal', 'side']);
+  });
+  it('ADR-168: pelvis and shank are shown obliquely too, marked by the detected view, and an oblique shank never prompts', () => {
+    const view = (half: number, choice: 'auto' | 'side' | 'frontal' = 'auto') => sagittalView(frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, (() => { const p = pose(); p[11] = v(.5 - half, .2); p[12] = v(.5 + half, .2); return p; })())), 100, 100, 'standing-trunk', true, choice)[5]!);
+    expect([view(.02), view(.05), view(.08), view(.1), view(.08, 'side')]).toEqual(['side', 'oblique', 'oblique', null, 'oblique']);
+    const s = at(0, pose());
+    expect(shankLean(s, 100, 100).tibiaLean.valid).toBe(true);
+    expect(shankLean({ ...s, tracking: { ...s.tracking, accepted: false, identity: 'target-lost' } }, 100, 100).tibiaLean.valid).toBe(false);
+    // Deep, trunk leaning more than an upright shank: only the trunk-against-shank prompt applies.
+    const deep = () => { const p = pose(); p[11] = v(.6, .45); p[12] = v(.64, .45); p[23] = v(.4, .76); p[24] = v(.41, .76); p[25] = v(.5, .75); p[26] = v(.51, .75); p[27] = v(.5, .9); p[28] = v(.51, .9); p[29] = v(.47, .92); p[30] = v(.48, .92); p[31] = v(.56, .92); p[32] = v(.57, .92); return p; };
+    const bent = { valid: true as const, rawAngleDeg: 80, invalidReasons: [] as [] };
+    const ids = (half: number, choice: 'auto' | 'side' = 'auto') => frontalTimeline([0, 1, 2, 3, 4, 5, 6, 7].map(i => { const p = deep(); p[11] = v(.6 - half, .45); p[12] = v(.6 + half, .45); return at(i, p, { left: bent, right: bent }); }), 100, 100, 'standing-trunk', true, choice)[7]!.cues.map(c => c.id);
+    expect(ids(.01)).toContain('trunk-tibia');
+    expect(ids(.06)).not.toContain('trunk-tibia');
+  });
   it('opt-in: an oblique clip closer to frontal is checked like a frontal one and marked reference-only', () => {
     const oblique = () => { const p = pose(); p[11] = v(.42, .2); p[12] = v(.58, .2); return p; };
     const off = frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, oblique())), 100, 100);
@@ -139,7 +172,7 @@ describe('side view in the timeline', () => {
     expect(t[8]!.sideBaseline.x).toBe(50);
     expect(t[8]!.sidePlumb!.shoulder.value).toBeCloseTo(10 / 15, 8);
     // Knee 70°, hip above the knee: not the bottom of the squat, so the ADR-098 trunk–shin check does not apply.
-    expect(t[7]!.cues.map(c => c.text)).toEqual(['肩膀比腳踝線前面很多（上身太往前）']);
+    expect(t[7]!.cues.map(c => c.text)).toEqual(['肩膀比基準線前面很多（上身太往前）']);
   });
   const bentK = { valid: true as const, rawAngleDeg: 110, invalidReasons: [] as [] };
   const halfK = { valid: true as const, rawAngleDeg: 155, invalidReasons: [] as [] };
@@ -205,9 +238,9 @@ describe('side view in the timeline', () => {
   it('side prompts: adding the trunk lean to "shoulder in front of the ankle line" merges them without the prompt disappearing', () => {
     const t = frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, sidePose()))
       .concat([6, 7].map(i => at(i, sidePose(.1), { left: bentK, right: bentK })), [8, 9].map(i => at(i, sidePose(.4), { left: bentK, right: bentK }))), 100, 100);
-    expect(t[7]!.cues.map(c => c.text)).toEqual(['肩膀比腳踝線前面很多（上身太往前）']);
-    expect(t[8]!.cues.map(c => c.text)).toEqual(['肩膀比腳踝線前面很多（上身太往前）']); // lean still debouncing, forward prompt stays
-    expect(t[9]!.cues.map(c => c.text)).toEqual(['上身前傾太多（肩膀也超過腳踝線很多）']);
+    expect(t[7]!.cues.map(c => c.text)).toEqual(['肩膀比基準線前面很多（上身太往前）']);
+    expect(t[8]!.cues.map(c => c.text)).toEqual(['肩膀比基準線前面很多（上身太往前）']); // lean still debouncing, forward prompt stays
+    expect(t[9]!.cues.map(c => c.text)).toEqual(['上身前傾太多（肩膀也比基準線前面很多）']);
   });
   it('a frontal clip never draws a side baseline', () => {
     const t = frontalTimeline([0, 1, 2, 3, 4, 5].map(i => at(i, pose())), 100, 100);

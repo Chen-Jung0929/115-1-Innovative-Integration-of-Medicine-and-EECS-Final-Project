@@ -64,7 +64,7 @@ test('compare imports, manual intervals, signed exports, swap and responsive lay
   await page.getByLabel('前測終點（秒）').fill('2.5');
   await expect(max).toHaveText(/117.0°171.0°\+54.0°/);
   await page.getByRole('button',{name:'交換前後測'}).click();
-  await expect(max).toHaveText(/171.0°117.0°-54.0°/);
+  await expect(max).toHaveText(/171.0°117.0°−54.0°/);
   await expect(page.getByLabel('後測起點（秒）')).toHaveValue('1');
   for (const format of ['JSON','CSV']) {
     const downloaded = page.waitForEvent('download');

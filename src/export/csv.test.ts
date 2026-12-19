@@ -86,6 +86,7 @@ it('ADR-101: optional pelvic tilt change rows carry the value, the body size use
  const header = rows[0]!; const get = (r: number) => Object.fromEntries(header.map((name, i) => [name, rows[r]![i]]));
  expect(get(3).joint).toBe('pelvic_tilt_change'); expect(get(3).metric_value).toBe('4.5'); expect(get(3).metric_unit).toBe('deg-change-from-standing');
  expect(get(3).angle_definition_version).toBe('pelvic-tilt-change-from-standing-v1;height_cm=172;mass_kg=66'); expect(get(3).raw_angle_deg).toBe('');
+ expect(toCsv(session, { pelvic, body: { heightCm: 172, massKg: 66 }, oblique: new Set([0]) })).toContain('mass_kg=66;view=oblique;reference_only"'); // ADR-168
  const missing = toCsv(session, { pelvic: new Map([[0, { changeDeg: null, reason: 'not-side' as const }]]), body: { heightCm: 170, massKg: 65 } });
  expect(missing).toContain('"pelvic_tilt_change","midline","","","false","unsupported-view"');
  expect(toCsv(session)).not.toContain('pelvic_tilt_change');

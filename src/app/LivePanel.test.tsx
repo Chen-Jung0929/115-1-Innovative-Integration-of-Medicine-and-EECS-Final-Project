@@ -12,19 +12,19 @@ describe('live camera panel', () => {
     expect(html).toContain('開啟鏡頭'); expect(html).toContain('不會上傳'); expect(html).toContain('N/A');
     expect(html).not.toContain('<button>停止</button>');
   });
-  it('shows the side-view filming tips only (the live page has no frontal checks)', () => {
+  it('shows how to film from the side, the front and a diagonal', () => {
     const html = renderToStaticMarkup(<LivePanel model={null} side="both" onSide={() => {}} disabled={false} />);
     expect(html).toContain('怎麼拍最準'); expect(html).toContain('正側面'); expect(html).toContain('貼身長褲');
-    expect(html).not.toContain('從正面拍');
+    expect(html).toContain('從正面拍'); expect(html).toContain('從正面或斜前方拍都可以');
   });
   it('explains states in plain words, including hands-free waiting', () => {
     const locked = makeSample({ tracking: { ...makeSample().tracking, state: 'MANUAL_REVIEW_REQUIRED', accepted: false } });
     expect(liveStatus(locked)).toContain('已結束');
     expect(waitStatus(null)).toContain('自動開始');
     expect(waitStatus({ ready: false, heldMs: 0, reason: 'not-full-body' })).toContain('全身');
-    expect(waitStatus({ ready: false, heldMs: 0, reason: 'multiple-people' })).toContain('不只一人');
-    expect(waitStatus({ ready: false, heldMs: 700, reason: 'holding' })).toContain('0.7 / 1.5');
-    expect(liveStatus(undefined)).toContain('等待');
+    expect(waitStatus({ ready: false, heldMs: 0, reason: 'multiple-people' })).toContain('只留一個人');
+    expect(waitStatus({ ready: false, heldMs: 700, reason: 'holding' })).toContain('站好不動');
+    expect(liveStatus(undefined)).toContain('請站進畫面');
     expect(liveStatus(makeSample())).toBe('量測中');
   });
   it('shows measured performance, labels presentation-based latency as an estimate, and never invents numbers', () => {
@@ -63,14 +63,14 @@ describe('live camera panel', () => {
     const view = () => renderToStaticMarkup(<LivePanel model={null} side="both" onSide={() => {}}
       disabled={false} keep={keep} onFullAnalysis={() => {}} />);
     keep.setRecordings([{ ...take, status: 'processing' }]);
-    expect(view()).not.toContain('未起測');
+    expect(view()).not.toContain('沒有開始量測');
     keep.setRecordings([{ ...take, raw: null }]);
-    expect(view()).not.toContain('未起測');
+    expect(view()).not.toContain('沒有開始量測');
     keep.links = { first: { recordingId: 'previous', offsetMs: 1600 } };
     keep.setRecordings([take]);
-    expect(view()).toContain('未起測，這段沒有標線。按「單片分析」檢查原片。');
+    expect(view()).toContain('這次沒有開始量測，所以沒有標線。按「單片分析」檢查原片。');
     keep.links.second = { recordingId: take.id, offsetMs: 1550 };
-    expect(view()).not.toContain('未起測');
+    expect(view()).not.toContain('沒有開始量測');
   });
   it('releases the oldest finished recordings over the memory budget, never the newest or one still in progress', () => {
     const rec = (id: string, mb: number, status: CameraRecording['status'] = 'done'): CameraRecording =>

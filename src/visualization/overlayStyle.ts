@@ -56,6 +56,14 @@ export function tagAt(ctx: CanvasRenderingContext2D, text: string, box: { x: num
   ctx.strokeText(text, x, y); ctx.fillStyle = color; ctx.fillText(text, x, y); ctx.restore();
 }
 
+/** A request to the person: see-through white with a soft shadow and no plate, like the live page (.live-words). */
+export function hintAt(ctx: CanvasRenderingContext2D, text: string, box: { x: number; y: number; w: number; h: number }, unit: number) {
+  ctx.save(); ctx.font = tagFont(unit); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = 'rgba(255,255,255,.88)';
+  // Twice: a tight edge for a white wall, then a soft one.
+  for (const [blur, alpha] of [[unit * 0.8, 0.75], [unit * 2.2, 0.6]] as const) { ctx.shadowBlur = blur; ctx.shadowColor = `rgba(0,0,0,${alpha})`; ctx.fillText(text, box.x + box.w / 2, box.y + box.h / 2 + unit * 0.2); }
+  ctx.restore();
+}
+
 /** How far the knee is off its toe line, as a filled wedge from the toe to the knee: the size of the fault is the size of the shape. */
 export function kneeWedge(ctx: CanvasRenderingContext2D, toe: Point, knee: Point, unit: number, color: string) {
   const line = { x: toe.x, y: knee.y };

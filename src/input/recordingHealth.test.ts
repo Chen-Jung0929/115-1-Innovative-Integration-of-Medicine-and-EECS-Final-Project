@@ -12,7 +12,7 @@ describe('live recording health', () => {
     expect(fresh.stalledMs(601)).toBe(401);
     expect(fresh.summary(620)).toMatchObject({ stalls: 1, endedDuringStall: true, longestStallMs: 420 });
     expect(fresh.summary(620).stalls).toBe(1);
-    expect(stallAdvice(fresh.summary(620), true)).toContain('停止前未接回');
+    expect(stallAdvice(fresh.summary(620), true)).toContain('停止前還沒恢復');
   });
   it('requires new media time to resume and counts a later trailing gap exactly once', () => {
     const m = createStallMonitor(400, 0);
@@ -37,8 +37,8 @@ describe('live recording health', () => {
     expect(h.stalls).toBe(1);
     expect(h.longestStallMs).toBe(1480);
     expect(h.shownFps).toBeGreaterThan(20);
-    expect(stallAdvice(h, true)).toContain('預覽有 1 次停頓');
-    expect(stallAdvice(h, true)).toContain('請先核對原片');
+    expect(stallAdvice(h, true)).toContain('畫面卡住 1 次');
+    expect(stallAdvice(h, true)).toContain('請先看一下原片');
     expect(stallAdvice(h, true)).toContain('最長 1.5 秒');
     expect(stallAdvice(h, true)).toContain('同時錄含骨架影片');
     expect(stallAdvice(h, false)).not.toContain('骨架');

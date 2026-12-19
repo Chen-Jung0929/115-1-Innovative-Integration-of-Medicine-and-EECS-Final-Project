@@ -8,6 +8,7 @@ import { createShankTrust } from '../motion/shankTrust';
 import { footInView } from '../biomechanics/feet';
 import { measureLateral } from '../biomechanics/lateral';
 import { referenceView } from './BodyReferenceOverlay';
+import type { ViewKind } from '../biomechanics/lateral';
 import { BODY, EST, REF, kneeWedge, overlayUnit } from './overlayStyle';
 import type { BoardEntry, Word, WordBoard } from './OverlayWords';
 import { ARM_POINTS } from '../tracking/armJump';
@@ -23,8 +24,8 @@ const QUIET = 0.5;
 export type GuideFrame = Pick<FrontalFrame, 'view' | 'lateral' | 'tracked' | 'approximate'> & Partial<Pick<FrontalFrame, 'cues' | 'shankOk'>>;
 
 /** Live camera: view and side metrics of the current sample alone (no whole clip to judge from). */
-export function liveGuideFrame(sample: Sample, width: number, height: number): GuideFrame {
-  const view = referenceView(sample.landmarks, width, height);
+export function liveGuideFrame(sample: Sample, width: number, height: number, shown?: ViewKind | null): GuideFrame {
+  const view = referenceView(sample.landmarks, width, height, shown);
   return { view, lateral: view === 'side' ? measureLateral(sample.landmarks, width, height) : null, tracked: sample.tracking.accepted, approximate: false };
 }
 
@@ -39,7 +40,7 @@ export interface SteadyGuides {
   /** Frontal view: the hips are clearly lower than when standing. */
   squatting: boolean;
 }
-export interface GuideOptions { mirrored?: boolean; /** Also name every line and mark. */ names?: boolean; /** Also name the shoulder, hip and trunk lines (live camera, where no check lines name them). */ bodyNames?: boolean;
+export interface GuideOptions { mirrored?: boolean; /** Also name every line and mark. */ names?: boolean;
   /** What has held over the last samples; leave out to judge this sample alone. */ held?: SteadyGuides | undefined;
   /** Only for the hold itself: judge by the leaving limits, without drawing a held remark on until the hold lets go. */ judging?: boolean }
 const NOTHING: BoardEntry = { words: [], marks: [] };
@@ -53,7 +54,7 @@ export const wordKey = (text: string) => text.replace(/[\d略]+/g, '');
  * Returns the words instead of drawing them (OverlayWords.tsx): only what is off, plus every name with `names`.
  * Mirrored preview: the lines are flipped here and not with CSS, so the words stay readable.
  */
-export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undefined, frame: GuideFrame | undefined, width: number, height: number, { mirrored = false, names = false, bodyNames = false, held, judging = false }: GuideOptions = {}): BoardEntry {
+export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undefined, frame: GuideFrame | undefined, width: number, height: number, { mirrored = false, names = false, held, judging = false }: GuideOptions = {}): BoardEntry {
   ctx.clearRect(0, 0, width, height);
   if (!sample || !frame || !frame.tracked || !sample.tracking.accepted || (sample.review && sample.review.label !== 'correct-target')) return NOTHING;
   const unit = overlayUnit(width);
@@ -83,7 +84,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     ctx.fillStyle = COM; ctx.beginPath(); ctx.arc(p.x, p.y, unit * 1.1, 0, 2 * Math.PI); ctx.fill();
   };
   const quiet = (ok: boolean, draw: () => void) => { ctx.globalAlpha = ok ? QUIET : 1; draw(); ctx.globalAlpha = 1; };
-  const say = (text: string | null, name: string, at: Point, align: 'left' | 'right', color: string) => { const t = text ?? (names ? name : null); if (t) words.push({ text: t, at, align, level: text ? 'note' : 'name', color }); };
+  const say = (text: string | null, name: string, at: Point, align: 'left' | 'right', color: string, part: Point) => { const t = text ?? (names ? name : null); if (t) words.push({ text: t, at, align, level: text ? 'note' : 'name', color, part }); };
   const at = (i: number): Point => ({ x: landmarks[i]!.x * width, y: landmarks[i]!.y * height });
   /** The remark if it is past its limit and has held; one already shown stays until the hold lets go of it, so it never flashes. */
   const steady = (say: (p: GuidePolicy) => string | null, now = true): string | null => {
@@ -92,10 +93,10 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
   };
   const done = (): BoardEntry => {
     ctx.restore();
-    if (!mirrored) return { words, marks };
+    if (!mirrored) return { words, marks, named: true };
     // The places are flipped with the picture, the letters are not.
     const flip = (p: Point): Point => ({ x: width - p.x, y: p.y });
-    return { words: words.map(w => ({ ...w, at: flip(w.at), align: w.align === 'left' ? 'right' : 'left' })), marks: marks.map(flip) };
+    return { words: words.map(w => ({ ...w, at: flip(w.at), ...(w.part && { part: flip(w.part) }), align: w.align === 'left' ? 'right' : 'left' })), marks: marks.map(flip), named: true };
   };
 
   if (frame.view === 'side' && frame.lateral) {
@@ -103,14 +104,14 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     const g = sideGuides(landmarks, width, height, lat.side);
     // Same rule as the toe line: no foot-based line on guessed foot points.
     if (!g || !footInView(sample.landmarks, lat.side)) { ctx.restore(); return NOTHING; }
-    const ahead = g.forward > 0 ? 'left' as const : 'right' as const, behind = g.forward > 0 ? 'right' as const : 'left' as const;
+    const ahead = g.forward > 0 ? 'left' as const : 'right' as const;
     // Hand–foot line: vertical through the middle of the foot, up to above the hand.
     if (g.hand) {
       const { wrist, offset } = g.hand, text = steady(p => g.split ? null : sideHandText(offset, p)), top = Math.max(0, Math.min(wrist.y, g.midFoot.y) - unit * 10);
       quiet(!text, () => line({ x: g.midFoot.x, y: g.midFoot.y }, { x: g.midFoot.x, y: top }, HAND, unit * 0.7, [unit * 1.2, unit * 1.6]));
       ring(wrist, HAND);
       if (text) line({ x: g.midFoot.x, y: wrist.y }, wrist, HAND, unit * 1.2);
-      say(text, '手腳對齊線', { x: wrist.x + g.forward * unit * 5, y: wrist.y }, ahead, HAND);
+      say(text, '手腳對齊線', { x: wrist.x + g.forward * unit * 5, y: wrist.y }, ahead, HAND, wrist);
     }
     // Shank direction through the hip, only low in the squat (same depth rule as the trunk–shank prompt).
     const shankOk = held?.shankOk ?? true, diffDeg = held?.diffDeg ?? g.parallel?.diffDeg ?? 0;
@@ -119,15 +120,14 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     if (g.parallel && (low || leaning)) {
       const { from, to } = g.parallel, text = leaning;
       quiet(!text, () => line(from, to, PARALLEL, unit * 1.1, [unit * 3, unit * 1.6]));
-      say(text, '小腿方向', { x: to.x + g.forward * unit * 3, y: to.y - unit * 2 }, ahead, PARALLEL);
+      say(text, '小腿方向', { x: to.x + g.forward * unit * 3, y: to.y - unit * 2 }, ahead, PARALLEL, to);
     }
     // The position only: along the foot the estimate is too far forward to call anyone off balance (ADR-157).
     if (g.com) {
       const { point } = g.com;
       comMark(point); marks.push(point);
-      say(null, '重心', { x: point.x + g.forward * unit * 5, y: point.y }, ahead, COM);
+      say(null, '重心', { x: point.x + g.forward * unit * 5, y: point.y }, ahead, COM, point);
     }
-    if (names && bodyNames) { const s = at(lat.side === 'left' ? 11 : 12), h = at(lat.side === 'left' ? 23 : 24); words.push({ text: '上身', at: { x: Math[g.forward > 0 ? 'min' : 'max'](s.x, h.x) - g.forward * unit * 4, y: s.y + (h.y - s.y) * 0.3 }, align: behind, level: 'name', color: BODY }); }
     return done();
   }
   if (frame.view !== 'frontal' || frame.approximate) { ctx.restore(); return NOTHING; }
@@ -147,7 +147,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     quiet(!text, () => line({ x: f.x, y: f.footY }, { x: f.x, y: Math.max(0, wrist.y - unit * 10) }, HAND, unit * 0.7, [unit * 1.2, unit * 1.6]));
     ring(wrist, HAND);
     if (text) line({ x: f.x, y: wrist.y }, wrist, HAND, unit * 1.2);
-    say(text, '手腳對齊線', { x: wrist.x + outDir[s] * unit * 5, y: wrist.y }, away(outDir[s]), HAND);
+    say(text, '手腳對齊線', { x: wrist.x + outDir[s] * unit * 5, y: wrist.y }, away(outDir[s]), HAND, wrist);
   }
   // Knee in/out: the gap to the toe line is filled. A prompted knee is drawn in red by the check lines instead.
   const prompted = new Set(frame.cues?.flatMap(c => c.parts));
@@ -155,7 +155,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     const k = g.knee[s], text = k && steady(p => kneeText(s, k.inward, p)), toe = at(s === 'left' ? 31 : 32);
     if (!k || !text || prompted.has(`knee-${s}`)) continue;
     kneeWedge(ctx, toe, k.knee, unit, BODY);
-    words.push({ text, at: { x: (outDir[s] > 0 ? Math.max(k.knee.x, k.toeX) : Math.min(k.knee.x, k.toeX)) + outDir[s] * unit * 5, y: k.knee.y }, align: away(outDir[s]), level: 'note', color: BODY });
+    words.push({ text, at: { x: (outDir[s] > 0 ? Math.max(k.knee.x, k.toeX) : Math.min(k.knee.x, k.toeX)) + outDir[s] * unit * 5, y: k.knee.y }, align: away(outDir[s]), level: 'note', color: BODY, part: k.knee });
   }
   if (g.com) {
     const { point, towardLeft, floorY } = g.com;
@@ -163,10 +163,7 @@ export function drawGuides(ctx: CanvasRenderingContext2D, sample: Sample | undef
     const text = steady(p => frontalComText(towardLeft, p), held?.squatting ?? false);
     if (text) line(point, { x: point.x, y: floorY }, COM, unit * 0.9, [unit * 1.2, unit * 1.6]);
     comMark(point); marks.push(point);
-    say(text, '重心', { x: point.x + unit * 5, y: point.y }, 'left', COM);
-  }
-  if (names && bodyNames) for (const [a, b, name] of [[11, 12, '肩線'], [23, 24, '髖關節連線']] as const) {
-    const p = at(a), q = at(b), end = p.x > q.x ? p : q; words.push({ text: name, at: { x: end.x + unit * 5, y: end.y }, align: 'left', level: 'name', color: BODY });
+    say(text, '重心', { x: point.x + unit * 5, y: point.y }, 'left', COM, point);
   }
   return done();
 }
@@ -206,12 +203,12 @@ export function useHeldGuides(sample: Sample | undefined, frame: GuideFrame | un
   return useMemo(() => sample && frame ? step(sample, frame) : undefined, [step, sample, frame]);
 }
 
-export function GuideOverlay({ sample, frame, width, height, board, mirrored = false, names = false, bodyNames = false, held }: { sample: Sample | undefined; frame: GuideFrame | undefined; width: number; height: number; board: WordBoard } & GuideOptions) {
+export function GuideOverlay({ sample, frame, width, height, board, mirrored = false, names = false, held }: { sample: Sample | undefined; frame: GuideFrame | undefined; width: number; height: number; board: WordBoard } & GuideOptions) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const ctx = ref.current?.getContext('2d'); if (!ctx) return;
-    board.set('guides', drawGuides(ctx, sample, frame, width, height, { mirrored, names, bodyNames, held }));
+    board.set('guides', drawGuides(ctx, sample, frame, width, height, { mirrored, names, held }));
     return () => { board.delete('guides'); };
-  }, [sample, frame, width, height, board, mirrored, names, bodyNames, held]);
+  }, [sample, frame, width, height, board, mirrored, names, held]);
   return <canvas ref={ref} width={width} height={height} className="guide-layer" aria-label="治療師參考線：手腳對齊、上身與小腿、膝蓋內外與重心（Beta，僅供參考）" />;
 }

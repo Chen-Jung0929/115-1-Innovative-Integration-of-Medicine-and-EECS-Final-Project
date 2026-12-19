@@ -6,8 +6,8 @@ import { feetCutOff, headCutOff } from '../biomechanics/frontal';
 /** Playback and analysis can independently have an observed frame time or only a seek position. */
 export function reviewTimeText(timeMs: number, sample: Sample | undefined, nearby: boolean, playbackEstimated = false): string {
   const seconds = (timeMs / 1000).toFixed(3);
-  const current = playbackEstimated ? `回放定位約 ${seconds} 秒。` : `來源影格時間：${seconds} 秒。`;
-  if (!sample) return current + '無對應取樣。';
+  const current = playbackEstimated ? `播放到約 ${seconds} 秒。` : `影片時間：${seconds} 秒。`;
+  if (!sample) return current + '這裡沒有分析結果。';
   const estimated = sample.decode.timeBasis === 'seek-position-estimate';
   const sampleMs = estimated ? sample.requestedTimeMs : sample.sourceTimeMs;
   const stamp = (sampleMs / 1000).toFixed(3);
@@ -16,12 +16,12 @@ export function reviewTimeText(timeMs: number, sample: Sample | undefined, nearb
     const at = estimated ? ` 約在 ${stamp} 秒` : '';
     const delta = gap > 0 && gap < .001 ? '不到 1 毫秒'
       : gap > 0 && gap < .005 ? `${Math.round(gap * 1000)} 毫秒` : `${gap.toFixed(2)} 秒`;
-    return current + `顯示最近的分析影格（取樣 #${sample.sampleIndex}${at}，相差 ${delta}）`;
+    return current + `顯示最近的分析格（#${sample.sampleIndex}${at}，相差 ${delta}）`;
   }
-  if (playbackEstimated && !estimated) return `來源影格時間：${stamp} 秒。對應取樣 #${sample.sampleIndex}（回放定位約 ${seconds} 秒）`;
-  const match = current + `對應取樣 #${sample.sampleIndex}`;
+  if (playbackEstimated && !estimated) return `影片時間：${stamp} 秒。分析格 #${sample.sampleIndex}（播放到約 ${seconds} 秒）`;
+  const match = current + `分析格 #${sample.sampleIndex}`;
   if (!estimated) return match;
-  return match + (seconds === stamp ? '（取樣時間為估計值）' : `（取樣約 ${stamp} 秒）`);
+  return match + (seconds === stamp ? '（時間為估計值）' : `（分析時間約 ${stamp} 秒）`);
 }
 
 /** Short, plain-language reason for a missing value; the exact codes stay in the detail text and exports. */
@@ -29,15 +29,15 @@ const PLAIN: Record<InvalidReason, string> = {
   'missing-landmark': '看不到這個關節',
   'low-confidence': '這個關節看不清楚',
   'non-finite': '無法計算',
-  'target-lost': '沒有追到個案',
+  'target-lost': '找不到個案',
   'identity-uncertain': '還在確認是不是同一人',
-  'out-of-range-confidence': '點位資料異常',
-  'degenerate-geometry': '點位重疊，無法計算',
+  'out-of-range-confidence': '這個關節看不準',
+  'degenerate-geometry': '關節疊在一起，算不出來',
   'out-of-frame': '關節在畫面外',
-  'unsupported-view': '這個角度不適用（請換正面或側面拍）',
+  'unsupported-view': '這個拍攝角度量不到',
   'joint-landmark-invalid': '這個關節位置不合理',
-  'joint-temporal-discontinuity': '點位突然跳動',
-  'joint-recovery-pending': '剛恢復追蹤，確認中',
+  'joint-temporal-discontinuity': '關節位置突然跳動',
+  'joint-recovery-pending': '剛找到人，確認中',
   'baseline-pending': '請先站直不動約 1 秒',
 };
 
@@ -56,7 +56,7 @@ export function plainReason(value: AngleValue | ScalarValue | undefined, hasSamp
 
 /** Detailed status line kept for researchers (codes are what CSV / JSON contain). */
 export function qcStatus(value: AngleValue | ScalarValue | undefined, hasSample: boolean): string {
-  if (!hasSample) return '無對應取樣';
+  if (!hasSample) return '這裡沒有分析結果';
   if (!value) return '此分析版本沒有此指標，請重新分析';
   return value.valid ? '自動 QC 通過（身分仍待人工確認）' : `無效（${value.invalidReasons.join(', ')}）`;
 }
@@ -70,17 +70,18 @@ export const showFlexion = (angle: AngleValue | undefined, toFlexion: (a: AngleV
 };
 
 /** Big number for the clinical signed flexion (ADR-100): "−5°" for hyperextension, "0°" never "-0°", N/A when invalid. */
-export const showClinicalFlexion = (f: ClinicalFlexion | null | undefined): string => {
-  if (!f) return 'N/A';
-  const r = Math.round(f.valueDeg);
+export const showDegrees = (deg: number | null | undefined): string => {
+  if (deg === null || deg === undefined) return 'N/A';
+  const r = Math.round(deg);
   return r === 0 ? '0°' : r < 0 ? `−${-r}°` : `${r}°`;
 };
+export const showClinicalFlexion = (f: ClinicalFlexion | null | undefined): string => showDegrees(f?.valueDeg);
 /** One line under the knee / hip cards (ADR-100). No new cue or threshold: only how to read a negative value. */
-export const SIGNED_FLEXION_HELP = '側面 2D · 膝過伸、髖伸展顯示負值';
-/** Live page has only knee readouts. */
-export const SIGNED_KNEE_HELP = '側面 2D · 膝過伸顯示負值';
+export const SIGNED_FLEXION_HELP = '膝過伸、髖往後伸展時是負值';
+/** Upload page for exercises without hip readouts. */
+export const SIGNED_KNEE_HELP = '膝過伸時是負值';
 /** Shown instead when the displayed values are not signed (frontal / oblique / facing unknown): no negative values there. */
-export const UNSIGNED_FLEXION_HELP = '此視角的 2D 彎曲不分正負';
+export const UNSIGNED_FLEXION_HELP = '這個拍攝方向分不出過伸';
 /** Detail line: whether this value is signed, and which definition produced it. */
 export const clinicalFlexionDetail = (f: ClinicalFlexion | null | undefined): string => !f ? 'N/A'
   : f.signed ? `${f.valueDeg.toFixed(1)}°（${f.definition}，側面拍攝，依面向分正負）`
@@ -101,16 +102,16 @@ export type NoticeMode = 'video' | 'live';
 interface CauseText { problem: string; video: string; live: string }
 export const TRACKING_TEXT: Record<TrackingCause, CauseText> = {
   'rejected': { problem: '已標記為不是個案', video: '這一格不判斷', live: '這一格不判斷' },
-  'others': { problem: '畫面有其他人', video: '只留個案一人入鏡', live: '只留個案一人入鏡' },
-  'teleport': { problem: '畫面跳動或換了人', video: '手機固定、同一人重拍', live: '手機固定，只留個案' },
-  'no-person': { problem: '偵測不到人', video: '請讓頭到腳都入鏡（含頭頂）', live: '請讓頭到腳都入鏡（含頭頂）' },
+  'others': { problem: '畫面有其他人', video: '只留個案一人入鏡', live: '畫面裡請只留一個人' },
+  'teleport': { problem: '畫面跳動或換了人', video: '手機固定、同一人重拍', live: '手機放穩，只留一個人' },
+  'no-person': { problem: '看不到人', video: '請讓頭到腳都入鏡（含頭頂）', live: '請讓頭到腳都入鏡（含頭頂）' },
   'too-close': { problem: '人離鏡頭太近', video: '手機往後移，頭到腳都入鏡', live: '請往後退，頭到腳都入鏡' },
   'head-cut': { problem: '頭沒有完整入鏡', video: '手機往後移，讓頭入鏡', live: '請往後退，讓頭入鏡' },
   'feet-cut': { problem: '腳沒有完整入鏡', video: '手機往後移，讓腳跟入鏡', live: '請往後退，讓腳跟入鏡' },
   'side-cut': { problem: '身體超出畫面邊緣', video: '請站到畫面中央', live: '請站到畫面中央' },
-  'unclear': { problem: '看不清楚身體', video: '光線要足、軀幹別被遮住', live: '光線要足、軀幹別被遮住' },
-  'lost-track': { problem: '追蹤中斷', video: '個案需一直留在畫面內', live: '請一直留在畫面內' },
-  'confirming': { problem: '無法確認是同一人', video: '這一格暫不判斷', live: '請稍停一下' },
+  'unclear': { problem: '看不清楚身體', video: '光線要亮，身體別被遮住', live: '請開亮一點，身體別被遮住' },
+  'lost-track': { problem: '暫時找不到人', video: '拍攝時人要一直留在畫面裡', live: '請一直留在畫面裡' },
+  'confirming': { problem: '不確定是否同一人', video: '這一格暫不判斷', live: '請稍停一下' },
 };
 /** Landmarks this close to the frame edge (normalized) count as cut by the edge. */
 const EDGE = 0.02;
@@ -164,9 +165,9 @@ export function lockedBannerText(cause: TrackingCause, mode: NoticeMode, sinceMs
   const action = cause === 'confirming' || cause === 'rejected' ? TRACKING_TEXT['lost-track'][mode] : t[mode];
   const since = sinceMs === undefined ? '' : `從 ${(sinceMs / 1000).toFixed(mode === 'video' ? 3 : 1)} 秒起`;
   const pending = reasons.some(reason => reason === 'restart-pending-steady-single-person' || reason === 'restart-pending-still-standing');
-  const checking = pending ? '正在確認新追蹤段，這筆仍暫停判斷。' : '這筆仍在停判。回到畫面後，仍需等系統確認。';
+  const checking = pending ? '正在重新確認是不是同一個人，這一格先不判斷。' : '這一格還不能判斷。人回到畫面後，要等系統重新確認。';
   return mode === 'video'
-    ? `${since}暫停人物判斷。${t.problem}。${checking}可用逐格檢查查看後續，或裁出單人完整片段再分析。重拍時${action}。`
+    ? `${since}暫停判斷。${t.problem}。${checking}可用「逐格檢查」看後面的畫面，或剪出只有一個人的片段再分析。重拍時${action}。`
     : `${since}無法確定是同一人（${t.problem}），暫停判斷，數字不顯示。${action}。`;
 }
 
@@ -223,11 +224,11 @@ export const KNEE_TOE_ON_LINE = 0.1;
 export function kneeToeValue(v: ScalarValue | undefined): string {
   if (!v?.valid) return 'N/A';
   const r = Math.round(v.value * 100) / 100;
-  return r === 0 ? '0.00' : `${r > 0 ? '+' : ''}${r.toFixed(2)}`;
+  return r === 0 ? '0.00' : `${r > 0 ? '+' : '−'}${Math.abs(r).toFixed(2)}`;
 }
 /** Note under 膝對腳尖線: direction with a dead band, or the real reason it is missing. */
-export function kneeToeNote(v: ScalarValue | undefined, view: string | null | undefined, hasSample: boolean, notice?: TrackingNotice | null): string {
-  if (v?.valid) return Math.abs(v.value) < KNEE_TOE_ON_LINE ? '膝蓋在腳尖線上' : v.value > 0 ? '膝蓋偏向內側（膝蓋內夾方向）' : '膝蓋在腳尖線外側';
-  if (v && (v.invalidReasons[0] === 'unsupported-view' || view === 'side' || view === 'oblique')) return '只適用正面拍攝';
+export function kneeToeNote(v: ScalarValue | undefined, view: string | null | undefined, hasSample: boolean, notice?: TrackingNotice | null, /** Other movements: only which side of the line, nothing about knees falling in (ADR-180). */ squat = true): string {
+  if (v?.valid) return Math.abs(v.value) < KNEE_TOE_ON_LINE ? '膝蓋在腳尖線上' : v.value > 0 ? squat ? '膝蓋偏向內側（膝蓋內夾方向）' : '膝蓋在腳尖線內側' : '膝蓋在腳尖線外側';
+  if (v && (v.invalidReasons[0] === 'unsupported-view' || view === 'side' || view === 'oblique')) return '只在正面拍攝時顯示';
   return plainReason(v, hasSample, notice);
 }

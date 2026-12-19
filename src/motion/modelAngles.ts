@@ -21,6 +21,13 @@ export const MODEL_STANDING_MAX_KNEE_DEG = 30;
 const usable = (s: Sample) => s.tracking.accepted && (!s.review || s.review.label === 'correct-target');
 const median = (v: number[]) => { const a = [...v].sort((x, y) => x - y); const n = a.length; return n % 2 ? a[(n - 1) / 2]! : (a[n / 2 - 1]! + a[n / 2]!) / 2; };
 
+/** A clip or standing hold whose standing knee reads more than this has no usable standing part. */
+export function standingBase(standing: readonly AngleOutputs[]): Record<FlexKey, number> | null {
+  if (standing.length < 3 || median(standing.map(a => (a.knee_L + a.knee_R) / 2)) > MODEL_STANDING_MAX_KNEE_DEG) return null;
+  return Object.fromEntries(KEYS.map(k => [k, median(standing.map(a => a[k]))])) as Record<FlexKey, number>;
+}
+export const fromStanding = (a: AngleOutputs, base: Record<FlexKey, number>) => Object.fromEntries(KEYS.map(k => [k, a[k] - base[k]])) as Record<FlexKey, number>;
+
 export function sessionModelFlexion(model: AngleStudentModel, samples: readonly Sample[], width: number, height: number): ModelFlexion {
   const rows = samples.filter(usable).map(s => ({ s, a: predictAngles(model, s.landmarks, width, height) }))
     .filter((r): r is { s: Sample; a: AngleOutputs } => r.a !== null);
@@ -30,9 +37,7 @@ export function sessionModelFlexion(model: AngleStudentModel, samples: readonly 
   const sorted = [...knee].sort((x, y) => x - y);
   const cut = sorted[Math.floor((sorted.length - 1) * MODEL_STANDING_PERCENTILE / 100)]!;
   if (cut > MODEL_STANDING_MAX_KNEE_DEG) return out;
-  const standing = rows.filter((_, i) => knee[i]! <= cut);
-  if (standing.length < 3) return out;
-  const base = Object.fromEntries(KEYS.map(k => [k, median(standing.map(r => r.a[k]))])) as Record<FlexKey, number>;
-  for (const r of rows) out.set(r.s.sampleIndex, Object.fromEntries(KEYS.map(k => [k, r.a[k] - base[k]])) as Record<FlexKey, number>);
+  const base = standingBase(rows.filter((_, i) => knee[i]! <= cut).map(r => r.a));
+  if (base) for (const r of rows) out.set(r.s.sampleIndex, fromStanding(r.a, base));
   return out;
 }

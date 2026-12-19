@@ -191,23 +191,23 @@ test('@smoke @frame-gaps clears stale angles, resumes from a new frame and expor
   const hold = (value: boolean) => camera.evaluate((v, yes) => { v.dataset.hold = yes ? 'yes' : 'no'; }, value);
   const view = page.locator('section[aria-labelledby="live-view-title"]');
   const status = view.locator('.live-status');
-  const knees = view.locator('.measurements').first().locator('.angle');
+  const knees = view.getByRole('row', { name: '膝彎曲' }).locator('.angle');
   const stall = async () => {
     await expect(status).toContainText('量測中', { timeout: 20_000 });
     await expect(knees).toHaveText([/°/, /°/]);
     await hold(true);
-    await expect(status).toContainText('影格中斷，暫停量測');
+    await expect(status).toContainText('畫面卡住了，先暫停量測');
     await expect(knees).toHaveText(['N/A', 'N/A']);
     await expect(view.locator('canvas, .chart, .start-cue')).toHaveCount(0);
   };
   await button('開啟鏡頭').click();
   await stall();
   await hold(false);
-  await expect(status).toContainText('影格已接回');
+  await expect(status).toContainText('畫面恢復了');
   await stall();
   await button('停止').click();
-  await expect(page.locator('.live-gap-summary')).toContainText('影格中斷 2 次，停止前未接回');
-  await expect(page.locator('.recording-health')).toContainText('停止前未接回');
+  await expect(page.locator('.live-gap-summary')).toContainText('畫面卡住 2 次，停止前還沒恢復');
+  await expect(page.locator('.recording-health')).toContainText('停止前還沒恢復');
   const session: Session = JSON.parse(await downloadText(page, /^下載研究 JSON$/));
   const rows = csvRows(await downloadText(page, /^下載 CSV$/));
   await page.locator('.live-gap-times summary').click();
@@ -222,8 +222,8 @@ test('@smoke @frame-gaps clears stale angles, resumes from a new frame and expor
     expect(gap.wallDurationMs).toBeGreaterThan(400);
     expect(gap.afterSourceTimeMs).toBe(session.samples[gap.afterSampleIndex]!.sourceTimeMs);
     expect(gap.resumeSourceTimeMs).toBe(i === 0 ? session.samples[gap.afterSampleIndex + 1]!.sourceTimeMs : null);
-    await expect(times.nth(i)).toContainText((gap.afterSourceTimeMs / 1000).toFixed(3) + ' 秒取樣後');
-    await expect(times.nth(i)).toContainText(gap.resumeSourceTimeMs === null ? '停止前未接回' : (gap.resumeSourceTimeMs / 1000).toFixed(3) + ' 秒接回');
+    await expect(times.nth(i)).toContainText((gap.afterSourceTimeMs / 1000).toFixed(3) + ' 秒起卡住');
+    await expect(times.nth(i)).toContainText(gap.resumeSourceTimeMs === null ? '停止前還沒恢復' : (gap.resumeSourceTimeMs / 1000).toFixed(3) + ' 秒恢復');
     expect(events[i]).toMatchObject({ valid: 'false', auto_valid: 'false', invalid_reason: 'camera-frame-stall',
       source_time_ms: '', sample_index: '', raw_angle_deg: '', clinical_flexion_deg: '',
       gap_after_source_time_ms: String(gap.afterSourceTimeMs), gap_resume_source_time_ms: String(gap.resumeSourceTimeMs ?? ''),

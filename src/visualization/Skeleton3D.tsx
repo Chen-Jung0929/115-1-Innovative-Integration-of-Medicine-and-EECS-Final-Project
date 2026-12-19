@@ -31,7 +31,7 @@ function footShadow(pts: readonly Vec3[], side: 'left' | 'right') {
   return { cx, cz, angle: Math.atan2(dz, dx), half: Math.max(0.08, len / 2 + 0.04), width: 0.07 };
 }
 
-export function Skeleton3D({ sample, points: rawPoints, note, pitchText, uprightDeg, supportDeg, farSide, farLegLength, children }: { sample: Sample | undefined; points: Vec3[] | undefined; note?: string | null; pitchText?: string | null; uprightDeg?: number | null; supportDeg?: number | null; farSide?: 'left' | 'right' | null; farLegLength?: LegLength | null; children?: ReactNode }) {
+export function Skeleton3D({ sample, points: rawPoints, note, pitchText, uprightDeg, supportDeg, farSide, farLegLength, kneeLabels, children }: { sample: Sample | undefined; points: Vec3[] | undefined; note?: string | null; pitchText?: string | null; uprightDeg?: number | null; supportDeg?: number | null; farSide?: 'left' | 'right' | null; farLegLength?: LegLength | null; /** The knee numbers shown on the page for this sample, so the figure never says something else (ADR-171). Without it, the figure's own 3D estimate. */ kneeLabels?: { left: string; right: string } | undefined; children?: ReactNode }) {
   // Feet on the grid, body at the grid centre every frame (ADR-093); angles are translation-free.
   // The occluded far leg is redrawn at the near leg’s length (directions kept, so angles are unchanged).
   const points = useMemo(() => groundForDisplay(farSide && farLegLength ? matchLegLength(rawPoints, farSide, farLegLength) : rawPoints), [rawPoints, farSide, farLegLength]);
@@ -47,7 +47,11 @@ export function Skeleton3D({ sample, points: rawPoints, note, pitchText, upright
   const hasWorld = !!sample && sample.landmarks.some(p => p.world);
   const ready = usable && hasWorld && !!points;
   const isFar = (i: number) => !!farSide && i > 10 && (i % 2 === 1) === (farSide === 'left');
-  const kneeText = (side: 'left' | 'right', f: number) => `${side === 'left' ? '左' : '右'}膝 ${Math.round(f)}°${side === farSide ? '（被擋住）' : ''}`;
+  const labelLeft = kneeLabels?.left, labelRight = kneeLabels?.right;
+  const kneeText = (side: 'left' | 'right', pose: Vec3[] | undefined) => {
+    const f = flexion3D(pose, 'knee', side), value = (side === 'left' ? labelLeft : labelRight) ?? (f === null ? null : `${Math.round(f)}°`);
+    return value === null ? null : `${side === 'left' ? '左' : '右'}膝 ${value}${side === farSide ? '（被擋住）' : ''}`;
+  };
   useEffect(() => {
     const c = ref.current, ctx = c?.getContext('2d'); if (!c || !ctx) return;
     const dpr = window.devicePixelRatio || 1;
@@ -90,14 +94,13 @@ export function Skeleton3D({ sample, points: rawPoints, note, pitchText, upright
     ctx.globalAlpha = 1;
     ctx.font = '600 13px system-ui, sans-serif'; ctx.textBaseline = 'middle';
     for (const [side, i, dir] of [['left', 25, 1], ['right', 26, -1]] as const) {
-      const f = flexion3D(pts, 'knee', side), q = P[i];
-      if (f === null || !q) continue;
-      const text = kneeText(side, f);
+      const text = kneeText(side, pts), q = P[i];
+      if (text === null || !q) continue;
       const tw = ctx.measureText(text).width + 12, x = dir > 0 ? q.x + 10 : q.x - 10 - tw, y = q.y + (side === 'left' ? 4 : -4) - 10;
       ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.beginPath(); ctx.roundRect(x, y, tw, 20, 10); ctx.fill();
       ctx.textAlign = 'left'; ctx.fillStyle = side === 'left' ? LEFT : RIGHT; ctx.globalAlpha = side === farSide ? 0.6 : 1; ctx.fillText(text, x + 6, y + 10); ctx.globalAlpha = 1;
     }
-  }, [points, ready, yaw, pitch, mode, bonesReady, farSide]);
+  }, [points, ready, yaw, pitch, mode, bonesReady, farSide, labelLeft, labelRight]);
   // Bone meshes (WebGL). Falls back to the line drawing when WebGL or the mesh files are unavailable.
   useEffect(() => {
     const c = gl.current; if (!c) return;
@@ -137,14 +140,14 @@ export function Skeleton3D({ sample, points: rawPoints, note, pitchText, upright
     t.renderer.render(t.scene, t.camera);
     if (!ok || !box) return;
     for (const [side, i] of [['left', 25], ['right', 26]] as const) {
-      const f = flexion3D(points, 'knee', side); if (f === null) continue;
+      const text = kneeText(side, points); if (text === null) continue;
       const v = (P![i] as THREE.Vector3).clone().add(t.bones.group.position).project(t.camera);
       const el = document.createElement('span');
-      el.className = `skeleton3d-label ${side}${side === farSide ? ' far' : ''}`; el.textContent = kneeText(side, f);
+      el.className = `skeleton3d-label ${side}${side === farSide ? ' far' : ''}`; el.textContent = text;
       el.style.left = `${(v.x + 1) / 2 * 100}%`; el.style.top = `${(1 - v.y) / 2 * 100}%`;
       box.append(el);
     }
-  }, [points, ready, yaw, pitch, mode, bonesReady, farSide]);
+  }, [points, ready, yaw, pitch, mode, bonesReady, farSide, labelLeft, labelRight]);
   const down = (e: PointerEvent<HTMLCanvasElement>) => { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, yaw, pitch }; };
   const move = (e: PointerEvent<HTMLCanvasElement>) => {
     const d = drag.current; if (!d) return;
@@ -168,6 +171,6 @@ export function Skeleton3D({ sample, points: rawPoints, note, pitchText, upright
     {uprightDeg != null && <p className="muted small">依站姿轉正 {Math.round(uprightDeg)}°，可能掩蓋原有前傾。</p>}
     {farSide && <p className="muted small">{farSide === 'left' ? '左' : '右'}側受遮擋，請看靠近鏡頭的一側。</p>}
     {note && <p className="muted small">{note}</p>}
-    <p className="muted small">拖曳旋轉 · 藍左、橘右 · 深度為估計值</p>
+    <p className="muted small">拖曳旋轉 · 藍左、橘右 · {kneeLabels ? '膝角和這一頁的數字相同，骨架姿勢是 3D 估計' : '膝角是 3D 估計'}</p>
   </div>;
 }

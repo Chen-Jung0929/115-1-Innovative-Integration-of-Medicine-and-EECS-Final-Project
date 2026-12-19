@@ -7,6 +7,7 @@
  * Definitions of the targets (3D, from mocap): knee = 180° − angle(hip joint centre, knee, ankle);
  * hip = 180° − angle(same-side shoulder, hip joint centre, knee). Leave-one-person-out, side view (near leg):
  * change from standing: knee 3.9° (app 2D 4.5°), hip 4.8° (app 2D 6.3°); the app shows only that (src/motion/modelAngles.ts). Not a clinical measurement.
+ * The Full file (v3, ADR-182) also learned walking, drop landings, lunges, leg and arm raises (OpenCap + REHAB24-6, 19 people).
  * L/R = the person's anatomical left/right.
  */
 import type { Landmark } from '../domain/analysis';

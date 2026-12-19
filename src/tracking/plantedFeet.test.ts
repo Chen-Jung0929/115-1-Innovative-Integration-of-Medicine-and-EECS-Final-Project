@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {createFullFrameIdentity,feetStep,plantedContinuity} from './identity';
+import {createFullFrameIdentity,feetStep,plantedContinuity,walkingStep} from './identity';
 import type {Landmark} from '../domain/analysis';
 const W=720,H=1280,ref={x:0,y:0,width:W,height:H};
 /**
@@ -211,5 +211,54 @@ describe('fast squats and side views do not lose the person (ADR-099)', ()=>{
   for(let i=0;i<20;i++)t.observe([person(0)],i*100,ref);
   for(let i=20;i<30;i++)t.observe([],i*100,ref);
   for(let k=0;k<30;k++)expect(t.observe([person(1,{dx:k%2?-50:60})],(30+k)*100,ref).tracking.accepted).toBe(false);
+ });
+});
+
+describe('walking is not a person change (walking-step-v1, ADR-184)', ()=>{
+ /** One foot (ankle, heel, toe, half the knee move) swings by dx px; the other stays. */
+ const swing=(p:Landmark[],side:0|1,dx:number)=>{for(const [i,k] of [[25,.5],[27,1],[29,1],[31,1]] as const)p[i+side]={...p[i+side]!,x:p[i+side]!.x+dx*k/W};return p;};
+ /** Walks to the right: the torso moves 30 px (0.18 torso length) per 0.1 s; each foot stands 3 samples, swings 180 px in 2. */
+ const walker=(k:number,o:Parameters<typeof person>[1]={})=>{
+  const body=30*k,p=person(0,{...o,dx:(o?.dx??0)+body});
+  const foot=(phase:number)=>{const n=k+phase,c=Math.floor(n/6),r=n-6*c;return 180*c+(r<3?0:r===3?60:r===4?120:180)-30*phase;};
+  return swing(swing(p,0,foot(0)-body),1,foot(3)-body);
+ };
+ it('stays tracked while the feet swing, where the feet chain alone saw a jump', ()=>{
+  const t=createFullFrameIdentity(W,H,{controlledSingle:true});let jumps=0;
+  for(let k=0;k<12;k++){
+   const q=t.observe([walker(k,{dx:-150})],k*100,ref).tracking;
+   expect(q.accepted,`k=${k} ${q.reasons}`).toBe(true);
+   if(k&&feetStep(walker(k,{dx:-150}),walker(k-1,{dx:-150}),W,H)==='teleport'){jumps++;expect(q.reasons).toContain('walking-step');}
+  }
+  expect(jumps).toBeGreaterThan(2);
+ });
+ it('accepts left/right labels swapped for one sample while the legs cross', ()=>{
+  const a=swing(person(0),1,-60),b=swing(swing(person(0,{dx:30}),0,-30),1,90); // foot 0 stands still
+  const swapped=b.map((q,i)=>i>=25&&i<=32?b[i%2?i+1:i-1]!:q);
+  // The shoulders turn by 0.08 torso length, so the nearly-identical-body rule does not apply; only a foot that stayed can.
+  const turn=(p:Landmark[])=>p.map((q,i)=>i===11||i===12?{...q,x:q.x+(i===11?.08:-.08)*166/W}:q);
+  expect(walkingStep(turn(swapped),a,100,W,H)).toBe(true);
+  const noFoot=turn(swapped);for(const i of [27,28,29,30])noFoot[i]={...noFoot[i]!,x:noFoot[i]!.x+.2};
+  expect(walkingStep(noFoot,a,100,W,H)).toBe(false);
+ });
+ it('a cut to another build, a whole-body jump, or feet jumping under a torso at rest is not walking', ()=>{
+  const a=person(0,{hipWidth:50});
+  expect(walkingStep(person(0,{dx:-40,hipWidth:110,shank:104}),a,100,W,H)).toBe(false);
+  expect(walkingStep(person(0,{dx:150}),person(0),100,W,H)).toBe(false);
+  const glitch=person(0);for(const i of [27,28,29,30])glitch[i]={...glitch[i]!,x:.7};
+  expect(walkingStep(glitch,person(0),100,W,H)).toBe(false);
+  expect(walkingStep(swing(person(0,{dx:30}),0,120),person(0),400,W,H)).toBe(false);
+ });
+ it('a one-sample foot glitch read as a step goes back to the old feet without locking', ()=>{
+  const t=createFullFrameIdentity(W,H,{controlledSingle:true});
+  for(let i=0;i<10;i++)t.observe([person(0)],i*100,ref);
+  expect(t.observe([swing(person(0),0,100)],1000,ref).tracking.reasons).toContain('walking-step');
+  for(let i=11;i<20;i++)expect(t.observe([person(0)],i*100,ref).tracking.accepted,`t=${i}`).toBe(true);
+ });
+ it('someone cut in while the person walks still locks', ()=>{
+  const t=createFullFrameIdentity(W,H,{controlledSingle:true});
+  for(let k=0;k<8;k++)t.observe([walker(k,{dx:-150,hipWidth:50})],k*100,ref);
+  const q=[8,9,10,11,12].map(k=>t.observe([person(0,{dx:110,hipWidth:110,shank:104})],k*100,ref).tracking);
+  expect(q.map(x=>x.accepted)).toEqual([false,false,false,false,false]);expect(q.at(-1)!.state).toBe('MANUAL_REVIEW_REQUIRED');
  });
 });
