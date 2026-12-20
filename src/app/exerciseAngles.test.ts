@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { exerciseReadings } from './exerciseAngles';
+import { exerciseReadings, exerciseView } from './exerciseAngles';
 
 function pose(points: Record<number, [number, number]>, visibility = 1) {
   const l = Array.from({ length: 33 }, () => ({ x: .5, y: .5, visibility }));
@@ -39,9 +39,15 @@ describe('exercise-specific 2D readouts', () => {
   });
   it('does not report a side bend from a side view, or a forward lean from a front view', () => {
     const side = exerciseReadings('side-bend', pose({ 11: [.3, .45], 12: [.32, .45], 23: [.6, .6], 24: [.62, .6] }), 100, 100);
-    expect(side[0]).toMatchObject({ value: null, note: '這個拍攝角度看不準側彎，請從正面拍' });
+    expect(side[0]).toMatchObject({ value: null, note: '只在正面拍攝時顯示' });
     const front = exerciseReadings('bent-over-row', pose({ 11: [.4, .3], 12: [.7, .3], 23: [.45, .6], 24: [.65, .6] }), 100, 100);
-    expect(front[0]).toMatchObject({ value: null, note: '正面看不出前傾，請從側面拍' });
+    expect(front[0]).toMatchObject({ value: null, note: '只在側面拍攝時顯示' });
+  });
+  it('goes by the view written on the picture; an oblique clip has no forward or side lean', () => {
+    const wide = pose({ 11: [.4, .3], 12: [.7, .3], 23: [.45, .6], 24: [.65, .6] }), oblique = exerciseView('oblique', 'front');
+    expect([oblique, exerciseView('frontal', 'side'), exerciseView(null, 'side')]).toEqual(['oblique', 'front', 'side']);
+    expect(exerciseReadings('bent-over-row', wide, 100, 100, oblique)[0]).toMatchObject({ value: null, note: '只在側面拍攝時顯示' });
+    expect(exerciseReadings('side-bend', wide, 100, 100, oblique)[0]).toMatchObject({ value: null, note: '只在正面拍攝時顯示' });
   });
   it('shows N/A when the joints are not clearly visible', () => {
     const rows = exerciseReadings('bicep-curl', pose({}, .2), 100, 100);
@@ -56,14 +62,14 @@ describe('readout guards from review', () => {
   });
   it('upper-arm drift for curls needs a side view', () => {
     const rows = exerciseReadings('bicep-curl', pose({ 11: [.4, .3], 12: [.7, .3], 13: [.38, .45], 14: [.72, .45], 15: [.38, .6], 16: [.72, .6], 23: [.45, .6], 24: [.65, .6] }), 100, 100);
-    expect(rows.find(r => r.id === 'arm-left')).toMatchObject({ value: null, note: '正面看不出上臂前後擺動，請從側面拍' });
+    expect(rows.find(r => r.id === 'arm-left')).toMatchObject({ value: null, note: '正面拍攝時不顯示' });
   });
 });
 
 describe('front-view elbows', () => {
   it('hides elbow bend from the front except for the shoulder press', () => {
     const front = pose({ 11: [.4, .3], 12: [.7, .3], 13: [.38, .45], 14: [.72, .45], 15: [.38, .5], 16: [.72, .5], 23: [.45, .6], 24: [.65, .6] });
-    expect(exerciseReadings('bicep-curl', front, 100, 100).find(r => r.id === 'elbow-left')).toMatchObject({ value: null, note: '正面看不準手肘角度，請從側面拍' });
+    expect(exerciseReadings('bicep-curl', front, 100, 100).find(r => r.id === 'elbow-left')).toMatchObject({ value: null, note: '正面拍攝時不顯示' });
     expect(exerciseReadings('shoulder-press', front, 100, 100).find(r => r.id === 'elbow-left')?.value).not.toBeNull();
   });
 });

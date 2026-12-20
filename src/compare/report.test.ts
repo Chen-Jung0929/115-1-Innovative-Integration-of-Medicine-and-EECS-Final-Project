@@ -106,7 +106,7 @@ describe('pre–post comparisons of final recorded measurements', () => {
     const csv = comparisonCsv(r);
     expect(csv.trim().split('\r\n')).toHaveLength(3);
     expect(csv).toContain('"recorded_samples"');
-    expect(csv).toContain('"pre-post-comparison-v2","after"');
+    expect(csv).toContain('"pre-post-comparison-v3","after"');
     expect(csv).toContain('"after-minus-before","15","-5","20"');
     expect(csv).toContain('"min_change_deg"');
     expect(JSON.stringify(r)).not.toMatch(/landmarks|candidates|reviewerId/);

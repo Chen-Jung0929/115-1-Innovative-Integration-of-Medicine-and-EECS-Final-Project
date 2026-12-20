@@ -7,6 +7,7 @@
  * Definitions of the targets (3D, from mocap): knee = 180° − angle(hip joint centre, knee, ankle);
  * hip = 180° − angle(same-side shoulder, hip joint centre, knee). Leave-one-person-out, side view (near leg):
  * change from standing: knee 3.9° (app 2D 4.5°), hip 4.8° (app 2D 6.3°); the app shows only that (src/motion/modelAngles.ts). Not a clinical measurement.
+ * The Full file (v3, ADR-182) also learned walking, drop landings, lunges, leg and arm raises (OpenCap + REHAB24-6, 19 people).
  * L/R = the person's anatomical left/right.
  */
 import type { Landmark } from '../domain/analysis';
@@ -39,11 +40,19 @@ export function parseAngleStudent(raw: unknown): AngleStudentModel {
   return m;
 }
 
+/**
+ * ADR-186: the Heavy file only saw 9 people in one lab, where the shoulders were always seen almost perfectly (visibility
+ * 0.99996 ± 0.00005). On a phone clip 0.997 already counts as 60 standard deviations away, and arms overhead are 7 to 11 away; the
+ * network carries on in a straight line, so the deepest knee bend read 47° and 66° on two squats of about 100°.
+ * Inputs are held at this many standard deviations. Provisional; the Full file learned from more pictures and is not limited.
+ */
+export const ANGLE_INPUT_LIMIT_SD: Readonly<Record<string, number>> = { 'angles-student-v1': 3 };
+
 /** All model angles (degrees) for one frame, or null when the frame lacks z / world / needed landmarks. */
 export function predictAngles(model: AngleStudentModel, landmarks: readonly Landmark[], width: number, height: number): AngleOutputs | null {
   const feat = studentFeatures(model, landmarks, width, height);
   if (!feat) return null;
-  const y = forward(model.mlp, feat.f);
+  const y = forward(model.mlp, feat.f, ANGLE_INPUT_LIMIT_SD[model.id]);
   if (!y.every(Number.isFinite)) return null;
   const out = {} as AngleOutputs;
   ANGLE_OUTPUTS.forEach((n, k) => { out[n] = y[k]!; });

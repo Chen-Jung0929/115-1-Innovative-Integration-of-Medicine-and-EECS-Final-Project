@@ -69,24 +69,12 @@ test('a fresh browser runs packaged Heavy without Google, then reuses verified b
   expect(saved).toEqual({ size:30_664_242, sha:heavyHash });
   await page.reload();
   expect(await analyze(1)).not.toBe(first);
-  const compare = page.getByRole('button', {name:'前後測比較', exact:true});
-  const ready = page.getByText('Heavy 已載入', {exact:true});
-  await compare.click();
-  await expect(ready).toBeVisible();
-  // Memory is gone after a reload. Explicit preparation must also work from
-  // the verified application cache with both download sources still blocked.
-  await page.reload();
-  await compare.click();
-  await page.getByRole('button', {name:'預載 Heavy', exact:true}).click();
-  await expect(ready).toBeVisible({timeout:45_000});
-  await expect(page.getByRole('button', {name:'錄製前測', exact:true})).toBeEnabled();
   if (await page.evaluate(() => 'VideoDecoder' in window && 'OffscreenCanvas' in window &&
     'VideoFrame' in window && 'Worker' in window && ((navigator as Navigator & {deviceMemory?:number}).deviceMemory ?? 4) >= 4)) {
     let started = 0;
     page.on('worker', () => started++);
     await page.context().setOffline(true);
     try {
-      await page.getByRole('button', {name:'上傳影片', exact:true}).click();
       expect(await analyze(1)).not.toBe(first);
       expect(started).toBe(1);
     } finally { await page.context().setOffline(false); }

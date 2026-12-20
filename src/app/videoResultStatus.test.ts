@@ -33,7 +33,7 @@ it('shows the current observation during a lock and keeps a manually rejected re
     left: invalid, right: invalid,
   });
   const message = videoTrackingMessage(onePersonAgain, 320, 180, 1200);
-  expect(message?.text).toContain('從 1.200 秒起暫停人物判斷');
+  expect(message?.text).toContain('從 1.200 秒起暫停判斷');
   expect(message?.text).not.toContain('畫面有其他人');
   const rejected = makeSample({
     sampleIndex: 1, sourceTimeMs: 1300, left: invalid, right: invalid,

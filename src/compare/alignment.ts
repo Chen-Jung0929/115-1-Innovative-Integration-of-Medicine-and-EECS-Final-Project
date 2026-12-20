@@ -1,4 +1,5 @@
 import { AUTO_SQUAT_POLICY } from './autoSquat';
+import { COMPARE_FLEXION } from './flexion';
 import type { Interval } from './report';
 
 export type AxisMethod = 'source' | 'relative' | 'cycle' | 'event' | 'auto-squat';
@@ -66,7 +67,8 @@ export function alignedCoordinates(t: number, range: Interval, alignment: Resolv
 
 export function angleKind(definition: string) {
   if (['knee-image-interior-v1','hip-image-interior-v1'].includes(definition)) return 'interior';
-  if (['knee-flexion-proxy-180-minus-interior-v1','hip-flexion-proxy-180-minus-interior-v1'].includes(definition)) return 'flexion';
+  if (['knee-flexion-proxy-180-minus-interior-v1','hip-flexion-proxy-180-minus-interior-v1',
+    ...Object.values(COMPARE_FLEXION).flatMap<string>(spec => [spec.knee, spec.hip])].includes(definition)) return 'flexion';
   return 'other';
 }
 
@@ -74,7 +76,7 @@ export function angleKind(definition: string) {
 export function squatCandidate(record: Recording, definition: string, hz: number | string): { timeMs: number | null; note: string } {
   const none = (note: string) => ({ timeMs: null, note });
   const kind = angleKind(definition);
-  if (!definition.startsWith('knee-') || kind === 'other') return none('可手動指定共同事件；候選提示需要已知定義的膝角。');
+  if (!definition.startsWith('knee-') || kind === 'other') return none('請手動指定共同事件。只有膝彎曲會自動建議時間。');
   const samples = record.samples;
   if (typeof hz !== 'number' || samples.length < 3 || samples.some(s => s.valueDeg === null || s.gapBefore))
     return none('有效資料不足或區間有缺口，請人工判讀。');
@@ -88,5 +90,5 @@ export function squatCandidate(record: Recording, definition: string, hz: number
     return none('最深點位於邊界或有多筆並列，無法指定唯一事件。');
   if (depths.some((v,i) => i > 0 && (i <= index ? v < depths[i-1]! : v > depths[i-1]!)))
     return none('區間有多次轉折，請縮小到一次動作或手動選擇。');
-  return { timeMs: samples[index]!.sourceTimeMs, note: kind === 'interior' ? '候選依據為最小膝內角。' : '候選依據為最大膝屈曲角。' };
+  return { timeMs: samples[index]!.sourceTimeMs, note: kind === 'interior' ? '建議的時間是膝內角最小的那一格。' : '建議的時間是膝蓋最彎的那一格。' };
 }

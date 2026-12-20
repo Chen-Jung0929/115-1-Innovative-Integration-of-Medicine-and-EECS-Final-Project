@@ -2,9 +2,10 @@ import type { Landmark } from '../domain/analysis';
 
 /**
  * Exercise recognition for an analysed clip (display only: decides which readouts are shown, never changes an angle).
- * A small softmax (multinomial logistic) model over clip-level statistics of the pose landmarks that the analysis
+ * A small network (one hidden layer, softmax output) over clip-level statistics of the pose landmarks that the analysis
  * already produced, so it costs a few milliseconds after the analysis and needs no extra download.
- * Trained on a public multi-view fitness dataset plus lab squat / sit-to-stand clips; weights live in activityWeights.ts.
+ * Trained on a public multi-view fitness dataset, lab clips (squat, sit-to-stand, walking, drop landings) and a public
+ * rehabilitation exercise dataset; weights live in activityWeights.ts.
  */
 export const ACTIVITY_LABELS = {
   squat: '深蹲',
@@ -15,13 +16,18 @@ export const ACTIVITY_LABELS = {
   'shoulder-press': '肩推',
   'tricep-extension': '過頭三頭伸展',
   'bent-over-row': '俯身划船',
+  walking: '走路',
+  lunge: '弓箭步',
+  'leg-raise': '腿側抬',
+  'arm-raise': '手臂側抬',
+  'jump-landing': '跳下落地',
 } as const;
 export type RecognisedActivity = keyof typeof ACTIVITY_LABELS;
 
 export interface PoseFrame { sourceTimeMs: number; landmarks?: readonly Landmark[] | null }
-/** 'none' = not one of the exercises (walking, standing still, other movement); it never becomes a label. */
+/** 'none' = not one of the movements (standing still, other movement); it never becomes a label. */
 export type ModelClass = RecognisedActivity | 'none';
-export interface ActivityModel { labels: ModelClass[]; mean: number[]; scale: number[]; weights: number[][]; bias: number[]; minProbability: number }
+export interface ActivityModel { labels: ModelClass[]; mean: number[]; scale: number[]; weights: number[][]; bias: number[]; minProbability: number; /** One hidden ReLU layer between the standardised features and the output layer. */ hidden?: { weights: number[][]; bias: number[] } }
 export interface ActivityGuess { activity: RecognisedActivity | null; probability: number; probabilities: Partial<Record<RecognisedActivity | 'none', number>> }
 
 type P = { x: number; y: number };
@@ -36,7 +42,7 @@ function quantile(sorted: number[], q: number) {
   const i = (sorted.length - 1) * q, lo = Math.floor(i), hi = Math.ceil(i);
   return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (i - lo);
 }
-const SERIES = ['knee', 'hip', 'elbow', 'shoulder', 'trunkTilt', 'wristAboveShoulder', 'ankleBelowHip', 'hipHeight', 'shoulderHeight', 'boxAspect', 'wristToHip'] as const;
+const SERIES = ['knee', 'hip', 'elbow', 'shoulder', 'trunkTilt', 'wristAboveShoulder', 'ankleBelowHip', 'hipHeight', 'shoulderHeight', 'boxAspect', 'wristToHip', 'kneeGap', 'hipGap', 'ankleSpread', 'ankleHeightGap'] as const;
 export const FEATURE_NAMES: string[] = [
   ...SERIES.flatMap(s => [`${s}.mean`, `${s}.std`, `${s}.p10`, `${s}.p90`]),
   'armVsLegMotion', 'kneeBottomDwell', 'kneeTopDwell', 'hipDropAtKneeBottom', 'shoulderVsElbowMotion', 'elbowShoulderCorrelation', 'kneeHipCorrelation',
@@ -63,7 +69,10 @@ export function activityFeatures(frames: readonly PoseFrame[], w: number, h: num
     const boxW = Math.max(...xs) - Math.min(...xs), boxH = Math.max(...ys) - Math.min(...ys);
     rows.push({ knee, hip, elbow, shoulder, trunkTilt,
       wristAboveShoulder: (sh.y - wrist.y) / torso, ankleBelowHip: (ankle.y - hp.y) / torso,
-      hipHeight: hp.y, shoulderHeight: sh.y, boxAspect: boxH > 0 ? Math.log(boxW / boxH) : 0, wristToHip: dist(wrist, hp) / torso });
+      hipHeight: hp.y, shoulderHeight: sh.y, boxAspect: boxH > 0 ? Math.log(boxW / boxH) : 0, wristToHip: dist(wrist, hp) / torso,
+      // Left against right: one leg forward (lunge), one leg lifted (leg raise), legs taking turns (walking).
+      kneeGap: Math.abs(angle(p(23), p(25), p(27)) - angle(p(24), p(26), p(28))), hipGap: Math.abs(angle(p(11), p(23), p(25)) - angle(p(12), p(24), p(26))),
+      ankleSpread: Math.abs(p(27).x - p(28).x) / torso, ankleHeightGap: Math.abs(p(27).y - p(28).y) / torso });
   }
   if (rows.length < 10) return null;
   // Heights relative to the floor (lowest ankle level) in torso lengths, so the camera distance does not matter.
@@ -104,7 +113,10 @@ export function activityFeatures(frames: readonly PoseFrame[], w: number, h: num
   return out.map(v => Number.isFinite(v) ? v : 0);
 }
 
-const LEG_EXERCISES: readonly RecognisedActivity[] = ['squat', 'sit-to-stand', 'push-up', 'bent-over-row'];
+/** 'walking': a person who walks towards the camera grows in the picture, which reads as the shoulders travelling up and down. */
+const LEG_EXERCISES: readonly RecognisedActivity[] = ['squat', 'sit-to-stand', 'push-up', 'bent-over-row', 'lunge', 'jump-landing', 'walking'];
+/** Movements that cannot happen while knees and shoulders barely move. Not 'walking': from the front the knees hardly bend in the picture. */
+const NEEDS_LEGS: readonly RecognisedActivity[] = ['squat', 'sit-to-stand', 'lunge', 'jump-landing'];
 /**
  * Body-mechanics guard on top of the learned scores, so arm style or camera angle cannot outvote the obvious:
  * knees bending a lot while the shoulders travel up and down by over half a torso is a leg exercise, and
@@ -115,12 +127,14 @@ export function plausible(x: readonly number[], label: ModelClass): boolean {
   const at = (name: string) => x[FEATURE_NAMES.indexOf(name)] ?? 0;
   const kneeRange = at('knee.p90') - at('knee.p10'), shoulderTravel = at('shoulderHeight.p90') - at('shoulderHeight.p10');
   if (kneeRange >= 20 && shoulderTravel >= .5) return label !== 'none' && LEG_EXERCISES.includes(label);
-  if (kneeRange < 12 && shoulderTravel < .4) return label !== 'squat' && label !== 'sit-to-stand';
+  if (kneeRange < 12 && shoulderTravel < .4) return label === 'none' || !NEEDS_LEGS.includes(label);
   return true;
 }
 
 export function classifyFeatures(x: readonly number[], model: ActivityModel): ActivityGuess {
-  const z = model.weights.map((row, k) => model.bias[k]! + row.reduce((acc, wkj, j) => acc + wkj * ((x[j]! - model.mean[j]!) / model.scale[j]!), 0));
+  const layer = (weights: number[][], bias: number[], input: readonly number[]) => weights.map((row, k) => bias[k]! + row.reduce((acc, wkj, j) => acc + wkj * input[j]!, 0));
+  const u = x.map((v, j) => (v - model.mean[j]!) / model.scale[j]!);
+  const z = layer(model.weights, model.bias, model.hidden ? layer(model.hidden.weights, model.hidden.bias, u).map(v => Math.max(0, v)) : u);
   const m = Math.max(...z), e = z.map((v, k) => plausible(x, model.labels[k]!) ? Math.exp(v - m) : 0), sum = e.reduce((a, b) => a + b, 0) || 1;
   const probs = e.map(v => v / sum);
   let best = 0; probs.forEach((p, k) => { if (p > probs[best]!) best = k; });
@@ -194,4 +208,26 @@ export function recogniseSegments(frames: readonly PoseFrame[], w: number, h: nu
 /** The segment that covers a moment of the recording (nearest one before the first or after the last). */
 export function segmentAt(segments: readonly ActivitySegment[], timeMs: number): ActivitySegment | null {
   return segments.find(s => timeMs >= s.startMs && timeMs < s.endMs) ?? (segments.length ? (timeMs < segments[0]!.startMs ? segments[0]! : segments[segments.length - 1]!) : null);
+}
+
+/** The movements the team's angle model learned, and where it beats the 3D estimate on people it never saw (ADR-182); one exception is kept, the knee of a frontal squat (8.3° against 6.9°), because the hip is far better (6.3° against 13.2°) and both come from one source. Push-ups are left out: it learned them on a table only, and from the front it is no better. */
+export const MODEL_MOVEMENTS: readonly RecognisedActivity[] = ['squat', 'sit-to-stand', 'walking', 'lunge', 'leg-raise', 'arm-raise', 'jump-landing'];
+/**
+ * Whether the angle model gives knee and hip at this moment. A movement it did not learn reads the 3D estimate: there the model
+ * can be much worse. A stretch without a name (usually standing still) follows the rest of the clip, so the source does not switch.
+ */
+export function modelRuleAt(segments: readonly ActivitySegment[], timeMs: number, usedLive = false): boolean {
+  const named = segmentAt(segments, timeMs)?.activity ?? null;
+  return named !== null ? MODEL_MOVEMENTS.includes(named) : usedLive || segments.some(s => s.activity !== null && MODEL_MOVEMENTS.includes(s.activity));
+}
+/** Where the 3D estimate reads the trunk lean better obliquely: the body bends forward, or leans away from a lifted leg. In the others the trunk stays near upright and the picture reads it better or about as well (ADR-181, ADR-182). */
+export const TRUNK_BENDS: readonly (RecognisedActivity | null)[] = ['squat', 'sit-to-stand', 'bent-over-row', 'jump-landing', 'leg-raise'];
+/**
+ * Whether a moment of a clip reads knee and hip by the squat rule (ADR-171). A stretch the recogniser could not name
+ * (usually standing still) belongs to the squats of the same clip, so the angle source does not switch between them.
+ * `usedLive`: the camera page already read this recording as a squat, even when the clip is too short or still to recognise.
+ */
+export function squatRuleAt(segments: readonly ActivitySegment[], timeMs: number, usedLive = false): boolean {
+  const named = segmentAt(segments, timeMs)?.activity ?? null;
+  return named === 'squat' || (named === null && (usedLive || segments.some(s => s.activity === 'squat')));
 }

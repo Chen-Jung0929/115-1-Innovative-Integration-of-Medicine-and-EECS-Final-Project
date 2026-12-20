@@ -1,11 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import type { Landmark } from '../domain/analysis';
-import { humanPose } from '../test/fixtures';
-import { acrossTrunkRatio, referenceView } from './BodyReferenceOverlay';
+import { humanPose, makeSample } from '../test/fixtures';
+import { acrossTrunkRatio, drawBodyReferences, offFeet, referenceView } from './BodyReferenceOverlay';
 import { viewRatio } from '../biomechanics/lateral';
 
 const v = (x: number, y: number): Landmark => ({ x, y, visibility: 1 });
 const pose = (ls: Landmark, rs: Landmark, lh: Landmark, rh: Landmark) => { const p = humanPose(); p[11] = ls; p[12] = rs; p[23] = lh; p[24] = rh; return p; };
+
+describe('names of the body lines', () => {
+  const ink = new Proxy({}, { get: () => () => undefined, set: () => true }) as CanvasRenderingContext2D;
+  const names = (p: Landmark[]) => drawBodyReferences(ink, makeSample({ landmarks: p }), 100, 100).map(w => w.text);
+  it('names exactly the lines drawn for that view', () => {
+    expect(names(pose(v(.60, .30), v(.40, .30), v(.57, .60), v(.43, .60)))).toEqual(['肩線', '髖關節連線', '身體中線']);
+    expect(names(pose(v(.50, .30), v(.51, .30), v(.50, .60), v(.51, .60)))).toEqual(['上身']);
+    const hidden = pose({ ...v(.60, .30), visibility: 0 }, v(.40, .30), v(.57, .60), v(.43, .60));
+    expect(names(hidden)).toEqual(['髖關節連線']);
+  });
+});
 
 describe('reference-line view for any movement (ADR-141)', () => {
   it('a push-up filmed side-on (body horizontal, shoulders spread along it) is a side view', () => {
@@ -32,5 +43,12 @@ describe('reference-line view for any movement (ADR-141)', () => {
   it('an upright side view stays side', () => {
     const p = pose(v(.50, .30), v(.51, .30), v(.50, .60), v(.51, .60));
     expect(referenceView(p, 100, 100)).toBe('side');
+  });
+});
+
+describe('a frame without a person', () => {
+  it('is not lying down, and does not throw (the key under the video asks this on every frame)', () => {
+    expect(offFeet([], 100, 100)).toBe(false);
+    expect(referenceView([], 100, 100)).toBeNull();
   });
 });

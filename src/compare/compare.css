@@ -10,8 +10,8 @@
 .compare-range label { flex: 1 1 6rem; margin-bottom: 0; }
 .compare-range input { width: 100%; }
 .compare-measure { margin-top: 8px; }
-.compare-legend span::before { content: ''; display: inline-block; width: 1.5rem; margin-right: .4rem; vertical-align: middle; border-top: 3px solid #0071c2; }
-.compare-legend span + span::before { border-top: 3px dashed #cf5a13; }
+.compare-legend span::before { content: ''; display: inline-block; width: 1.5rem; margin-right: .4rem; vertical-align: middle; border-top: 3px solid #7a8494; }
+.compare-legend span + span::before { border-top: 3px dashed #0c9a86; }
 .pre-post td { font-variant-numeric: tabular-nums; }
 .compare-warning { background: var(--note-soft); color: var(--note); padding: .4rem .8rem; border-radius: 6px; }
 @media (max-width: 640px) {
@@ -20,25 +20,22 @@
 }
 
 .pair-workflow .pair-heading { align-items: center; min-height: 40px; margin-bottom: .2rem; }
-.heavy-preload { gap: 4px 10px; font-variant-numeric: tabular-nums; }
-.heavy-preload [role=status]:empty { display: none; }
-.heavy-preload button { padding: 6px 14px; }
 @media (max-width: 560px) {
   .pair-workflow .pair-heading { column-gap: 6px; }
-  .heavy-preload { column-gap: 5px; }
-  .heavy-preload[data-loading=true] [role=status] {
-    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
-  }
-  .heavy-preload[data-loading=true] button { padding-inline: 9px; }
 }
 .pair-workflow .pair-slot { padding: 10px; }
-.pair-slot.before { border-top: 3px solid #0071c2; }
-.pair-slot.after { border-top: 3px solid #cf5a13; }
+.pair-slot.before { border-top: 3px solid #7a8494; }
+.pair-slot.after { border-top: 3px solid #0c9a86; }
 .pair-sources { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
 .pair-sources select { margin-bottom: 0; }
 .pair-sources .file-btn { padding-inline: 12px; }
 .pair-sources .clear-source { background: transparent; color: var(--muted); padding-inline: 6px; }
 .pair-sources label { margin: 0; }
+.pair-sources .file-pick { flex: none; }
+@media (max-width: 640px) {
+  .pair-sources > label:first-child { flex: 1 1 100%; }
+  .pair-sources .file-pick { flex: 1 1 auto; }
+}
 .pair-sources .recording-pick { flex: 1 1 10rem; min-width: 0; max-width: 28rem; }
 .pair-stage { position: relative; --pair-height: 42vh; width: min(100%, calc(var(--pair-height) * var(--pair-aspect))); aspect-ratio: var(--pair-aspect); margin: 0 auto 12px; background: #121820; color: #dfe6ef; border-radius: 10px; overflow: hidden; display: grid; place-items: center; }
 .pair-stage-portrait { --pair-height: 68vh; }
@@ -54,8 +51,19 @@
 .pair-stage video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .pair-stage video[hidden] { display: none; }
 .pair-stage .overlay { object-fit: contain; }
-.pair-frame-reading { display: flex; justify-content: space-between; gap: 8px; margin: 0 0 8px; }
+.pair-frame-reading { display: flex; gap: 8px; margin: 0; padding-bottom: 3px; }
+.pair-frame-reading output { margin-left: auto; white-space: nowrap; }
 .pair-frame-reading output { font-weight: 650; font-variant-numeric: tabular-nums; }
+.pair-other-readings { margin: 0 0 10px; }
+.pair-other-readings dt { font-weight: 400; }
+.pair-other-readings div { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-top: 1px solid var(--hair); }
+.pair-other-readings dd { margin: 0; color: var(--text); font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pair-other-readings .warn dd { color: var(--warn); }
+.pair-other-readings .caution :is(dt, dd) { color: var(--caution); }
+.pair-bottom caption { text-align: left; font-weight: 600; padding: .3rem 0; }
+.pair-bottom .metric-note { display: block; font-size: .8rem; font-weight: 400; }
+/* Two pictures side by side leave half the width for the label. */
+.pair-stage .status-pill { font-size: .86em; top: 6px; left: 6px; max-width: calc(100% - 12px); }
 .pair-primary { margin-top: 14px; }
 .pair-primary label { margin: 0; display: flex; align-items: center; gap: .5rem; }
 .pair-primary select { margin: 0; width: auto; }
@@ -63,6 +71,7 @@
 .pair-scrub .compare-actions { gap: 6px 10px; }
 .pair-scrub .compare-actions label { display: flex; align-items: center; gap: 6px; margin: 0; }
 .pair-scrub .compare-actions button, .pair-speed select { padding: .35rem .65rem; }
+.pair-speed select { min-width: 5.2em; }
 .pair-scrub input[type=range] { display: block; width: 100%; }
 .pair-scrub output { font-variant-numeric: tabular-nums; font-weight: 700; }
 .compare-workflow-switch { margin: 12px 0; }

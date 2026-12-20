@@ -85,16 +85,16 @@ export async function verifyVideoStatus(
   const valid = samples.filter(sample => sample.left.valid || sample.right.valid).length;
   const locked = samples.filter(sample => sample.tracking.state === 'MANUAL_REVIEW_REQUIRED');
   const summary = page.getByRole('complementary', { name: '分析完成摘要' });
-  await expect(summary).toContainText(valid ? `至少一側膝角有效 ${valid}／${samples.length} 筆` : `沒有可用膝角（0／${samples.length} 筆）`);
-  await expect(summary).toContainText(`左膝有效 ${samples.filter(s => s.left.valid).length}／${samples.length} 筆`);
-  await expect(summary).toContainText(`右膝有效 ${samples.filter(s => s.right.valid).length}／${samples.length} 筆`);
-  await expect(summary).toContainText(`人物停判 ${locked.length} 筆`);
+  await expect(summary).toContainText(valid ? `有膝蓋角度的畫面：${valid}／${samples.length} 格` : `沒有量到膝蓋角度（0／${samples.length} 格）`);
+  await expect(summary).toContainText(`左膝 ${samples.filter(s => s.left.valid).length}／${samples.length} 格`);
+  await expect(summary).toContainText(`右膝 ${samples.filter(s => s.right.valid).length}／${samples.length} 格`);
+  await expect(summary).toContainText(`暫停判斷 ${locked.length} 格`);
   const seconds = (ms: number) => (ms / 1000).toFixed(3);
-  await summary.getByText(/查看停判與無有效膝角的區間/).press('Enter');
+  await summary.getByText(/查看沒有角度的時間/).press('Enter');
   const status = page.getByRole('status', { name: '目前取樣的追蹤狀態' });
   const inspect = async (sample: Session['samples'][number]) => {
     await page.getByRole('slider', { name: '已分析取樣' }).fill(String(sample.sampleIndex));
-    await expect(page.getByText(new RegExp(`對應取樣 #${sample.sampleIndex}(?!\\d)|顯示最近的分析影格（取樣 #${sample.sampleIndex}(?!\\d)`))).toBeVisible();
+    await expect(page.getByText(new RegExp(`分析格 #${sample.sampleIndex}(?!\\d)|顯示最近的分析格（#${sample.sampleIndex}(?!\\d)`))).toBeVisible();
     for (const side of ['left', 'right'] as const) {
       const metric = page.locator('.metric').filter({ has: page.getByRole('heading', { name: side === 'left' ? '左膝彎曲' : '右膝彎曲' }) });
       await expect(metric.locator('.angle')).toHaveText(sample[side].valid ? /°$/ : 'N/A');
@@ -105,29 +105,29 @@ export async function verifyVideoStatus(
     expect(valid).toBe(0);
     expect(locked).toHaveLength(0);
     expect(samples.every(sample => sample.candidates.length === 0)).toBe(true);
-    await expect(summary).toContainText('左右膝角皆無效');
+    await expect(summary).toContainText('兩膝都沒有角度');
     await inspect(samples[5]!);
-    await expect(status).toContainText('偵測不到人');
+    await expect(status).toContainText('看不到人');
   } else {
     expect(valid).toBeGreaterThan(0);
     expect(locked.length).toBeGreaterThan(0);
     await expect(summary).toContainText(`${seconds(locked[0]!.sourceTimeMs)}–${seconds(locked.at(-1)!.sourceTimeMs)} 秒`);
     await inspect(locked[0]!);
-    await expect(status).toContainText(`從 ${seconds(locked[0]!.sourceTimeMs)} 秒起暫停人物判斷`);
+    await expect(status).toContainText(`從 ${seconds(locked[0]!.sourceTimeMs)} 秒起暫停判斷`);
     if (scenario === 'half-out-and-return') {
       await expect(status).toContainText('頭沒有完整入鏡');
       const pending = locked.find(s => s.tracking.reasons.some(reason => reason.startsWith('restart-pending')));
       expect(pending).toBeDefined();
       await inspect(pending!);
-      await expect(status).toContainText('正在確認新追蹤段，這筆仍暫停判斷');
+      await expect(status).toContainText('正在重新確認是不是同一個人，這一格先不判斷');
       const restarted = samples.find(s => s.tracking.reasons.some(reason => reason.startsWith('restart-after')));
       expect(restarted).toBeDefined();
       await inspect(restarted!);
-      await expect(status).toContainText(`已從 ${seconds(restarted!.sourceTimeMs)} 秒開始新追蹤段`);
+      await expect(status).toContainText(`從 ${seconds(restarted!.sourceTimeMs)} 秒起重新開始判斷`);
       const restored = samples.find(s => s.sampleIndex >= restarted!.sampleIndex && (s.left.valid || s.right.valid));
       expect(restored).toBeDefined();
       await inspect(restored!);
-      await expect(status).toContainText('中斷前後的身分仍待核對');
+      await expect(status).toContainText('請確認前後是同一個人');
       await testInfo.attach('tracking-result', { body: JSON.stringify({ valid, total: samples.length, lock: locked[0]!.sourceTimeMs, resumed: restarted!.sourceTimeMs, usableAgain: restored!.sourceTimeMs }), contentType: 'application/json' });
     } else {
       expect(locked[0]!.candidates).toHaveLength(2);
@@ -140,13 +140,13 @@ export async function verifyVideoStatus(
         expect(Math.abs(regressionFrame.sourceTimeMs - 128_200)).toBeLessThanOrEqual(50.001);
         expect(regressionFrame.tracking.state).toBe('MANUAL_REVIEW_REQUIRED');
         await inspect(regressionFrame);
-        await expect(status).toContainText('這筆仍在停判');
+        await expect(status).toContainText('這一格還不能判斷');
       }
       expect(last.candidates).toHaveLength(1);
       expect(last.tracking.state).toBe('MANUAL_REVIEW_REQUIRED');
       expect(samples.some(sample => sample.tracking.reasons.some(reason => reason.startsWith('restart-after')))).toBe(false);
       await inspect(last);
-      await expect(status).toContainText('這筆仍在停判');
+      await expect(status).toContainText('這一格還不能判斷');
       await expect(status).not.toContainText('畫面有其他人');
       await testInfo.attach('tracking-result', { body: JSON.stringify({ valid, total: samples.length, lock: locked[0]!.sourceTimeMs, last: last.sourceTimeMs, paused: locked.length, analysisDurationMs: session.run?.analysisDurationMs, timingMs: session.run?.timingMs }), contentType: 'application/json' });
     }

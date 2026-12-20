@@ -7,7 +7,7 @@ import { BASELINE_POLICY, createBaselineAnchor, type BaselinePolicy, type Baseli
 import { createCueTracker, instantCues, lateralCues, mergeSideCues, type Cue } from './frontalCues';
 import { FOOT_POINTS, createFootHold, withHeldFoot, type FootHold } from './footHold';
 import { createShankTrust } from './shankTrust';
-import { LATERAL_POLICY, classifyView, measureLateral, measureSidePlumb, nearSide, sideAnchor, viewRatio, type LateralMetrics, type SidePlumb, type ViewKind } from '../biomechanics/lateral';
+import { LATERAL_POLICY, classifyCheckView, classifyView, measureLateral, measureSidePlumb, nearSide, sideAnchor, viewRatio, type LateralMetrics, type SidePlumb, type ViewKind } from '../biomechanics/lateral';
 
 /**
  * Where the baseline sits once locked.
@@ -51,7 +51,7 @@ export const OBLIQUE_SPLIT_RATIO = (LATERAL_POLICY.sideMaxRatio + LATERAL_POLICY
  * "HipWidths" fields are measured in SHANK lengths (≈ 2 hip widths): lock tolerance 0.08 (frontal 0.15),
  * relock distance 0.2 (frontal 0.35). Provisional.
  */
-export const SIDE_BASELINE_POLICY: BaselinePolicy = { ...BASELINE_POLICY, version: 'side-ankle-baseline-lock-v1', lockToleranceHipWidths: 0.08, relockDistanceHipWidths: 0.2 };
+export const SIDE_BASELINE_POLICY: BaselinePolicy = { ...BASELINE_POLICY, version: 'side-ankle-baseline-lock-v1', lockToleranceHipWidths: 0.08, relockDistanceHipWidths: 0.2, followMs: 0 };
 const SEARCHING: BaselineState = { state: 'searching', x: null, heelY: null, lockedAtMs: null };
 export const OFFLINE_CALIBRATION = { version: 'offline-standing-calibration-v1', relaxedMaxKneeFlexionDeg: 35, minSamples: 3 } as const;
 
@@ -109,7 +109,7 @@ type Tilt = keyof Neutral;
 const TILTS: Tilt[] = ['head', 'shift', 'shoulderTilt', 'pelvisTilt', 'trunkSide'];
 
 const blocked = (reason: InvalidReason): ScalarValue => ({ valid: false, value: null, invalidReasons: [reason] });
-function gated(m: FrontalMetrics, s: Sample): FrontalMetrics {
+export function gatedFrontal(m: FrontalMetrics, s: Sample): FrontalMetrics {
   const rejected = s.review !== undefined && s.review.label !== 'correct-target';
   const subject = rejected ? 'identity-uncertain' : gateReason(s.tracking, []);
   const g = (v: ScalarValue, reason: InvalidReason | null) => reason ? blocked(reason) : v;
@@ -142,7 +142,7 @@ export function frontalTimeline(samples: readonly Sample[], width: number, heigh
   const shankTrust = createShankTrust(width, height);
   const offlineSide = offlineSideCalibration(samples, width, height, choice === 'side');
   let sideLiveOnly = false;
-  const clipView = wholeVideoView(samples, width, height);
+  const clipView = wholeClipView(samples, width, height);
   const clipRatio = clipView === 'oblique' ? uprightMedianRatio(samples, width, height) : null;
   let stableView: ViewKind | null = null;
   let pendingView: { view: ViewKind; since: number } | null = null;
@@ -166,20 +166,20 @@ export function frontalTimeline(samples: readonly Sample[], width: number, heigh
     const standing = knee.left !== null && knee.right !== null && Math.max(knee.left, knee.right) <= STANDING_MAX_KNEE_FLEXION_DEG;
     const centerX = source === 'heel-midpoint' ? h?.x ?? null : f ? (f.shoulderMid.x + f.hipMid.x) / 2 : null;
     const live = anchor.update({ timeMs: s.sourceTimeMs, heel: h, hipWidthPx: f?.hipWidth ?? null, centerX, standing });
-    const liveRaw = gated(measureFrontal(s.landmarks, width, height, live.x, ratio), s);
+    const liveRaw = gatedFrontal(measureFrontal(s.landmarks, width, height, live.x, ratio), s);
     if (usable && standing) standingBuf = [...standingBuf.filter(b => s.sourceTimeMs - b.timeMs <= 1000), { timeMs: s.sourceTimeMs, m: liveRaw }];
     if (live.state !== 'locked') { neutral = null; lockedAt = null; }
     else if (live.lockedAtMs !== lockedAt) { lockedAt = live.lockedAtMs; neutral = neutralFrom(standingBuf.map(b => b.m)); }
     if (live.state === 'locked') liveOnly = true;
     const useOffline = live.state !== 'locked' && offline !== null && !liveOnly;
     const baseline = useOffline ? offline.baseline : live;
-    const raw = useOffline ? gated(measureFrontal(s.landmarks, width, height, offline.baseline.x, ratio), s) : liveRaw;
+    const raw = useOffline ? gatedFrontal(measureFrontal(s.landmarks, width, height, offline.baseline.x, ratio), s) : liveRaw;
     const rel = relative(raw, useOffline ? offline.neutral : neutral);
     // Feet moved away from the locked line: the line is about to be redrawn, so no shift/head prompts against it.
     const footAway = !useOffline && baseline.state === 'locked' && anchor.away();
     const metrics = footAway ? { ...rel, shift: blocked('baseline-pending'), head: blocked('baseline-pending') } : rel;
     const calibration = baseline.state !== 'locked' ? null : useOffline ? 'whole-video' as const : 'standing-lock' as const;
-    const rawView = usable ? classifyView(s.landmarks, width, height) : null;
+    const rawView = usable ? classifyCheckView(s.landmarks, width, height) : null;
     if (rawView !== null) {
       if (stableView === null || rawView === stableView) { stableView = rawView; pendingView = null; }
       else {
@@ -229,7 +229,9 @@ export function frontalTimeline(samples: readonly Sample[], width: number, heigh
     } else sideLock.update({ timeMs: s.sourceTimeMs, heel: null, hipWidthPx: null });
     // ADR-157: a shank on a misplaced ankle point says nothing about trunk against shin.
     const shankOk = shankTrust(s.sourceTimeMs, s.landmarks, usable && view === 'side' && lateral ? lateral.side : null, lateral ? knee[lateral.side] : null);
-    const instant = !usable ? [] : view === 'frontal' ? instantCues(metrics, knee) : view === 'side' && lateral ? lateralCues(lateral, knee[lateral.side], sidePlumb).filter(c => shankOk || c.id !== 'trunk-tibia') : [];
+    // ADR-168: an oblique shank lean is shown for reference only, so it never causes a prompt.
+    // ADR-166: seen obliquely, "forward" and "inward" mix in the picture, so no knee-inward prompt.
+    const instant = !usable ? [] : view === 'frontal' ? instantCues(metrics, knee).filter(c => !c.id.startsWith('knee-') || (manual ? !frontalImpossible({ manual, view, metrics }) : !approximate)) : view === 'side' && lateral ? lateralCues(lateral, knee[lateral.side], sidePlumb).filter(c => c.id !== 'trunk-tibia' || (shankOk && (manual || !approximate))) : [];
     // Side prompts are debounced separately, then merged for display, so adding the trunk lean does not restart the hold.
     const tracked = tracker.update(s.sourceTimeMs, instant);
     const cues = view === 'side' ? mergeSideCues(tracked) : tracked;
@@ -261,7 +263,7 @@ function offlineCalibration(samples: readonly Sample[], width: number, height: n
   const heelXs = chosen.map(c => c.heelX), scale = median(chosen.map(c => c.hipWidth));
   if ((Math.max(...heelXs) - Math.min(...heelXs)) / scale > BASELINE_POLICY.relockDistanceHipWidths) return null;
   const x = median(chosen.map(c => c.cx)), heelY = median(chosen.map(c => c.heelY));
-  const neutral = neutralFrom(chosen.map(c => gated(measureFrontal(c.s.landmarks, width, height, x, ratio), c.s)));
+  const neutral = neutralFrom(chosen.map(c => gatedFrontal(measureFrontal(c.s.landmarks, width, height, x, ratio), c.s)));
   return { baseline: { state: 'locked', x, heelY, lockedAtMs: chosen[0]!.s.sourceTimeMs }, neutral };
 }
 
@@ -293,13 +295,49 @@ function offlineSideCalibration(samples: readonly Sample[], width: number, heigh
   return { state: 'locked', x, heelY: median(near.map(c => c.y)), lockedAtMs: Math.min(...near.map(c => c.s.sourceTimeMs)) };
 }
 
+/** Frontal check chosen by hand, but the body is turned so far that the frontal lines cannot be measured. */
+export const frontalImpossible = (f: Pick<FrontalFrame, 'manual' | 'view' | 'metrics'>): boolean => {
+  const t = f.metrics.trunkSide;
+  return f.manual && f.view === 'frontal' && !t.valid && t.invalidReasons.some(r => r === 'unsupported-view' || r === 'degenerate-geometry');
+};
+
+/**
+ * ADR-167: the main checks of this view could be measured on this frame. Without this, "nothing found" is not "fine".
+ * Side: knee over toe and trunk lean; the shoulder-over-ankle check needs the standing baseline and may be missing.
+ */
+export function checksRan(f: FrontalFrame): boolean {
+  const m = f.metrics;
+  if (f.view === 'side') return !!f.lateral?.kneeForward.valid && f.lateral.trunkLean.valid;
+  return f.view === 'frontal' && f.baseline.state === 'locked' && [m.head, m.shoulderTilt, m.trunkSide, m.shift, m.pelvisTilt, m.kneeToe.left, m.kneeToe.right].every(x => x.valid);
+}
+
+/** ADR-166: the view the knee-to-toe cards go by. Seen obliquely or from the side, "forward" and "inward" mix, so no value is shown. */
+export const kneeToeView = (f: FrontalFrame | undefined): ViewKind | null | undefined =>
+  f && ((f.approximate && !f.manual) || frontalImpossible(f)) ? 'oblique' : f?.view;
+
+/**
+ * ADR-168: from which camera angle the pelvic tilt change and the shank lean of this frame come (detected, not the check
+ * chosen by hand). 'oblique' = shown, but as reference only; null = frontal or unknown, not shown.
+ */
+export function sagittalView(f: FrontalFrame): 'side' | 'oblique' | null {
+  const view = f.clipView ?? (f.approximate && !f.manual ? 'oblique' : f.view);
+  return view === 'side' || view === 'oblique' ? view : null;
+}
+
+/** Near-side shank lean for an oblique frame, where the frame itself may hold no side metrics. Same formula and quality gate. */
+export function shankLean(s: Sample, width: number, height: number): Pick<LateralMetrics, 'side' | 'tibiaLean'> {
+  const m = measureLateral(s.landmarks, width, height);
+  const reason = s.review !== undefined && s.review.label !== 'correct-target' ? 'identity-uncertain' : gateReason(s.tracking, [m.side]);
+  return { side: m.side, tibiaLean: reason ? blocked(reason) : m.tibiaLean };
+}
+
 /** The camera view most usable samples agree on, or null when no view reaches the required share. */
-export function wholeVideoView(samples: readonly Sample[], width: number, height: number): ViewKind | null {
+export function wholeVideoView(samples: readonly Sample[], width: number, height: number, classify: typeof classifyView = classifyView): ViewKind | null {
   // Judge the view while the person is upright: in a deep squat the trunk leans forward, looks shorter
   // in the image and makes a diagonal camera look frontal. Fall back to all samples if too few are upright.
   const usable = samples.flatMap(s => {
     if ((s.review !== undefined && s.review.label !== 'correct-target') || !s.tracking.accepted) return [];
-    const v = classifyView(s.landmarks, width, height);
+    const v = classify(s.landmarks, width, height);
     const l = flexionProxy(s.left), r = flexionProxy(s.right);
     return v === null ? [] : [{ v, upright: l !== null && r !== null && Math.max(l, r) <= OFFLINE_CALIBRATION.relaxedMaxKneeFlexionDeg }];
   });
@@ -310,6 +348,14 @@ export function wholeVideoView(samples: readonly Sample[], width: number, height
   for (const { v } of pool) counts.set(v, (counts.get(v) ?? 0) + 1);
   for (const [v, n] of counts) if (total > 0 && n / total >= WHOLE_VIDEO_VIEW_MIN_SHARE) return v;
   return null;
+}
+
+/**
+ * The one whole-clip camera view behind the label, the checks and the choice of 2D or 3D angles on every page (ADR-170).
+ * ADR-166: a clip the plain ratio rule calls side, but whose shoulder turn does not agree on enough frames, is oblique.
+ */
+export function wholeClipView(samples: readonly Sample[], width: number, height: number): ViewKind | null {
+  return wholeVideoView(samples, width, height, classifyCheckView) ?? (wholeVideoView(samples, width, height) === 'side' ? 'oblique' : null);
 }
 
 /**
@@ -341,7 +387,7 @@ function uprightMedianRatio(samples: readonly Sample[], width: number, height: n
 }
 
 /** Mean standing tilt per metric; a metric without any valid standing value stays uncalibrated. */
-function neutralFrom(ms: FrontalMetrics[]): Neutral | null {
+export function neutralFrom(ms: FrontalMetrics[]): Neutral | null {
   const out = {} as Neutral;
   for (const k of TILTS) {
     const vals = ms.map(m => m[k]).filter(v => v.valid).map(v => v.value!);
@@ -352,7 +398,7 @@ function neutralFrom(ms: FrontalMetrics[]): Neutral | null {
   }
   return out;
 }
-function relative(m: FrontalMetrics, n: Neutral | null): FrontalMetrics {
+export function relative(m: FrontalMetrics, n: Neutral | null): FrontalMetrics {
   const out = { ...m };
   for (const k of TILTS) {
     const v = m[k];

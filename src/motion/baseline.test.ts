@@ -12,12 +12,24 @@ describe('heel baseline lock (handout p.5)', () => {
     expect(states[4]).toMatchObject({ state: 'locked', heelY: 900 });
     expect(states[4]!.x).toBeCloseTo(500.2, 6);
   });
-  it('does not move with normal landmark jitter or body motion once locked', () => {
+  it('hardly moves with normal landmark jitter or body motion once locked', () => {
     const a = createBaselineAnchor();
     for (let i = 0; i < 5; i++) a.update(obs(i * 200, 500));
     const locked = a.update(obs(1000, 500));
-    // ±30 px heel jitter (0.3 hip widths) for several seconds: the line must not move.
-    for (let i = 6; i < 30; i++) expect(a.update(obs(i * 200, 500 + (i % 2 ? 30 : -30)))).toEqual(locked);
+    // ±30 px heel jitter (0.3 hip widths) for several seconds: at most 0.06 hip widths.
+    for (let i = 6; i < 30; i++) {
+      const s = a.update(obs(i * 200, 500 + (i % 2 ? 30 : -30)));
+      expect(s).toEqual({ ...locked, x: s.x }); expect(Math.abs(s.x! - 500)).toBeLessThanOrEqual(6);
+    }
+  });
+  it('follows small steps of the feet without a new standing second, and stays put when told to', () => {
+    for (const [policy, x] of [[BASELINE_POLICY, 525], [{ ...BASELINE_POLICY, followMs: 0 }, 500]] as const) {
+      const a = createBaselineAnchor(policy);
+      for (let i = 0; i < 6; i++) a.update(obs(i * 200, 500));
+      for (let i = 6; i < 14; i++) a.update({ ...obs(i * 200, 525), standing: false });
+      expect(a.update(obs(2800, 525))).toMatchObject({ state: 'locked', lockedAtMs: 800 });
+      expect(a.update(obs(3000, 525)).x).toBeCloseTo(x);
+    }
   });
   it('relocks when the feet really move', () => {
     const a = createBaselineAnchor();

@@ -84,6 +84,34 @@ describe('live annotated recording', () => {
     expect(labels(second({ ...front, sourceTimeMs: 0 }))).toEqual(two);
   });
 
+  it('follows the camera angle named on the picture, whatever a single deep frame looks like', () => {
+    const { sample: front, W, H } = recording('Cam2');
+    const at = (ms: number) => ({ ...front, sourceTimeMs: ms }), next = createLiveOverlayFrames(W, H);
+    expect(next(at(0), 'side').pelvisView).toBe('side');
+    expect(next(at(5000), 'side').pelvisView).toBe('side');
+    expect(next(at(5100), 'frontal').pelvisView).toBe('frontal');
+    // Oblique from the front: the two-ASIS drawing, after the usual hold.
+    const oblique = createLiveOverlayFrames(W, H);
+    expect(oblique(at(0), 'side').pelvisView).toBe('side');
+    expect(oblique(at(100), 'oblique').pelvisView).toBe('side');
+    expect(oblique(at(800), 'oblique').pelvisView).toBe('frontal');
+  });
+
+  it('writes the chosen angles of the page, and redraws when the choice changes (ADR-185)', () => {
+    const { sample, output, context, annotate } = recording('Cam0');
+    const item = { ...sample, liveAngles: { view: 'side' as const, source: '2d' as const, knee: { left: 12, right: 14 }, hip: { left: 21, right: 23 }, trunkLean: 8, shankLean: { deg: 5, side: 'left' as const } } };
+    const written = (angles: RecordingStyle['angles'], pelvis: string | null = null) => {
+      context.fillText.mockClear();
+      annotate(output, { sample: item, pelvisView: 'side', shown: 'side', pelvis }, { ...style, ...(angles && { angles }) });
+      return context.fillText.mock.calls.map(([text]) => String(text)).filter(t => t.endsWith('°')).map(t => t.split(' ')[0]).sort();
+    };
+    expect(written(undefined)).toEqual([]);
+    expect(written(new Set(['knee', 'hip', 'trunk']))).toEqual(['14°', '23°', '8°']);
+    expect(written(new Set(['trunk']))).toEqual(['8°']);
+    expect(written(new Set(['pelvis']), '+3°')).toEqual(['骨盆']);
+    expect(written(new Set(['pelvis']), 'N/A')).toEqual([]);
+  });
+
   it('never composites a cached layer onto a rejected or manually invalidated observation', () => {
     const { sample, output, draw } = recording();
     draw(output, sample, style);

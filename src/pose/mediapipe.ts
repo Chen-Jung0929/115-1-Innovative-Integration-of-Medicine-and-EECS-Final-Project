@@ -6,7 +6,7 @@ import { FULL_ASSETS, FULL_FALLBACK, fullUrl, loadFullAsset } from './fullAssets
 import pkg from '../../package.json';
 /**
  * Google Pose Landmarker variants (float16, version 1). Single-video and live default to Full.
- * Heavy runs the two original videos and the optional single-video research pass.
+ * Heavy runs the optional single-video research pass only (ADR-187).
  * Lite is no longer loaded by default; pick its .task as a local file to reproduce sessions made before
  * ADR-100 (its official URL stays in the CSP and in MODEL_URLS for that reason).
  */
@@ -35,9 +35,6 @@ export const MODEL_LOAD_ERROR = '模型載入失敗，請確認網路後重試';
 type ModelAsset = { bytes: Uint8Array; hash: string; id: string };
 /** One cached model per variant; a user-chosen local .task file overrides every variant. */
 const cachedModels = new Map<ModelVariant, { file: File | null; asset: ModelAsset }>();
-export function hasBuiltInHeavy() {
-  return cachedModels.get('heavy')?.file === null;
-}
 let fileset: ReturnType<typeof FilesetResolver.forVisionTasks> | undefined;
 
 export interface PoseEngine { detect(frame: HTMLCanvasElement | HTMLVideoElement | VideoFrame, timeMs: number): Landmark[][]; close(): void }

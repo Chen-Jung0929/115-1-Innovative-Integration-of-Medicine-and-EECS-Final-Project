@@ -80,8 +80,9 @@ export function studentFeatures(model: { input: StudentInput }, landmarks: reado
   return { f, ox, oy, s };
 }
 
-export function forward(m: Mlp, f: readonly number[]): number[] {
-  let h = f.map((v, i) => (v - m.mu[i]!) / m.sd[i]!);
+/** `limitSd`: inputs further from the training mean than this many standard deviations are read as that far. */
+export function forward(m: Mlp, f: readonly number[], limitSd = Infinity): number[] {
+  let h = f.map((v, i) => Math.max(-limitSd, Math.min(limitSd, (v - m.mu[i]!) / m.sd[i]!)));
   for (const L of m.layers) {
     const o = new Array<number>(L.W.length);
     for (let r = 0; r < L.W.length; r++) {

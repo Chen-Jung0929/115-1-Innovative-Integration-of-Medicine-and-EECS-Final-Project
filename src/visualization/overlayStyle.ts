@@ -6,6 +6,8 @@ import type { Point } from '../biomechanics/knee';
  * with, purple = a position the model estimates (no visible point on the body), red = past a limit (see the prompt).
  */
 export const BODY = '#ffffff', REF = '#4cc9ff', EST = '#cf9dff', ALERT = '#ff453a';
+/** Whose angle it is (ADR-185). A deeper blue than REF, or the left leg would look like a reference line. */
+export const RIGHT = '#ff9f43', LEFT = '#6f9bff', TRUNK = '#ffd92e';
 /** A reference that no longer applies (the feet left the baseline). */
 export const REF_OLD = 'rgba(76,201,255,.5)';
 
@@ -56,6 +58,14 @@ export function tagAt(ctx: CanvasRenderingContext2D, text: string, box: { x: num
   ctx.strokeText(text, x, y); ctx.fillStyle = color; ctx.fillText(text, x, y); ctx.restore();
 }
 
+/** A request to the person: see-through white with a soft shadow and no plate, like the live page (.live-words). */
+export function hintAt(ctx: CanvasRenderingContext2D, text: string, box: { x: number; y: number; w: number; h: number }, unit: number) {
+  ctx.save(); ctx.font = tagFont(unit); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = 'rgba(255,255,255,.88)';
+  // Twice: a tight edge for a white wall, then a soft one.
+  for (const [blur, alpha] of [[unit * 0.8, 0.75], [unit * 2.2, 0.6]] as const) { ctx.shadowBlur = blur; ctx.shadowColor = `rgba(0,0,0,${alpha})`; ctx.fillText(text, box.x + box.w / 2, box.y + box.h / 2 + unit * 0.2); }
+  ctx.restore();
+}
+
 /** How far the knee is off its toe line, as a filled wedge from the toe to the knee: the size of the fault is the size of the shape. */
 export function kneeWedge(ctx: CanvasRenderingContext2D, toe: Point, knee: Point, unit: number, color: string) {
   const line = { x: toe.x, y: knee.y };
@@ -66,4 +76,17 @@ export function kneeWedge(ctx: CanvasRenderingContext2D, toe: Point, knee: Point
   ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = unit * 3; ctx.stroke();
   ctx.strokeStyle = color; ctx.lineWidth = unit * 1.8; ctx.stroke();
   ctx.restore();
+}
+
+/** Whether the video this layer lies on is running. */
+export function useRunning(ref: RefObject<HTMLCanvasElement | null>) {
+  const [running, setRunning] = useState(false);
+  useEffect(() => {
+    const video = ref.current?.parentElement?.querySelector('video');
+    if (!video) return;
+    const read = () => setRunning(!video.paused && !video.ended), events = ['play', 'playing', 'pause', 'ended', 'emptied'];
+    read(); events.forEach(e => video.addEventListener(e, read));
+    return () => events.forEach(e => video.removeEventListener(e, read));
+  }, [ref]);
+  return running;
 }

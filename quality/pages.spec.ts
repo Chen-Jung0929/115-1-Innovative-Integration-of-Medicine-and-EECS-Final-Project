@@ -73,15 +73,17 @@ test('@smoke shank lean uses reliable side-view landmarks only', async ({ page }
   side[29] = { ...side[29]!, x: .37, y: .93 };
   side[31] = { ...side[31]!, x: .52, y: .93 };
   const occluded = side.map((point, i) => i === 27 || i === 28 ? { ...point, visibility: 0 } : point);
-  for (const [pose, expected] of [[side, '24.0°'], [syntheticPose(), 'N/A'], [occluded, 'N/A']] as const) {
+  for (const [pose, expected] of [[side, '24°'], [syntheticPose(), null], [occluded, 'N/A']] as const) {
     await page.goto('./');
     await mockInference(page, pose);
     await page.getByLabel('影片檔：').setInputFiles(video);
     await chooseActivity(page, 'squat');
     await page.getByRole('button', { name: '開始分析', exact: true }).click();
     await expect(page.getByText('分析完成；', { exact: false })).toBeVisible({ timeout: 25_000 });
-    const metric = page.locator('.metric').filter({ has: page.getByRole('heading', { name: '小腿前傾（側面估計）' }) });
-    await expect(metric.locator('.angle')).toHaveText(expected);
+    const metric = page.locator('.metric').filter({ has: page.getByRole('heading', { name: '小腿前傾' }) });
+    // From the front the row is left out, as on the live page (ADR-174).
+    if (expected === null) await expect(metric).toHaveCount(0);
+    else await expect(metric.locator('.angle')).toHaveText(expected);
     const csv = await downloadText(page, /^下載 CSV$/);
     expect(csv.split('\n')[0]).not.toMatch(/tibia|shank/i);
   }
@@ -188,6 +190,9 @@ test('@smoke desktop video uses Full and draws team markers independently of pel
   await chooseActivity(page, 'squat');
   await expect(marker).toBeVisible();
   await expectPainted(marker);
+  // This clip is oblique: posture lines only when asked for (ADR-172).
+  await openFold(page, '檢查設定');
+  await page.getByRole('switch', { name: '斜角也判斷（僅供參考）' }).check();
   await expectPainted(page.locator('.video-stage:visible canvas.frontal-layer'));
   await page.getByRole('button', { name: '放大檢查（含疊圖）' }).click();
   const enlarged = page.getByRole('dialog', { name: '放大影片檢查' });
@@ -197,12 +202,13 @@ test('@smoke desktop video uses Full and draws team markers independently of pel
   await select.selectOption('sit-to-stand');
   await expectPainted(marker);
   await expectPainted(basic);
-  await expect(page.locator('.cue-panel')).toHaveCount(0);
   await select.selectOption('push-up');
-  await expect(marker).toHaveCount(0);
+  // Every movement gets the points, without a development note on the page (ADR-181).
+  await expectPainted(marker);
+  await expect(page.getByText('還沒驗證', { exact: false })).toHaveCount(0);
   await expectPainted(basic);
-  await expect(page.locator('.cue-panel')).toHaveCount(0);
-  await page.getByRole('switch', { name: '參考線', exact: true }).uncheck();
+  await page.getByRole('switch', { name: '顯示標線', exact: true }).uncheck();
+  await expect(marker).toHaveCount(0);
   await expect(basic).toHaveCount(0);
 
   const session: Session = JSON.parse(await downloadText(page, /下載研究 JSON/));
@@ -222,7 +228,7 @@ test('@smoke desktop oblique sit-to-stand draws team markers in both review size
   await expect(page.getByRole('complementary', { name: '分析完成摘要' })).toBeVisible();
   const marker = 'canvas.pelvis-layer[data-model-source="student"]';
   await expectPainted(page.locator(marker));
-  await expect(page.getByRole('switch', { name: '姿勢檢查線' })).toHaveCount(0);
+  await expect(page.getByRole('switch', { name: '更多參考線 Beta' })).toHaveCount(0);
   await page.getByRole('button', { name: '放大檢查（含疊圖）' }).click();
   await expectPainted(page.getByRole('dialog', { name: '放大影片檢查' }).locator(marker));
 });
@@ -240,8 +246,20 @@ test('@smoke desktop live Full draws team markers with a mirrorable reference ov
   const stage = page.locator('.video-stage.mirrored:visible');
   await expectPainted(stage.locator('canvas.body-reference-layer'));
   await expectPainted(stage.locator('canvas.pelvis-layer[data-model-source="student"]'));
+  // The blue reference lines have their own switch; the body lines stay.
+  const standing = page.getByRole('switch', { name: '藍色參考線', exact: true });
+  const blue = () => stage.locator('canvas.body-reference-layer').evaluate((c: HTMLCanvasElement) => {
+    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data; let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3]! > 200 && d[i + 2]! - d[i]! > 100) n++;
+    return n;
+  });
+  await expect(standing).toBeChecked();
+  await expect.poll(blue, { timeout: 10_000 }).toBeGreaterThan(200);
+  await standing.uncheck();
+  await expect.poll(blue).toBe(0);
+  await expectPainted(stage.locator('canvas.body-reference-layer'));
   await openFold(page, '更多設定');
-  await page.getByRole('switch', { name: '參考線', exact: true }).uncheck();
+  await page.getByRole('switch', { name: '顯示標線', exact: true }).uncheck();
   await expect(stage.locator('canvas.reference-layer')).toHaveCount(0);
   await page.getByRole('button', { name: '停止', exact: true }).click();
   const session: Session = JSON.parse(await downloadText(page, /下載研究 JSON/));
@@ -275,7 +293,7 @@ test('@smoke oblique Full camera retries team markers and keeps them in the anno
   // ADR-140/142: Cam1 is a front-oblique view (face toward the camera), so only both ASIS are drawn, no PSIS or C7.
   await page.getByLabel('標線說明').click();
   await expect(page.getByText(/^兩側 ASIS：團隊模型估計的標記點/)).toBeVisible();
-  const lines = page.getByRole('switch', { name: '參考線', exact: true });
+  const lines = page.getByRole('switch', { name: '顯示標線', exact: true });
   await openFold(page, '更多設定');
   await lines.uncheck();
   await expect(stage.locator('canvas.reference-layer')).toHaveCount(0);
@@ -359,14 +377,15 @@ test('@smoke a camera recording keeps team markers on review until an exercise i
   await expect(cues).toHaveCount(0);
   await expectPainted(markers);
   await activity.selectOption('push-up');
-  await expect(markers).toHaveCount(0);
+  await expectPainted(markers); // Not tied to the exercise (ADR-180).
+  await expect(page.getByText('還沒驗證', { exact: false })).toHaveCount(0);
   await expect(cues).toHaveCount(0);
   await activity.selectOption('markers');
   await expectPainted(markers);
   await expect(cues).toHaveCount(0);
 
   // The next handoff must not carry over a hidden overlay or a different upload's research profile.
-  await page.getByRole('switch', { name: '參考線', exact: true }).uncheck();
+  await page.getByRole('switch', { name: '顯示標線', exact: true }).uncheck();
   await expect(markers).toHaveCount(0);
   await model.selectOption('heavy');
   await button('即時鏡頭').click();
@@ -410,7 +429,7 @@ for (const { activity, label, pose } of [
     await expect(scope).toHaveText('分析後會自動辨識動作。');
     if (activity !== 'squat') {
       await chooseActivity(page, activity);
-      await expect(scope).toHaveText(activity === 'sit-to-stand' ? '已改為坐到站（整支影片）。顯示骨架、膝角與骨盆估計點。' : '已改為伏地挺身（整支影片）。顯示骨架、膝角與這個動作的角度。');
+      await expect(scope).toHaveText(activity === 'sit-to-stand' ? '已改為坐到站（整支影片）。顯示骨架、膝、髖角度與骨盆估計點。' : '已改為伏地挺身（整支影片）。顯示骨架、膝、髖角度與這個動作的角度。');
     }
     const start = page.getByRole('button', { name: '開始分析', exact: true });
     await expect(start).toBeEnabled();
@@ -424,15 +443,18 @@ for (const { activity, label, pose } of [
       canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data.some((value, index) =>
         index % 4 === 3 && value > 0))).toBe(true);
     const posture = page.getByRole('heading', { name: /深蹲姿勢/ });
-    const lines = page.getByRole('switch', { name: '姿勢檢查線' });
+    // Offered for squats only, with the check lines.
+    const lines = page.getByRole('switch', { name: '更多參考線 Beta' });
     const chart = page.getByLabel('曲線指標');
-    const expectBasicReview = async () => {
+    const expectBasicReview = async (curve = 'knee') => {
       await expect(posture).toHaveCount(0);
       await expect(lines).toHaveCount(0);
       await expect(stage.locator('.frontal-layer')).toHaveCount(0);
-      await expect(page.locator('.cue-panel, .cue-ok, .line-legend')).toHaveCount(0);
-      await expect(chart.locator('option')).toHaveText(['膝彎曲', '膝彎曲（3D 骨架，試驗）']);
-      await expect(chart).toHaveValue('knee');
+      await expect(page.locator('.cue-lines')).toHaveCount(0);
+      // The colour key names the body lines, so it stays while they are drawn (ADR-172).
+      await expect(page.locator('.line-legend')).toBeVisible();
+      await expect(chart.locator('option')).toHaveText(['膝彎曲', '膝彎曲（3D 估計）', '髖彎曲', '髖彎曲（3D 估計）', ...(activity === 'push-up' ? [] : ['膝對腳尖線'])]);
+      await expect(chart).toHaveValue(curve);
     };
     await expectBasicReview();
 
@@ -442,7 +464,7 @@ for (const { activity, label, pose } of [
       await expect(scope).toContainText('姿勢提示');
       await expect(posture).toBeVisible();
       await expect(lines).toBeChecked();
-      await expect(page.locator('.cue-panel')).toBeVisible();
+      await expect(stage.locator('.status-pill')).toBeVisible();
       await expect(stage.locator('.frontal-layer')).toBeVisible();
       await expect.poll(() => stage.locator('.frontal-layer').evaluate((canvas: HTMLCanvasElement) =>
         canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data.some((value, index) =>
@@ -450,7 +472,8 @@ for (const { activity, label, pose } of [
       await chart.selectOption('hip');
       await expect(chart).toHaveValue('hip');
       await selection.selectOption('sit-to-stand');
-      await expectBasicReview();
+      // The hip curve is offered for every movement, so the choice stays (ADR-180).
+      await expectBasicReview('hip');
       await expect(page.getByRole('button', { name: '重新分析' })).toBeEnabled();
       await selection.selectOption('squat');
       await expect(posture).toBeVisible();
@@ -535,12 +558,12 @@ for (const profile of [
       await verifyLayers();
       expect(await dialog.evaluate(node => node.scrollWidth)).toBe(profile.viewport.width);
 
-      const next = dialog.getByRole('button', { name: '下一筆取樣' });
+      const next = dialog.getByRole('button', { name: '下一格' });
       await activate(next);
       await expect(scrub).toHaveValue('5');
       await expect.poll(currentTime).toBeCloseTo(0.5, 2);
       await verifyLayers();
-      await activate(dialog.getByRole('button', { name: '上一筆取樣' }));
+      await activate(dialog.getByRole('button', { name: '上一格' }));
       await expect.poll(currentTime).toBeCloseTo(0.4, 2);
       await scrub.fill('6');
       await expect.poll(currentTime).toBeCloseTo(0.6, 2);
@@ -635,70 +658,47 @@ test('@smoke single Heavy starts the runtime alongside the pending model and can
   } finally { release?.(); }
 });
 
-for (const pair of [true, false]) test(`@smoke opt-in Heavy preload survives switching to camera and joins ${pair ? 'comparison' : 'single analysis'}`, async ({ page }) => {
-  let requests = 0, officialRequests = 0, release!: () => void;
+test('@smoke preparing on the comparison page joins the comparison, survives switching to camera and never loads Heavy', async ({ page }) => {
+  let requests = 0, heavy = 0, release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
-  await page.route(projectHeavy, async route => {
-    const attempt = ++requests;
-    if (attempt === 2) return route.fulfill({status:403});
-    await pending;
-    if (attempt === 1) return route.abort();
-    return route.fulfill({status:404});
-  });
-  await page.route(official, route => { officialRequests++; return route.fulfill({body:'synthetic-model'}); });
+  await mockUnstagedFull(page);
+  await page.route(projectFull, async route => { requests++; await pending; await route.fallback(); });
+  await page.route(/pose_landmarker_heavy|angles-student-v1/, route => { heavy++; return route.abort(); });
   const button = (name: string) => page.getByRole('button', {name, exact:true});
   try {
     await page.goto('./');
     await mockInference(page);
     await button('前後測比較').click();
-    await expect(button('預載 Heavy')).toBeVisible();
+    await expect(button('準備量測')).toBeVisible();
     expect(requests).toBe(0);
-    await button('預載 Heavy').click();
+    await button('準備量測').click();
     await expect.poll(() => requests).toBe(1);
-    await button('取消預載').click();
-    await button('預載 Heavy').click();
-    await expect(page.getByText('Heavy 預載失敗', {exact:true})).toBeVisible();
-    expect(officialRequests).toBe(0);
-    await button('重試預載').click();
-    await expect.poll(() => requests).toBe(3);
     await button('錄製前測').click();
     await expect(button('開啟鏡頭')).toBeEnabled();
     await button('前後測比較').click();
     await expect(button('取消預載')).toBeEnabled();
-    if (pair) {
-      await page.getByLabel('前測影片',{exact:true}).setInputFiles(video);
-      await page.getByLabel('後測影片',{exact:true}).setInputFiles(resolve('quality/fixtures/compare-blue.mp4'));
-      await button('分析並比較').click();
-    } else {
-      await button('上傳影片').click();
-      await page.getByLabel('影片檔：').setInputFiles(video);
-      await page.getByLabel('分析模式', {exact:true}).selectOption('heavy');
-      await button('開始分析').click();
-    }
-    await expect(page.getByRole('region',{name:'分析時間'})).toContainText('正在預載 Heavy');
+    await page.getByLabel('前測影片',{exact:true}).setInputFiles(video);
+    await page.getByLabel('後測影片',{exact:true}).setInputFiles(resolve('quality/fixtures/compare-blue.mp4'));
+    await button('分析並比較').click();
+    await expect(page.getByRole('region',{name:'分析時間'})).toBeVisible();
     await expect(button('取消預載')).toHaveCount(0);
     release();
-    if (pair) {
-      await expect(button('重新分析')).toBeVisible({timeout:30_000});
-      await expect(button('匯出比較 JSON')).toHaveCount(0); // Constant poses cannot form a squat.
-      await expect(button('重錄後測')).toHaveCount(0);
-      const previews = page.locator('.pair-stage video');
-      const sources = await previews.evaluateAll(nodes => nodes.map(node => node.getAttribute('src')));
-      await button('重錄前測').click();
-      await expect(page.getByRole('heading', {name:/即時鏡頭.*錄製前測/})).toBeVisible();
-      await expect(button('開啟鏡頭')).toBeEnabled();
-      await button('前後測比較').click();
-      await expect(button('重錄前測')).toBeVisible();
-      expect(await previews.evaluateAll(nodes => nodes.map(node => node.getAttribute('src')))).toEqual(sources);
-      await expect(button('匯出比較 JSON')).toHaveCount(0);
-      await button('清除前測影片').click();
-    } else {
-      await expect(page.getByText('分析完成；', {exact:false})).toBeVisible({timeout:25_000});
-      await button('前後測比較').click();
-    }
-    await expect(page.getByText('Heavy 已載入', {exact:true})).toBeVisible();
-    expect(requests).toBe(3);
-    expect(officialRequests).toBe(1);
+    await expect(button('重新分析')).toBeVisible({timeout:30_000});
+    await expect(button('匯出比較 JSON')).toHaveCount(0); // Constant poses cannot form a squat.
+    await expect(button('重錄後測')).toHaveCount(0);
+    const previews = page.locator('.pair-stage video');
+    const sources = await previews.evaluateAll(nodes => nodes.map(node => node.getAttribute('src')));
+    await button('重錄前測').click();
+    await expect(page.getByRole('heading', {name:/即時鏡頭.*錄製前測/})).toBeVisible();
+    await expect(button('開啟鏡頭')).toBeEnabled();
+    await button('前後測比較').click();
+    await expect(button('重錄前測')).toBeVisible();
+    expect(await previews.evaluateAll(nodes => nodes.map(node => node.getAttribute('src')))).toEqual(sources);
+    await expect(button('匯出比較 JSON')).toHaveCount(0);
+    await button('清除前測影片').click();
+    await expect(page.locator('.full-ready')).toBeVisible();
+    expect(requests).toBe(1);
+    expect(heavy).toBe(0);
   } finally { release(); }
 });
 
@@ -716,17 +716,14 @@ test('@smoke Heavy with cache unavailable downloads once per page and works agai
   for (const run of [1, 2]) {
     if (run === 2) await page.reload();
     await mockInference(page);
-    await button('前後測比較').click();
-    await expect(button('預載 Heavy')).toBeEnabled();
     expect(requests).toBe(run - 1);
-    await button('預載 Heavy').click();
-    await expect(page.getByText('Heavy 已載入', {exact:true})).toBeVisible();
-    await button('上傳影片').click();
-    await page.getByLabel('影片檔：').setInputFiles(video);
-    await page.getByLabel('分析模式', {exact:true}).selectOption('heavy');
-    await button('開始分析').click();
-    await expect(page.getByText('分析完成；', {exact:false})).toBeVisible({timeout:25_000});
-    expect(requests).toBe(run);
+    for (let again = 0; again < 2; again++) {
+      await page.getByLabel('影片檔：').setInputFiles(video);
+      await page.getByLabel('分析模式', {exact:true}).selectOption('heavy');
+      await button('開始分析').click();
+      await expect(page.getByText('分析完成；', {exact:false})).toBeVisible({timeout:25_000});
+      expect(requests).toBe(run);
+    }
   }
 });
 
@@ -745,7 +742,7 @@ test('@official real Google Heavy download and MediaPipe inference on synthetic 
   expect(session.metadata.model.assetSha256).toBe('64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b');
   expect(session.samples).toHaveLength(10);
   expect(session.samples.every(sample => !sample.left.valid && !sample.right.valid)).toBe(true);
-  await expect(page.getByRole('complementary', { name: '分析完成摘要' })).toContainText('沒有可用膝角（0／10 筆）');
+  await expect(page.getByRole('complementary', { name: '分析完成摘要' })).toContainText('沒有量到膝蓋角度（0／10 格）');
   const knees = csvRows(await downloadText(page, /^下載 CSV$/)).filter(row => row.joint === 'knee');
   expect(knees).toHaveLength(20);
   expect(knees.every(row => row.valid === 'false' && row.raw_angle_deg === '')).toBe(true);
@@ -813,8 +810,8 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
   await page.setViewportSize({ width:1440,height:950 });
   let releaseModel: () => void = () => {};
   const waitForClock = new Promise<void>(resolve => { releaseModel = resolve; });
-  await page.route(projectHeavy, route => route.fulfill({ status:404 }));
-  await page.route(official, async route => { await waitForClock; await route.fulfill({ body:'synthetic-model' }); });
+  await mockUnstagedFull(page);
+  await page.route(projectFull, async route => { await waitForClock; await route.fallback(); });
   await page.goto('./');
   const url = await page.locator('link[rel=modulepreload][href*="/pose-runtime-"]').evaluate(node => (node as HTMLLinkElement).href);
   await page.evaluate(async ({ url, pose, portrait }) => {
@@ -910,7 +907,7 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
     for (const [role, name] of [['before', '前測'], ['after', '後測']] as const) {
       const sample = atBottom[role].samples.find((s: { alignedTime: number }) => s.alignedTime === phase);
       const output = page.getByLabel(`${name}目前取樣角度`);
-      await expect(output).toHaveText(`${sample.valueDeg.toFixed(1)}°`);
+      await expect(output).toHaveText(`${Math.round(sample.valueDeg)}°`);
       await expect(output).toHaveAttribute('title', `來源取樣 ${(sample.sourceTimeMs / 1000).toFixed(3)} 秒`);
     }
   }
@@ -935,7 +932,7 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
   await page.setViewportSize({width:1440,height:950});
   await expect(page.getByRole('region',{name:'這兩次差在哪裡'})).toContainText('後測多');
   if (process.env.UI_PREVIEW_PATH) await page.screenshot({path:process.env.UI_PREVIEW_PATH,fullPage:true});
-  const lines = page.getByRole('checkbox',{name:'顯示姿勢標線'});
+  const lines = page.getByRole('switch',{name:'顯示標線'});
   await lines.uncheck();
   await expect(stage.locator('canvas.frontal-layer')).toHaveCount(0);
   await expect(stage.locator('canvas.overlay')).toBeVisible();
@@ -973,7 +970,7 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
       v.addEventListener('seeking',()=>{v.dataset.seekCount=String(Number(v.dataset.seekCount)+1);});
     });
   });
-  const speeds = page.getByRole('combobox',{name:'對照速度'});
+  const speeds = page.getByRole('combobox',{name:'播放速度'});
   await expect(speeds).toHaveValue('0.5');
   const started = Date.now();
   await play.click();
@@ -1030,5 +1027,20 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
     await expect(page.getByText(/沿用前測量測/)).toHaveCount(0);
     const fresh = JSON.parse(await downloadText(page,/^匯出比較 JSON$/));
     for (const role of ['before','after']) expect(fresh[role].source.sessionId).not.toBe(replaced[role].source.sessionId);
+  }
+});
+
+test('file buttons stay on one line on phones @smoke', async ({ page }) => {
+  await page.goto('');
+  await page.getByRole('button', { name: '前後測比較', exact: true }).click();
+  // A loaded clip adds 清除 to the row, which squeezed the button most.
+  await page.getByLabel('前測影片', { exact: true }).setInputFiles(video);
+  await expect(page.getByRole('button', { name: '清除前測影片' })).toBeVisible();
+  for (const width of [320, 344, 360, 375, 390, 430]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const button of await page.locator('.pair-sources .file-btn').all()) {
+      expect((await button.boundingBox())!.height, `${width}px`).toBeLessThan(50);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}px`).toBe(true);
   }
 });

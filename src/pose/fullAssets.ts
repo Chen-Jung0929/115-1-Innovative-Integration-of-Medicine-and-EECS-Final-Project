@@ -6,7 +6,7 @@ import { downloadModel } from './modelDownload';
 export const FULL_ASSETS = {
   full: { path:'models/pose_landmarker_full.task', bytes:9_398_198, sha:'5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1' },
   pelvis: { path:'student/pelvis-student-v5-full.json', bytes:161_295, sha:'f68f6c4d7b024961f000b9c7ff2234f8fe6ed5d71a03ae29c91c169e653fb1d3' },
-  angles: { path:'student/angles-student-v2-full.json', bytes:163_606, sha:'799fa7e0c4ded987493047fa76dee3a7726a0f782846e2788c8f4870108a8aea' },
+  angles: { path:'student/angles-student-v3-full.json', bytes:304_578, sha:'de76546d83d8cc3d9e6c4591a49408d4841dcdf0bb46f9aaa9e2b5fa4eae94de' },
   meta: { path:'enhancer/meta.json', bytes:2_836, sha:'9d36815d82c2a659ae13d6fc86c46fa256957dd5e278f73515fd2358069200a6' },
   weights: { path:'enhancer/weights.bin', bytes:1_993_636, sha:'7e1ce428fc2238366cf9c93542bd52ca63a64a0ae39b85ea12d4534e5872f0c7' },
 } as const;

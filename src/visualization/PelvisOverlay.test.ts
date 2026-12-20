@@ -5,7 +5,7 @@ import type { Landmark } from '../domain/analysis';
 import { parsePelvisStudent, predictStudentPoints } from '../biomechanics/pelvisStudent';
 import { makeSample } from '../test/fixtures';
 import { wholeVideoView } from '../motion/frontalTimeline';
-import { createPelvisViewHold, levelWithHips, pelvisPointsForFrame, pelvisViewForClip } from './PelvisOverlay';
+import { createPelvisViewHold, facingOnPicture, levelWithHips, pelvisPointsForFrame, pelvisViewForClip } from './PelvisOverlay';
 
 type Vector = { what: string; W: number; H: number; landmarks: Landmark[] };
 const model = parsePelvisStudent(JSON.parse(readFileSync(resolve(__dirname, '../../public/student/pelvis-student-v5-full.json'), 'utf8')));
@@ -13,6 +13,11 @@ const vectors = JSON.parse(readFileSync(resolve(__dirname, '../test/fixtures/pel
 const front = vectors.find(v => v.what.includes('Cam2 deep'))!;
 
 describe('pelvis drawing by camera position (ADR-140)', () => {
+  it('ASIS and PSIS names keep their sides when the two marks pass each other; mirrored, they swap with the picture (ADR-178)', () => {
+    const facing = (toe: number) => Array.from({ length: 33 }, (_, i) => ({ x: i === 31 || i === 32 ? toe : .5, y: .5, visibility: 1 }));
+    expect(facingOnPicture(facing(.6), 510, 490, 1000, false)).toBe(1); expect(facingOnPicture(facing(.6), 490, 510, 1000, false)).toBe(1);
+    expect(facingOnPicture(facing(.6), 490, 510, 1000, true)).toBe(-1); expect(facingOnPicture(facing(.5), 490, 510, 1000, false)).toBe(-1);
+  });
   it('a frontal clip gets both ASIS and no PSIS or C7', () => {
     const s = makeSample({ landmarks: front.landmarks });
     const d = pelvisPointsForFrame(s, undefined, model, front.W, front.H, 'frontal')!;

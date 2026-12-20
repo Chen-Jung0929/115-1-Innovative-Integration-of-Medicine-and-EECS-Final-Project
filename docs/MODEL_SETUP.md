@@ -12,13 +12,13 @@
 ## Model selection
 
 預設官方模型（ADR-100，取代 Lite 預設）：Google Pose Landmarker，float16，asset version 1。
-- 上傳影片的「研究重跑」與既有前後測影片流程：**Heavy**（30,664,242 bytes，SHA-256 `64437af8…fcbc7b`）
+- 上傳影片的「研究重跑」：**Heavy**（30,664,242 bytes，SHA-256 `64437af8…fcbc7b`）
   https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task
 - 上傳影片的「標準」「快速」與即時鏡頭：**Full**（9,398,198 bytes，SHA-256 `5134a3aa…9011b1`）
   https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task
 - 第 29 輪以前的預設：Lite（5,777,746 bytes，SHA-256 `59929e1d…690d574a`），只用於重現舊結果（以本機 .task 選取）。
 
-單片和即時鏡頭先採用使用者指定的本機模型。前後測固定使用內建 Heavy。使用者啟動鏡頭、分析或明確按「準備量測」或「預載 Heavy」後才讀取對應模型。需下載時，先讀同站模型，只有 404 或回傳 HTML 代表缺檔、且允許外部下載時才會連線至 Google 固定版本。403、其他部署錯誤與 Pages 版 Full 或 Heavy 內容不符都會報錯。檔案限 50 MB。分析結果記錄模型來源及 SHA-256，自選檔案請另外確認官方來源。
+單片和即時鏡頭先採用使用者指定的本機模型。前後測固定使用內建 Full（ADR-187）。使用者啟動鏡頭、分析或明確按「準備量測」後才讀取對應模型。需下載時，先讀同站模型，只有 404 或回傳 HTML 代表缺檔、且允許外部下載時才會連線至 Google 固定版本。403、其他部署錯誤與 Pages 版 Full 或 Heavy 內容不符都會報錯。檔案限 50 MB。分析結果記錄模型來源及 SHA-256，自選檔案請另外確認官方來源。
 
 同一頁重用最近使用的模型內容、SHA-256 及 WASM 檔案設定。每個獨立輸入使用新的 VIDEO 追蹤實例，避免沿用前一段的人物與時間戳。模型二進位檔不入版控。
 
@@ -35,11 +35,11 @@
 - GitHub Pages 在正式建置設定 `VITE_PAGES_HEAVY=1`。啟動時先查版本化的同站模型網址。允許外部模型時也會查先前以 Google 官方網址保存的同版權重，命中後保留原本來源資訊，無須再下載。若兩者均未命中，才由同站下載。
 - 一般自架建置不設定這個變數，仍先讀本站檔案。只有本站缺檔且允許外部下載才會查 Google 版本的快取。
 
-Heavy 背景分析以 [Mediabunny 1.66.7](https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.7.tgz) 讀取本機檔案與呈現時間，將瀏覽器解碼的影格直接送入 MediaPipe。動態載入的 Worker 沿用網站連線限制。兩片可共用一份同站 WASM 位元組，分別建立推論實例。建置時複製套件原附的 MPL-2.0 條款，隨站提供 [來源說明](../public/licenses/NOTICE.txt) 及 `licenses/mediabunny-MPL-2.0.txt`。
+Heavy 背景分析以 [Mediabunny 1.66.7](https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.7.tgz) 讀取本機檔案與呈現時間，將瀏覽器解碼的影格直接送入 MediaPipe。動態載入的 Worker 沿用網站連線限制。第 72 輪起只有單片「研究重跑」使用。建置時複製套件原附的 MPL-2.0 條款，隨站提供 [來源說明](../public/licenses/NOTICE.txt) 及 `licenses/mediabunny-MPL-2.0.txt`。
 
 第 50 輪將前後測的同站 WASM 準備方式套用到單片內建 Heavy。僅選檔或切換模式不會開始下載。按下分析且瀏覽器支援背景解碼時，可一邊準備執行檔一邊核對影片與取得權重。兩項工作可能重疊，`modelPreparationMs` 僅計模型讀取，請以完整操作的實測耗時評估等待。取消或分析失敗會中止尚未完成的請求。
 
-第 52 輪增加「預載 Heavy」。在同一分頁先準備內建權重，支援背景解碼時也嘗試準備 WASM。顯示「Heavy 已載入」代表權重已在記憶體中，推論仍須等正式分析時才會啟動。切換到鏡頭不會取消預載，網路較慢時可以等下載完成再開鏡頭。預載期間開始單片內建 Heavy 或前後測分析，會沿用同一份請求。取消已接續的分析會一併停止未完成的預載。使用單片自選檔或 Full 不必等待 Heavy。
+第 72 輪起，前後測改用 Full，「預載 Heavy」由「準備量測」取代。以下是第 52 輪當時的紀錄。第 52 輪增加「預載 Heavy」。在同一分頁先準備內建權重，支援背景解碼時也嘗試準備 WASM。顯示「Heavy 已載入」代表權重已在記憶體中，推論仍須等正式分析時才會啟動。切換到鏡頭不會取消預載，網路較慢時可以等下載完成再開鏡頭。預載期間開始單片內建 Heavy 或前後測分析，會沿用同一份請求。取消已接續的分析會一併停止未完成的預載。使用單片自選檔或 Full 不必等待 Heavy。
 
 第 53 輪讓鏡頭與影片共用同一分頁中的 WASM。啟動鏡頭時同步準備 Full 和辨識程式。WASM 檢查媒體類型和檔頭，交由 SDK 實例化。比照站內模型，連續 60 秒沒收到資料才中止。若預載仍在使用同一請求，取消鏡頭不會打斷預載，反向亦同。相符的 `vision_wasm_internal.js` 從同版套件延後載入，支援背景分析的桌機明確預載時也會載入 Worker 程式。每個輸入仍有自己的 VIDEO 實例。瀏覽器無法使用臨時 Blob 網址時會嘗試原來的同站路徑。若首次開啟、重整、換分頁或資源沒有準備完，仍可能需要網路。
 

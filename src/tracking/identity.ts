@@ -7,7 +7,7 @@ import {kneeObservation} from '../biomechanics/jointQuality';
 import {kneeAngle} from '../biomechanics/knee';
 import {createJointQuality} from './jointQuality';
 import {createArmJumpGuard} from './armJump';
-export const IDENTITY_POLICY='controlled-single-bounded-recovery-v8-steady-restart';
+export const IDENTITY_POLICY='controlled-single-bounded-recovery-v9-walking-step';
 /**
  * restart-after-still-standing-v1 (ADR-088, controlled single-person mode, uploaded video only: the live
  * camera already ends the segment on a lock and starts a new one with its ready gate). After an automatic
@@ -35,7 +35,7 @@ export const RESTART_POLICY={version:'restart-after-still-standing-v1',restartMs
  * real squat at 10 Hz moves the torso centre up to 0.36 torso length per step (99th percentile, dataset
  * squat videos), so a fast squat looked like a jump, then the short recovery window ran out and locked.
  * In controlled single-person mode one candidate whose torso centre moved ≤ 5 torso lengths per second
- * (0.5 per 10 Hz step) and never more than 0.6 torso length in one step, whose torso size changed ≤ 1.5×, within 300 ms, and whose feet did not teleport, is continuous.
+ * (0.5 per 10 Hz step) and never more than 0.6 torso length in one step, whose torso size changed ≤ 1.5×, within 300 ms, and whose feet did not teleport (or made a walking step, ADR-184), is continuous.
  */
 export const STEADY_RESTART_POLICY={version:'restart-after-steady-single-person-v1',steadyMs:1000,maxCenterTorsoPerSecond:5,maxStepCenterTorso:.6,maxNetSideShiftTorso:.75,maxStepScale:1.5,maxStepGapMs:300} as const;
 /** One smooth step of a single candidate (smooth-single-step-v1, ADR-099). */
@@ -44,7 +44,7 @@ function smoothStep(body:Torso,points:readonly Landmark[],time:number,last:{body
  return dt>0&&dt<=sp.maxStepGapMs
   &&Math.hypot(body.x-last.body.x,body.y-last.body.y)/Math.max(body.length,last.body.length)<=Math.min(sp.maxCenterTorsoPerSecond*dt/1000,sp.maxStepCenterTorso)
   &&Math.max(body.length/last.body.length,last.body.length/body.length)<=sp.maxStepScale
-  &&feetStep(points,last.points,width,height)!=='teleport';
+  &&(feetStep(points,last.points,width,height)!=='teleport'||walkingStep(points,last.points,dt,width,height));
 }
 const NO_RESTART=new Set(['invalid-source-time','non-increasing-source-time']);
 export const SINGLE_RECOVERY_POLICY={version:'controlled-single-bounded-v1',windowMs:1600,confirmations:3,maxStepGapMs:300,maxAnchorDistanceTorso:2,maxAnchorScale:1.5} as const;
@@ -84,6 +84,38 @@ export function plantedContinuity(points:readonly Landmark[],reference:readonly 
  if(Math.abs(H.mid-R.mid)>p.maxHipShiftShank*shank)return false;
  if(H.width>=p.minHipWidthShank*shank&&R.width>=p.minHipWidthShank*shank&&Math.max(H.width/R.width,R.width/H.width)>p.maxHipWidthScale)return false;
  return true;
+}
+/**
+ * walking-step-v1 (ADR-184, controlled single-person mode only). While walking one foot swings more than 0.6 shank
+ * per sample, which the feet chain read as another person. A step is walking, not a swap, when the upper body is
+ * the same body moving smoothly (small torso move, same torso length, nose, shoulders and hips in the same places
+ * relative to the torso centre) AND one of: the OTHER foot (ankle and heel) stayed where it was; the same with
+ * left/right labels swapped, which MediaPipe does when the legs cross in a side view (tighter limits); or the upper
+ * body is nearly identical, which two different people almost never are. Under a torso at rest (a detection glitch
+ * that pulls both feet together) the last one does not count and the standing foot has the tighter limit.
+ * The limits come from 1,112 real walking steps and 28,579 cuts between two people filmed by the same camera
+ * (docs/updates/walking-tracking.md). Engineering values, not calibrated identity probabilities.
+ */
+export const WALKING_STEP_POLICY={version:'walking-step-v1',maxStepGapMs:300,maxTorsoMovePer100Ms:.35,maxTorsoMove:.6,maxTorsoScale:1.12,maxUpperBodyShapeTorso:.12,maxPlantedFootShank:.3,maxRestingFootShank:.2,maxSwappedFootShank:.2,maxSwappedShapeTorso:.1,sameBodyShapeTorso:.06,sameBodyScale:1.05,minTravelTorso:.06} as const;
+export function walkingStep(points:readonly Landmark[],reference:readonly Landmark[],dtMs:number,width:number,height:number):boolean {
+ const p=WALKING_STEP_POLICY,b=torsoOf(points,width,height),a=torsoOf(reference,width,height);
+ const shank=shankLength(reference,width,height),now=shankLength(points,width,height);
+ if(!(dtMs>0)||dtMs>p.maxStepGapMs||!a||!b||shank===null||now===null||Math.max(now/shank,shank/now)>PLANTED_FEET_POLICY.maxShankScale)return false;
+ const torso=Math.max(a.length,b.length);
+ const scale=torso/Math.min(a.length,b.length);let shape=0;
+ const travel=Math.hypot(b.x-a.x,b.y-a.y)/torso;
+ if(travel>Math.min(p.maxTorsoMovePer100Ms*dtMs/100,p.maxTorsoMove)||scale>p.maxTorsoScale)return false;
+ for(const i of [0,11,12,23,24]){
+  const q=points[i],r=reference[i];if(!confident(q)||!confident(r)){if(i===0)continue;return false;}
+  shape=Math.max(shape,Math.hypot(q.x*width-b.x-(r.x*width-a.x),q.y*height-b.y-(r.y*height-a.y))/torso);
+ }
+ if(shape>p.maxUpperBodyShapeTorso)return false;
+ if(shape<=p.sameBodyShapeTorso&&scale<=p.sameBodyScale&&travel>=p.minTravelTorso)return true;
+ const planted=(i:number,j:number,max:number)=>[0,2].every(k=>{const q=points[i+k],r=reference[j+k];
+  return confident(q)&&confident(r)&&Math.hypot((q.x-r.x)*width,(q.y-r.y)*height)/shank<=max;});
+ const limit=travel>=p.minTravelTorso?p.maxPlantedFootShank:p.maxRestingFootShank;
+ return planted(27,27,limit)||planted(28,28,limit)
+  ||shape<=p.maxSwappedShapeTorso&&(planted(27,28,p.maxSwappedFootShank)||planted(28,27,p.maxSwappedFootShank));
 }
 const RECOVERABLE_LOCKS=new Set(['feet-teleport','controlled-recovery-window-exceeded','controlled-recovery-outside-anchor','identity-observation-gap-exceeded','recovery-not-identity-consistent','temporal-torso-jump-or-scale-change']);
 /**
@@ -137,7 +169,9 @@ export function createFullFrameIdentity(width:number,height:number,options:{crop
  let restart:{since:number;last:number;body:Torso;points:readonly Landmark[]}|null=null;
  let steady:{since:number;start:Torso;time:number;body:Torso;points:readonly Landmark[]}|null=null;
  // Feet chain since the last accepted observation: broken by a teleport (hard cut / swap), kept across frames without reliable feet.
- let feetRef:readonly Landmark[]|null=null,chainBroken=false,teleportPending=false;
+ let feetRef:readonly Landmark[]|null=null,feetRefTime=0,chainBroken=false,teleportPending=false;
+ // Feet just before a walking step: a one-frame foot glitch read as a step goes back to them.
+ let feetBefore:{points:readonly Landmark[];time:number}|null=null;
  const controlled=options.controlledSingle===true&&!options.crop;
  const joints=createJointQuality(width,height,options.jointConfirmations??2,options.jointMaxGapMs);
  const arms=createArmJumpGuard(width,height);
@@ -179,8 +213,13 @@ export function createFullFrameIdentity(width:number,height:number,options:{crop
   };
   // A different body cut in (feet jump or new proportions) locks at once; only feet back where they were can lift it (ADR-086).
   if(controlled&&feetRef&&candidates.length===1&&points.length){
-   const step=feetStep(points,feetRef,width,height);
-   if(step==='continuous'&&!chainBroken){feetRef=points;teleportPending=false;}
+   let step=feetStep(points,feetRef,width,height);
+   if(step==='teleport'&&!chainBroken&&feetBefore&&time-feetBefore.time<=WALKING_STEP_POLICY.maxStepGapMs&&feetStep(points,feetBefore.points,width,height)==='continuous'){step='continuous';feetBefore=null;}
+   else if(step==='teleport'&&!chainBroken&&walkingStep(points,feetRef,time-feetRefTime,width,height)){
+    step='continuous';reasons.push('walking-step');
+    if(!feetBefore||time-feetBefore.time>WALKING_STEP_POLICY.maxStepGapMs)feetBefore={points:feetRef,time:feetRefTime};
+   }
+   if(step==='continuous'&&!chainBroken){feetRef=points;feetRefTime=time;teleportPending=false;}
    // One-frame foot glitches happen (MediaPipe collapses both feet for a frame): the frame is held back,
    // and only a second consecutive teleport against the same reference locks.
    else if(step==='teleport'&&!chainBroken&&!teleportPending){teleportPending=true;teleportHold=true;reasons.push('feet-teleport-pending');}
@@ -293,7 +332,7 @@ export function createFullFrameIdentity(width:number,height:number,options:{crop
    }else if(restart)reasons.push('restart-pending-still-standing');
   }else if(!accepted)restart=null;
   if(state==='MANUAL_REVIEW_REQUIRED')reasons.push(manualReason,'manual-reselection-required');
-  if(accepted){steady=null;previous={body:body!,time};lastGood={points,time};feetRef=points;chainBroken=false;state='TRACKING';returns=0;planted=null;}
+  if(accepted){steady=null;previous={body:body!,time};lastGood={points,time};feetRef=points;feetRefTime=time;chainBroken=false;state='TRACKING';returns=0;planted=null;}
   if(reasons.includes('temporal-torso-jump-or-scale-change'))continuity='discontinuous';
   const jointQuality=joints.observe(points,time,accepted,options.crop?reference:undefined);
   const arm=arms.observe(points,time,accepted);

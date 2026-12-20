@@ -10,6 +10,10 @@ export interface Landmark {
   world?: [number, number, number];
 }
 export interface SearchObservation {roi:Roi;candidates:Landmark[][];status:string;suggestedRoi:Roi|null;numPoses:number;error?:string}
+interface LeftRight { left: number | null; right: number | null }
+/** What the live page showed for this sample, in degrees (ADR-169). source is for knee and hip ('model' = change from standing, ADR-171); the shank lean is always 2D, the trunk lean 2D from the side and 3D obliquely (ADR-179). null = no valid value, or not shown from this view. */
+export interface LiveAngles { view: 'frontal' | 'side' | 'oblique' | null; source: '2d' | '3d' | 'model'; knee: LeftRight; hip: LeftRight; trunkLean: number | null; shankLean: { deg: number; side: 'left' | 'right' } | null }
+
 export interface Sample extends RoiProposal {
   subjectDecision?:CandidateSelection;
   targetReferenceRoi?:Roi;
@@ -29,6 +33,8 @@ export interface Sample extends RoiProposal {
   posture?: { raw: PostureSet; automatic: PostureSet; final: PostureSet };
   left: AngleValue;
   right: AngleValue;
+  /** Live camera only; optional, schema not bumped. The angles above stay 2D. */
+  liveAngles?: LiveAngles;
 }
 /**
  * Camera pitch (°, + = lens tilted down toward the floor) used to stand the 3D skeleton upright (ADR-080).

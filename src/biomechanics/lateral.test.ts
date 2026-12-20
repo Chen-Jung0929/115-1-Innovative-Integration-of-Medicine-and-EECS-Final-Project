@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyView, measureLateral, measureSidePlumb, nearSide, sideAnchor, LATERAL_INDICES, type SidePlumb } from './lateral';
+import { classifyCheckView, classifyView, measureLateral, measureSidePlumb, nearSide, sideAnchor, LATERAL_INDICES, type SidePlumb } from './lateral';
 import type { ScalarValue } from '../domain/measurement';
 import { humanPose } from '../test/fixtures';
 import { CUE_POLICY, deepEnough, lateralCues, lowSquat, mergeSideCues } from '../motion/frontalCues';
@@ -40,6 +40,30 @@ describe('view detection', () => {
     // Non-finite world points fall back to the 2D ratio rule.
     const bad = withYaw(45); bad[12] = { ...bad[12]!, world: [Number.NaN, 0, 0] };
     expect(classifyView(bad, 100, 100)).toBe('frontal');
+  });
+  it('ADR-166, 186: for the squat checks, a side view must also have the trunk turned close to side-on', () => {
+    const near = (halfWidth: number, shoulders: number | null, hips: number | null = shoulders) => {
+      const p = humanPose(); p[11] = v(.5 - halfWidth, .2); p[12] = v(.5 + halfWidth, .2); // torso length .3
+      const turn = (l: number, r: number, deg: number | null) => {
+        if (deg === null) return;
+        const a = deg * Math.PI / 180;
+        p[l] = { ...p[l]!, world: [-Math.cos(a), 0, -Math.sin(a)] }; p[r] = { ...p[r]!, world: [Math.cos(a), 0, Math.sin(a)] };
+      };
+      turn(11, 12, shoulders); turn(23, 24, hips);
+      return p;
+    };
+    const check = (...a: Parameters<typeof near>) => classifyCheckView(near(...a), 100, 100);
+    expect(check(.0435, 61)).toBe('oblique'); // ratio .29, the 45° phone clip
+    expect(check(.0435, 72)).toBe('side');
+    // Two clips from one 45° camera, arms raised: shoulders 64° and 68°, either side of the former 65° limit; hips about 52°.
+    expect(check(.042, 64, 52)).toBe('oblique'); expect(check(.042, 68, 53)).toBe('oblique');
+    expect(check(.0285, 61)).toBe('oblique'); // ratio .19
+    expect(check(.0135, 61)).toBe('side'); // ratio .09: side whatever the depth says
+    expect(check(.0435, 10)).toBe('oblique'); // never frontal at this width
+    expect(check(.0435, 72, null)).toBe('side'); // only the shoulders have world points
+    expect(check(.0435, null)).toBe('side'); // no world points: ratio rule as before
+    expect(check(.0465, 80)).toBe('oblique'); // ratio .31
+    expect(classifyView(near(.0435, 61), 100, 100)).toBe('side'); // the other users of the view are unchanged
   });
   it('near side = higher visibility', () => {
     expect(nearSide(side())).toBe('left');
@@ -104,13 +128,13 @@ describe('side baseline through the MediaPipe ankle point (stand-in for the late
     const val = (value: number): ScalarValue => ({ valid: true, value, invalidReasons: [] });
     const plumb = (sh: number): SidePlumb => ({ ear: val(sh), shoulder: val(sh), hip: val(0) });
     const upright = measureLateral(side(), 100, 100);
-    expect(lateralCues(upright, 80, plumb(.5)).map(c => c.text)).toEqual(['肩膀比腳踝線前面很多（上身太往前）']);
+    expect(lateralCues(upright, 80, plumb(.5)).map(c => c.text)).toEqual(['肩膀比基準線前面很多（上身太往前）']);
     expect(lateralCues(upright, 10, plumb(.5))).toEqual([]); // standing: not judged
     expect(lateralCues(upright, 80, plumb(.3))).toEqual([]);
     const p = side(); p[11] = v(.8, .4);
     const both = lateralCues(measureLateral(p, 100, 100), 80, plumb(.6));
     expect(both.map(c => c.id)).toEqual(['trunk-forward', 'side-forward']); // separate ids so each keeps its own hold timer
-    expect(mergeSideCues(both).map(c => c.text)).toEqual(['上身前傾太多（肩膀也超過腳踝線很多）']);
+    expect(mergeSideCues(both).map(c => c.text)).toEqual(['上身前傾太多（肩膀也比基準線前面很多）']);
     expect(mergeSideCues(both)[0]!.parts).toEqual(['side-trunk', 'side-plumb']);
   });
 });
@@ -137,7 +161,7 @@ describe('literature side checks (provisional, ADR-098)', () => {
     expect(mergeSideCues(lateralCues(lat(50, 30), 95)).map(c => c.id)).toEqual(['trunk-forward']);
     const plumb: SidePlumb = { ear: val(.6), shoulder: val(.6), hip: val(0) };
     const merged = mergeSideCues(lateralCues(lat(41, 30), 95, plumb));
-    expect(merged.map(c => c.text)).toEqual(['上身比小腿更往前倒（肩膀也超過腳踝線很多）']);
+    expect(merged.map(c => c.text)).toEqual(['上身比小腿更往前倒（肩膀也比基準線前面很多）']);
     expect(merged[0]!.parts).toEqual(['side-trunk', 'side-plumb']);
   });
   it('hip lower than the knee = full depth (information only, never a prompt)', () => {

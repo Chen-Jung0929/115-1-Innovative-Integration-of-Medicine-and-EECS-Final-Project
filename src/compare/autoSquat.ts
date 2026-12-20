@@ -1,4 +1,4 @@
-/** Engineering-only repetition detector on valid 2D knee observations. No angles are changed. */
+/** Engineering-only repetition detector on valid knee observations, 2D or 3D. No angles are changed. */
 // Hold times sit below whole 10 Hz steps (2 samples = 100 ms, 3 = 200 ms) because real steps jitter down to ~83 ms.
 export const AUTO_SQUAT_POLICY = {
   version: 'squat-knee-reps-v5', baselineQuantile: 0.15, minExcursionDeg: 20, topBandDeg: 8,
@@ -63,7 +63,7 @@ export function detectSquats(samples: readonly Observation[], kind: 'interior' |
       excluded.push({ startMs:previousMs, endMs:s.sourceTimeMs, kind:'tracking-gap',
         reason:`取樣跳了 ${sec(s.sourceTimeMs - previousMs)} 秒（影片在這裡沒有讀到畫面），這段不計算` });
     previousMs = s.sourceTimeMs;
-    if (s.valueDeg === null || !Number.isFinite(s.valueDeg) || s.valueDeg < 0 || s.valueDeg > 180 ||
+    if (s.valueDeg === null || !Number.isFinite(s.valueDeg) || s.valueDeg < (kind === 'flexion' ? -90 : 0) || s.valueDeg > 180 ||
         s.trackingState === 'MANUAL_REVIEW_REQUIRED') {
       split();
       gap ??= { startMs:s.sourceTimeMs, reasons:[] };

@@ -2,18 +2,16 @@ import type { DetectionFrame, VideoJob, VideoReply } from './videoJob';
 import { HEAVY_SHA256 } from './heavyCache';
 import { preparePoseRuntime, workerWasmBase } from './workerRuntime';
 
-export type WorkerMode = 'auto' | 'require' | 'off';
 export class WorkerUnavailable extends Error {
   constructor() { super('此影片無法使用背景解碼。'); }
 }
 
 /** The existing video-element path remains available on small or unsupported devices. */
-export function heavyCapacity(hash = HEAVY_SHA256): 0 | 1 | 2 {
+export function heavyCapacity(hash = HEAVY_SHA256): boolean {
   if (hash !== HEAVY_SHA256 || typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' ||
-      typeof VideoDecoder === 'undefined' || typeof VideoFrame === 'undefined') return 0;
+      typeof VideoDecoder === 'undefined' || typeof VideoFrame === 'undefined') return false;
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
-  if (memory !== undefined && memory < 4) return 0;
-  return navigator.hardwareConcurrency >= 6 && memory !== undefined && memory >= 8 ? 2 : 1;
+  return memory === undefined || memory >= 4;
 }
 
 export interface SequentialResult {
@@ -71,13 +69,13 @@ export function collectDetections(
 }
 
 // Loading the constructor does not create a Worker or start a VIDEO graph.
-export const loadHeavyWorker = () => import('./heavy.worker?worker&inline');
+const loadHeavyWorker = () => import('./heavy.worker?worker&inline');
 
 export async function detectSequentially(
   grid: VideoJob['grid'], model: Uint8Array, signal: AbortSignal, report: (done: number) => void,
 ): Promise<SequentialResult> {
   // The production worker is a same-page blob and inherits the page's network policy.
-  // Only explicit Heavy preparation or analysis loads this chunk.
+  // Only a Heavy analysis loads this chunk.
   signal.throwIfAborted();
   try {
     const [{ default: HeavyWorker }, runtime] = await Promise.all([loadHeavyWorker(), preparePoseRuntime(signal)]);

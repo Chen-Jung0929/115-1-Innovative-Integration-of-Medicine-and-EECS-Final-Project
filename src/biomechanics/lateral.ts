@@ -56,12 +56,19 @@ export function viewRatio(landmarks: readonly Landmark[], width: number, height:
  * How far the shoulder line is turned toward/away from the camera, from MediaPipe world points (0° = facing the
  * camera or its back, 90° = side-on); null without finite world shoulders. World depth is an estimate, not calibrated.
  */
-export function shoulderYawDeg(landmarks: readonly Landmark[]): number | null {
-  const l = landmarks[11]?.world, r = landmarks[12]?.world;
+export const shoulderYawDeg = (landmarks: readonly Landmark[]) => yawDeg(landmarks, 11, 12);
+function yawDeg(landmarks: readonly Landmark[], left: number, right: number): number | null {
+  const l = landmarks[left]?.world, r = landmarks[right]?.world;
   if (!l || !r || ![...l, ...r].every(Number.isFinite)) return null;
   const dx = Math.abs(r[0] - l[0]), dz = Math.abs(r[2] - l[2]);
   if (!(dx + dz > 1e-6)) return null;
   return Math.atan2(dz, dx) * DEG;
+}
+
+/** How far the whole trunk is turned (ADR-186): the mean of the shoulder line and the hip line. Raised arms bring the shoulders forward or back; the hips stay. */
+export function trunkTurnDeg(landmarks: readonly Landmark[]): number | null {
+  const shoulders = shoulderYawDeg(landmarks), hips = yawDeg(landmarks, 23, 24);
+  return shoulders === null || hips === null ? shoulders : (shoulders + hips) / 2;
 }
 
 export function classifyView(landmarks: readonly Landmark[], width: number, height: number): ViewKind | null {
@@ -71,6 +78,20 @@ export function classifyView(landmarks: readonly Landmark[], width: number, heig
   const yaw = shoulderYawDeg(landmarks);
   if (yaw !== null) return yaw < LATERAL_POLICY.frontalMaxYawDeg ? 'frontal' : 'oblique';
   return ratio >= LATERAL_POLICY.frontalMinRatio ? 'frontal' : 'oblique';
+}
+
+/**
+ * View for the squat checks (ADR-166, ADR-186): `classifyView`, but a side view must also have the trunk turned close to
+ * side-on in the world points, else it is oblique. The shoulders alone (65°) sat right on the limit for diagonal clips with
+ * raised arms, so two clips from one camera got two different views. Without world points (older sessions) the ratio alone decides.
+ * The pelvis markers and the signed 2D angles keep `classifyView`: they were evaluated on clips in this band.
+ */
+export const CHECK_VIEW_POLICY = { version: 'squat-check-view-v2', sideSureRatio: 0.1, sideMinTurnDeg: 70 } as const;
+export function classifyCheckView(landmarks: readonly Landmark[], width: number, height: number): ViewKind | null {
+  const view = classifyView(landmarks, width, height);
+  if (view !== 'side' || viewRatio(landmarks, width, height)! <= CHECK_VIEW_POLICY.sideSureRatio) return view;
+  const turn = trunkTurnDeg(landmarks);
+  return turn === null || turn >= CHECK_VIEW_POLICY.sideMinTurnDeg ? 'side' : 'oblique';
 }
 
 /** The side nearer the camera: higher mean visibility over shoulder/hip/knee/ankle/heel/toe. */

@@ -44,13 +44,36 @@ export const CUE_POLICY = {
   trunkTibiaMinKneeFlexionDeg: 90,
   /** Side: hip lower than the knee by more than this (shank lengths) = full squat depth reached (shown as information, not a warning). */
   hipBelowKneeShank: 0,
+  // --- ADR-181: push-up and biceps curl, uploaded clips only. 暫定, PT review pending. Set so that correct-form clips of the
+  // public fitness dataset (26 people) are almost never prompted; only the 35° has a published source, a software rule.
+  /** Push-up, side: hip away from the straight line shoulder–ankle, up or down, degrees. */
+  bodyLineDeg: 20,
+  /** The line is judged only with the trunk at least this far from upright and the knee bent at most this much. */
+  bodyLineMinTrunkDeg: 60,
+  bodyLineMaxKneeDeg: 35,
+  /** Folded further than this the person is stepping up or down, not doing a push-up. */
+  bodyLineMaxDeg: 60,
+  /** The elbow bends at least this much in a push-up; the line is judged between the first and the last of these. */
+  pushUpElbowDeg: 60,
+  /** Biceps curl, side and oblique: the trunk swings more than this within exerciseWindowMs. */
+  curlSwingDeg: 12,
+  /** Biceps curl, side and oblique: the upper arm moves more than this against the trunk within exerciseWindowMs. */
+  curlUpperArmDeg: 35,
+  /** Biceps curl, front: the trunk leans this much further sideways than it usually does in the clip. */
+  curlSideLeanDeg: 8,
+  /** Bent over further than this the weights are being picked up, not curled. */
+  curlMaxTrunkDeg: 45,
+  exerciseWindowMs: 3000,
+  exerciseHoldMs: 500,
+  exerciseSmoothMs: 200,
+  exerciseMaxGapMs: 500,
 } as const;
 
-export type CueId = 'trunk' | 'pelvis' | 'knee-left' | 'knee-right' | 'head' | 'shoulder' | 'shift' | 'knee-forward' | 'trunk-forward' | 'trunk-tibia' | 'side-forward';
-export type BodyPart = 'head' | 'shoulder' | 'trunk' | 'pelvis' | 'knee-left' | 'knee-right' | 'side-knee' | 'side-trunk' | 'side-plumb';
+export type CueId = 'trunk' | 'pelvis' | 'knee-left' | 'knee-right' | 'head' | 'shoulder' | 'shift' | 'knee-forward' | 'trunk-forward' | 'trunk-tibia' | 'side-forward' | 'hips-up' | 'hips-down' | 'curl-swing' | 'curl-arm' | 'curl-lean';
+export type BodyPart = 'head' | 'shoulder' | 'trunk' | 'pelvis' | 'knee-left' | 'knee-right' | 'side-knee' | 'side-trunk' | 'side-plumb' | 'body-line' | 'upper-arm';
 export interface Cue {
   id: CueId;
-  /** Handout page the check relates to. */
+  /** Handout page the check relates to; 0 = not in the handout (ADR-181). */
   page: number;
   /** Set when the rule itself comes from the literature rather than the handout (ADR-098); never shown in the UI. */
   source?: 'literature-soma-2025';
@@ -106,7 +129,7 @@ export function lateralCues(m: LateralMetrics, nearKneeFlexionDeg: number | null
   if (lowSquat(m, nearKneeFlexionDeg, p) && m.trunkLean.valid && m.tibiaLean.valid && m.trunkLean.value - m.tibiaLean.value > p.trunkTibiaMarginDeg)
     cues.push({ id: 'trunk-tibia', page: 12, source: 'literature-soma-2025', text: '上身比小腿更往前倒（上身應與小腿大致平行）', parts: ['side-trunk'] });
   // Shoulder far in front of the ankle baseline = upper body too far forward (merged with the lean for display: mergeSideCues).
-  if (bent && plumb && plumb.shoulder.valid && plumb.shoulder.value > p.sideShoulderForwardShank) cues.push({ id: 'side-forward', page: 12, text: '肩膀比腳踝線前面很多（上身太往前）', parts: ['side-plumb'] });
+  if (bent && plumb && plumb.shoulder.valid && plumb.shoulder.value > p.sideShoulderForwardShank) cues.push({ id: 'side-forward', page: 12, text: '肩膀比基準線前面很多（上身太往前）', parts: ['side-plumb'] });
   if (nearKneeFlexionDeg !== null && nearKneeFlexionDeg >= p.kneeMinFlexionDeg && m.kneeForward.valid && m.kneeForward.value > p.kneeForwardShank)
     cues.push({ id: 'knee-forward', page: 12, text: '膝蓋超過腳尖太多', parts: ['side-knee'] });
   return cues;
@@ -122,10 +145,13 @@ export function mergeSideCues(cues: readonly Cue[]): Cue[] {
   let out = cues.some(c => c.id === 'trunk-forward') ? cues.filter(c => c.id !== 'trunk-tibia') : [...cues];
   const lean = out.find(c => c.id === 'trunk-forward' || c.id === 'trunk-tibia'), fwd = out.find(c => c.id === 'side-forward');
   if (!lean || !fwd) return out;
-  const text = lean.id === 'trunk-forward' ? '上身前傾太多（肩膀也超過腳踝線很多）' : '上身比小腿更往前倒（肩膀也超過腳踝線很多）';
+  const text = lean.id === 'trunk-forward' ? '上身前傾太多（肩膀也比基準線前面很多）' : '上身比小腿更往前倒（肩膀也比基準線前面很多）';
   out = out.filter(c => c !== fwd).map(c => c === lean ? { ...lean, text, parts: ['side-trunk', 'side-plumb'] } : c);
   return out;
 }
+
+/** The trunk lean number turns red together with these prompts, on every page that shows it. */
+export const trunkLeanFlagged = (cues: readonly Pick<Cue, 'id'>[] | undefined): boolean => !!cues?.some(c => c.id === 'trunk-forward' || c.id === 'trunk-tibia');
 
 /** ADR-098: full squat depth (hip lower than the knee) in a side view; information only, never a warning. */
 export function deepEnough(m: LateralMetrics | null, p: typeof CUE_POLICY = CUE_POLICY): boolean {
