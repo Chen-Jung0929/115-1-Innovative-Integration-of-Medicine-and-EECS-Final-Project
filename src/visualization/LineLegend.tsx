@@ -34,7 +34,7 @@ export function LineLegend({ view, checks = true, standing = false, guides = fal
     <p>字的顏色和它說的線相同。{checks ? '骨架變紅的地方和紅底白字：超過門檻；' : alerts && '骨架變紅的地方和左上角的紅色標籤：要注意的地方；'}有框的字：值得留意的觀察或狀態；沒有框的字：線的名稱或正常數值。</p>
     {oblique && standing && <p>斜角只畫線，不判斷姿勢：從斜的方向看，膝蓋和腳尖線本來就會錯開。</p>}
     {side && (checks || standing) && <p>「%」是和小腿長度相比。</p>}
-    {onNames && <p>覺得字太多，可以關掉「顯示全部文字」，{checks ? '只留角度和偏掉的地方' : '只留角度'}。</p>}
+    {onNames && <p>覺得字太多，可以關掉「顯示全部文字」，{checks ? '只留角度和偏掉的地方' : alerts || guides ? '只留角度和提醒' : '只留角度'}。</p>}
   </details>
     {onNames && <label className="switch"><input type="checkbox" role="switch" checked={names} onChange={e => onNames(e.target.checked)} /><span>顯示全部文字</span></label>}
     {onStanding && <label className="switch standing-switch"><input type="checkbox" role="switch" checked={standing} onChange={e => onStanding(e.target.checked)} /><span>藍色參考線</span></label>}

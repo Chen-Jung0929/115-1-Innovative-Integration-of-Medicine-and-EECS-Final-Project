@@ -298,7 +298,9 @@ export function PelvisOverlay({ sample, points, width, height, board, mirrored =
     const forward = facingOnPicture(sample.landmarks, at[0]!.p.x, at[1]!.p.x, width, mirrored);
     const words = !names ? [] : at.map(({ name, p }): Word => {
       const right = points.kind === 'frontal' ? p.x >= mid : name === 'ASIS' ? forward > 0 : forward < 0;
-      return { text: name, at: { x: p.x + (right ? 5 : -5) * unit, y: p.y }, align: right ? 'left' : 'right', level: 'name', point: true, color: EST, part: p };
+      return { text: name, at: { x: p.x + (right ? 5 : -5) * unit, y: p.y }, align: right ? 'left' : 'right', level: 'name', point: true, color: EST, part: p,
+        // From the front the hip numbers go below the level of the hips: these keep a steady place above (ADR-188).
+        ...(points.kind === 'frontal' && { drop: -1, first: true }) };
     });
     board.set('pelvis', { words, marks: at.map(m => m.p), named: true });
     return () => { board.delete('pelvis'); };

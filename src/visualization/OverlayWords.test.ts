@@ -37,6 +37,17 @@ describe('words on the video', () => {
     const [p] = placeWords([{ words: [word('重心', 200, 300, 'name')], marks: [{ x: 215, y: 300 }] }], t => t.length * 12, W, H, U);
     expect(apart(p!, { x: 215 - U, y: 300 - U, w: U * 2, h: U * 2 })).toBe(true);
   });
+  it('a name that would end up by the shoulder line is left out (ADR-188)', () => {
+    const hips: Word = { ...word('髖關節連線', 205, 300, 'name'), part: { x: 200, y: 300 } }, shoulder: Word = { ...word('肩線', 60, 250, 'name', 'right'), ends: [{ x: 70, y: 250 }, { x: 230, y: 250 }], part: { x: 70, y: 250 } };
+    // Level with the hips and below them everything is taken.
+    const at = (...words: Word[]) => placeWords([{ words, marks: [] }], t => t.length * 12, W, H, U, null, undefined, [{ x: 0, y: 280, w: W, h: 200 }]).some(p => p.word === hips);
+    expect(at(hips)).toBe(true); expect(at(hips, shoulder)).toBe(false);
+  });
+  it('a word with a steady place moves by less than half its height, or is left out (ADR-188)', () => {
+    const asis: Word = { ...word('ASIS', 200, 300, 'name'), point: true, first: true, drop: -1, part: { x: 188, y: 300 } }, h = U * 7, home = 300 - h * 1.5;
+    const y = (below: number) => placeWords([{ words: [asis], marks: [] }], t => t.length * 12, W, H, U, null, undefined, [{ x: 0, y: below, w: W, h: 300 }])[0]?.y;
+    expect(y(home + h + 1)).toBeCloseTo(home, 6); expect(home - y(home + h - 2)!).toBeLessThan(h / 2); expect(y(home)).toBeUndefined();
+  });
   it('a crowd of names drops some, never a warning', () => {
     const out = place([...Array.from({ length: 60 }, (_, i) => word(`線${i}`, 200, 300, 'name')), word('左膝往內', 200, 300, 'alert')]);
     expect(out.length).toBeLessThan(61); expect(out.some(p => p.word.text === '左膝往內')).toBe(true);

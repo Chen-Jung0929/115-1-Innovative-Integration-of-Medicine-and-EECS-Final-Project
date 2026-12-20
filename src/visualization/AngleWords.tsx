@@ -60,7 +60,8 @@ export function angleWords(sample: Sample | undefined, angles: AngleTexts, chose
       const out = leg && !side ? hold(`${about}外側`, p && other ? Math.sign(p.x - other.x) || 1 : o ? -1 : 1) : 0;
       // The upper arm is measured from the body's own side, the others from straight.
       if (bends || id === 'elbow' || id === 'arm') mark(about, text, p, id === 'arm' ? to(p, at(above + o)) : to(at(above + o), p), to(p, at(below + o)), 4.8, color, id === 'knee' ? front : -front, same, out);
-      else if (p) words.push({ ...number(about, text, p, unit * 2, out > 0 ? 0 : Math.PI, id === 'hip' ? -out : out, color), apart: same.flatMap(q => q ?? []) });
+      // From the front the hip's number goes a little below the hip, and further down if need be: above it are the names of the ASIS (ADR-188).
+      else if (p) words.push({ ...number(about, text, p, unit * 2, (out > 0 ? 0 : Math.PI) + (id === 'hip' ? out * .45 : 0), out, color), apart: same.flatMap(q => q ?? []) });
     }
   }
   const shoulder = middle(11), hip = middle(23);
