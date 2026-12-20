@@ -6,26 +6,26 @@ import { READY_POLICY } from './live';
 describe('live camera view', () => {
   it('a camera right on the side limit keeps one label through standing and squatting', () => {
     const view = createLiveView(), seen = new Set<string | null>();
-    // Shoulder turn as measured on a side clip placed on the limit (65°): noise of ±2° around it.
-    const yaw = [69, 66, 65.5, 64.6, 66, 64.8, 65.2, 64.5, 66, 64.9, 64.7, 65.4];
+    // Turn as measured on a side clip, moved onto the limit (70°): noise of ±2° around it.
+    const yaw = [74, 71, 70.5, 69.6, 71, 69.8, 70.2, 69.5, 71, 69.9, 69.7, 70.4];
     for (let i = 0; i < 120; i++) { const v = view.update(i * 100, { ratio: 0.21 + (i % 3) * 0.01, yaw: yaw[i % yaw.length]! }); if (v) seen.add(v); }
     expect([...seen]).toEqual(['side']);
     expect(view.bent(0)).toBe('side');
     // Rising again looks more diagonal for a moment.
-    for (let i = 0; i < 8; i++) expect(view.update(15000 + i * 100, { ratio: 0.24, yaw: 62 })).toBe('side');
+    for (let i = 0; i < 8; i++) expect(view.update(15000 + i * 100, { ratio: 0.24, yaw: 67 })).toBe('side');
   });
   it('a stalled picture does not give the limit a second chance', () => {
     const view = createLiveView();
-    for (let t = 0; t <= 2000; t += 100) view.update(t, { ratio: 0.22, yaw: 66 });
+    for (let t = 0; t <= 2000; t += 100) view.update(t, { ratio: 0.22, yaw: 71 });
     expect(view.bent(0)).toBe('side');
     view.pause(); expect(view.bent(0)).toBeNull();
-    for (let t = 5000; t <= 6000; t += 100) view.update(t, { ratio: 0.23, yaw: 63 });
+    for (let t = 5000; t <= 6000; t += 100) view.update(t, { ratio: 0.23, yaw: 68 });
     expect(view.bent(0)).toBe('side');
     view.pause();
-    for (let t = 9000; t <= 9700; t += 100) view.update(t, { ratio: 0.38, yaw: 60 });
+    for (let t = 9000; t <= 9700; t += 100) view.update(t, { ratio: 0.38, yaw: 65 });
     expect(view.bent(0)).toBe('side');
     view.reset();
-    for (let t = 17000; t <= 18000; t += 100) view.update(t, { ratio: 0.23, yaw: 63 });
+    for (let t = 17000; t <= 18000; t += 100) view.update(t, { ratio: 0.23, yaw: 68 });
     expect(view.bent(0)).toBe('oblique');
   });
   it('turning the body changes the label', () => {
@@ -46,16 +46,16 @@ describe('live camera view', () => {
     const left = createLiveView();
     expect(hold(left, 0, 3000, 0.4, 45)).toBe('oblique');
     for (let t = 3100; t <= 5000; t += 100) left.update(t, null);
-    expect(hold(left, 5100, 8000, 0.22, 66.5)).toBe('side');
+    expect(hold(left, 5100, 8000, 0.22, 71.5)).toBe('side');
     const turned = createLiveView(); // Stays in the picture and turns to a side view close to the limit.
     expect(hold(turned, 0, 3000, 0.4, 45)).toBe('oblique');
-    expect(hold(turned, 3100, 7000, 0.22, 66.5)).toBe('side');
+    expect(hold(turned, 3100, 7000, 0.22, 71.5)).toBe('side');
     const front = createLiveView();
     expect(hold(front, 0, 3000, 0.5, 40)).toBe('oblique');
     expect(hold(front, 3100, 7000, 0.6, 16)).toBe('frontal');
   });
   it('measuring after a turn starts with the new direction on the label', () => {
-    const views = { frontal: [0.75, 8], oblique: [0.45, 45], side: [0.15, 80], 'side near the limit': [0.22, 66.5] } as const;
+    const views = { frontal: [0.75, 8], oblique: [0.45, 45], side: [0.15, 80], 'side near the limit': [0.22, 71.5] } as const;
     const turns = [['oblique', 'side'], ['oblique', 'frontal'], ['frontal', 'side'], ['side', 'frontal'], ['oblique', 'side near the limit']] as const;
     for (const [from, to] of turns) for (const turnMs of [300, 600, 1000]) {
       const view = createLiveView(), timer = createStartTimer(), a = views[from], b = views[to];
@@ -99,8 +99,8 @@ describe('live camera view', () => {
   });
   it('time spent bent does not count towards a change', () => {
     const view = createLiveView();
-    hold(view, 0, 1100, 0.22, 67);
-    for (let i = 0; i < 4; i++) { view.bent(1900 + i * 2000); expect(hold(view, 2000 + i * 2000, 2400 + i * 2000, 0.24, 62)).toBe('side'); }
+    hold(view, 0, 1100, 0.22, 72);
+    for (let i = 0; i < 4; i++) { view.bent(1900 + i * 2000); expect(hold(view, 2000 + i * 2000, 2400 + i * 2000, 0.24, 67)).toBe('side'); }
   });
   it('after a stall a clearly different direction shows at once', () => {
     const view = createLiveView();
@@ -115,7 +115,9 @@ describe('live camera view', () => {
     expect(view.update(700, null)).toBe('side'); expect(view.update(1300, null)).toBeNull();
   });
   it('first judgement uses the same limits as an uploaded clip', () => {
-    expect(viewFromNumbers(0.29, 61)).toBe('oblique'); expect(viewFromNumbers(0.29, 66)).toBe('side'); expect(viewFromNumbers(0.19, 50)).toBe('side');
+    expect(viewFromNumbers(0.29, 68)).toBe('oblique'); expect(viewFromNumbers(0.29, 71)).toBe('side'); expect(viewFromNumbers(0.09, 50)).toBe('side');
+    // The side limit looks at the turn of the whole trunk, the frontal limit at the shoulders.
+    expect(viewFromNumbers(0.28, 69, null, 1, 61)).toBe('oblique'); expect(viewFromNumbers(0.6, 10, null, 1, 25)).toBe('frontal');
     expect(viewFromNumbers(0.6, 10)).toBe('frontal'); expect(viewFromNumbers(0.6, 25)).toBe('oblique');
   });
 });

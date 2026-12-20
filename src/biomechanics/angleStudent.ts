@@ -40,11 +40,19 @@ export function parseAngleStudent(raw: unknown): AngleStudentModel {
   return m;
 }
 
+/**
+ * ADR-186: the Heavy file only saw 9 people in one lab, where the shoulders were always seen almost perfectly (visibility
+ * 0.99996 ± 0.00005). On a phone clip 0.997 already counts as 60 standard deviations away, and arms overhead are 7 to 11 away; the
+ * network carries on in a straight line, so the deepest knee bend read 47° and 66° on two squats of about 100°.
+ * Inputs are held at this many standard deviations. Provisional; the Full file learned from more pictures and is not limited.
+ */
+export const ANGLE_INPUT_LIMIT_SD: Readonly<Record<string, number>> = { 'angles-student-v1': 3 };
+
 /** All model angles (degrees) for one frame, or null when the frame lacks z / world / needed landmarks. */
 export function predictAngles(model: AngleStudentModel, landmarks: readonly Landmark[], width: number, height: number): AngleOutputs | null {
   const feat = studentFeatures(model, landmarks, width, height);
   if (!feat) return null;
-  const y = forward(model.mlp, feat.f);
+  const y = forward(model.mlp, feat.f, ANGLE_INPUT_LIMIT_SD[model.id]);
   if (!y.every(Number.isFinite)) return null;
   const out = {} as AngleOutputs;
   ANGLE_OUTPUTS.forEach((n, k) => { out[n] = y[k]!; });

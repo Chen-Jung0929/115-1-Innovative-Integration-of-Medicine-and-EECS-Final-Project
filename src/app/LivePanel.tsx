@@ -48,7 +48,7 @@ import { OFFLINE_CALIBRATION, occludedSide, wholeClipView } from '../motion/fron
 import { defaultChartMetric } from '../motion/primaryAngle';
 import { LIVE_TIP_IDS, ShootingTips } from './shootingTips';
 import { FullPreload, PreparationHelp } from './FullPreload';
-import { classifyView, shoulderYawDeg, viewRatio, type ViewKind } from '../biomechanics/lateral';
+import { classifyView, shoulderYawDeg, trunkTurnDeg, viewRatio, type ViewKind } from '../biomechanics/lateral';
 import { createLiveLines } from '../motion/liveLines';
 import { createLiveView } from '../motion/liveView';
 import { createViewHold, livePill, StatusPill } from '../visualization/StatusPill';
@@ -478,7 +478,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
     // Judged while upright, like an uploaded clip: a deep squat changes the proportions.
     const bent = person && (['left', 'right'] as const).some(s => (flexionProxy(kneeAngle(person, s, c.width, c.height)) ?? 0) > OFFLINE_CALIBRATION.relaxedMaxKneeFlexionDeg);
     const ratio = person && viewRatio(person, c.width, c.height);
-    shownView.current = bent || (shownView.current && person && ratio !== null && lyingDown(person, c.width, c.height)) ? viewHold.current.bent(t) : viewHold.current.update(t, person && ratio !== null ? { ratio, yaw: shoulderYawDeg(person) } : null, !!a);
+    shownView.current = bent || (shownView.current && person && ratio !== null && lyingDown(person, c.width, c.height)) ? viewHold.current.bent(t) : viewHold.current.update(t, person && ratio !== null ? { ratio, yaw: shoulderYawDeg(person), turn: trunkTurnDeg(person) } : null, !!a);
     setCameraView(shownView.current); if (shownView.current) obliqueView.current = shownView.current === 'oblique';
     lastSampleMs.current = t;
     let current = a;

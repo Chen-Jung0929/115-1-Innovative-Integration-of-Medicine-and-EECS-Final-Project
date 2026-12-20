@@ -235,7 +235,7 @@ GitHub Pages 同站提供兩種模型。上傳影片預設與即時鏡頭用 **F
 
 #### 側面檢查（講義 p.12，暫定）
 
-系統會**自動判斷拍攝角度**（肩寬／軀幹長 ≥ 0.55 為正面、≤ 0.2 為側面、0.2–0.3 之間另看兩肩轉向，滿 65° 才算側面，其餘為斜拍，ADR-166）。即時鏡頭看站直時最近 2 秒的中位數，站穩後要明顯超過門檻才改判，量測中還要累積 3 秒站直時間（ADR-172）。也可在「檢查方式」選「一律用正面檢查／一律用側面檢查」手動指定（ADR-098）；指定的方式和畫面看起來不符時，標籤標示「檢查方式不符」。側面時改畫側面的線，正面的基準線、肩線、髖關節連線不畫；斜拍時預設不判斷姿勢，標籤只寫「斜角拍攝」和膝、髖角度的來源；在「檢查設定」開啟「斜角也判斷」時，用較接近的方式檢查，僅供參考（[第 65 輪](docs/updates/iteration-65-overlay-words.md)）。側面只看靠鏡頭那一側的腿。
+系統會**自動判斷拍攝角度**（肩寬／軀幹長 ≥ 0.55 為正面、≤ 0.1 為側面、0.1–0.3 之間另看兩肩和兩髖轉向的平均，滿 70° 才算側面，其餘為斜拍，ADR-186）。即時鏡頭看站直時最近 2 秒的中位數，站穩後要明顯超過門檻才改判，量測中還要累積 3 秒站直時間（ADR-172）。也可在「檢查方式」選「一律用正面檢查／一律用側面檢查」手動指定（ADR-098）；指定的方式和畫面看起來不符時，標籤標示「檢查方式不符」。側面時改畫側面的線，正面的基準線、肩線、髖關節連線不畫；斜拍時預設不判斷姿勢，標籤只寫「斜角拍攝」和膝、髖角度的來源；在「檢查設定」開啟「斜角也判斷」時，用較接近的方式檢查，僅供參考（[第 65 輪](docs/updates/iteration-65-overlay-words.md)）。側面只看靠鏡頭那一側的腿。
 
 | 檢查 | 看什麼 | 線 | 提示 | 暫定門檻 |
 |---|---|---|---|---|
@@ -351,7 +351,7 @@ Mendeley 的 Good/Bad Form 標籤不是角度或身份真值；目前已知實�
 
 - [長期規格](docs/PROJECT_SPEC.md)、[架構](docs/ARCHITECTURE.md)、[資料集](docs/DATASET.md)、[角度與門檻定義](docs/angle-definitions.md)。
 - [隱私倫理](docs/PRIVACY_AND_ETHICS.md)、[決策](docs/DECISIONS.md)、[Agent 規範](AGENTS.md)。
-- [初始化紀錄](docs/updates/iteration-01.md)、[Dataset Demo 紀錄](docs/updates/iteration-01-dataset-demo.md)、[即時鏡頭初版](docs/updates/iteration-14-live-camera.md)、[手機版按鍵不換行](docs/updates/phone-buttons.md)（第 68 輪）、[走路不再被當成換人](docs/updates/walking-tracking.md)（第 69 輪）、[影片上寫出角度](docs/updates/angles-on-picture.md)（第 70 輪）。
+- [初始化紀錄](docs/updates/iteration-01.md)、[Dataset Demo 紀錄](docs/updates/iteration-01-dataset-demo.md)、[即時鏡頭初版](docs/updates/iteration-14-live-camera.md)、[手機版按鍵不換行](docs/updates/phone-buttons.md)（第 68 輪）、[走路不再被當成換人](docs/updates/walking-tracking.md)（第 69 輪）、[影片上寫出角度](docs/updates/angles-on-picture.md)（第 70 輪）、[同角度的影片判成同一個方向](docs/updates/same-direction.md)（第 71 輪）。
 
 ## 開發路線（以功能完成決定版本）
 

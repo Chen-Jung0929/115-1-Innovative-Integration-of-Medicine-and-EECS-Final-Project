@@ -41,20 +41,28 @@ describe('view detection', () => {
     const bad = withYaw(45); bad[12] = { ...bad[12]!, world: [Number.NaN, 0, 0] };
     expect(classifyView(bad, 100, 100)).toBe('frontal');
   });
-  it('ADR-166: for the squat checks, near the side limit the world shoulder turn must also be close to side-on', () => {
-    const near = (halfWidth: number, deg: number | null) => {
+  it('ADR-166, 186: for the squat checks, a side view must also have the trunk turned close to side-on', () => {
+    const near = (halfWidth: number, shoulders: number | null, hips: number | null = shoulders) => {
       const p = humanPose(); p[11] = v(.5 - halfWidth, .2); p[12] = v(.5 + halfWidth, .2); // torso length .3
-      if (deg === null) return p;
-      const r = deg * Math.PI / 180;
-      p[11] = { ...p[11]!, world: [-Math.cos(r), 0, -Math.sin(r)] }; p[12] = { ...p[12]!, world: [Math.cos(r), 0, Math.sin(r)] };
+      const turn = (l: number, r: number, deg: number | null) => {
+        if (deg === null) return;
+        const a = deg * Math.PI / 180;
+        p[l] = { ...p[l]!, world: [-Math.cos(a), 0, -Math.sin(a)] }; p[r] = { ...p[r]!, world: [Math.cos(a), 0, Math.sin(a)] };
+      };
+      turn(11, 12, shoulders); turn(23, 24, hips);
       return p;
     };
-    expect(classifyCheckView(near(.0435, 61), 100, 100)).toBe('oblique'); // ratio .29, the 45° phone clip
-    expect(classifyCheckView(near(.0435, 66), 100, 100)).toBe('side');
-    expect(classifyCheckView(near(.0435, 10), 100, 100)).toBe('oblique'); // never frontal at this width
-    expect(classifyCheckView(near(.0285, 61), 100, 100)).toBe('side'); // ratio .19
-    expect(classifyCheckView(near(.0435, null), 100, 100)).toBe('side'); // no world points: ratio rule as before
-    expect(classifyCheckView(near(.0465, 80), 100, 100)).toBe('oblique'); // ratio .31
+    const check = (...a: Parameters<typeof near>) => classifyCheckView(near(...a), 100, 100);
+    expect(check(.0435, 61)).toBe('oblique'); // ratio .29, the 45° phone clip
+    expect(check(.0435, 72)).toBe('side');
+    // Two clips from one 45° camera, arms raised: shoulders 64° and 68°, either side of the former 65° limit; hips about 52°.
+    expect(check(.042, 64, 52)).toBe('oblique'); expect(check(.042, 68, 53)).toBe('oblique');
+    expect(check(.0285, 61)).toBe('oblique'); // ratio .19
+    expect(check(.0135, 61)).toBe('side'); // ratio .09: side whatever the depth says
+    expect(check(.0435, 10)).toBe('oblique'); // never frontal at this width
+    expect(check(.0435, 72, null)).toBe('side'); // only the shoulders have world points
+    expect(check(.0435, null)).toBe('side'); // no world points: ratio rule as before
+    expect(check(.0465, 80)).toBe('oblique'); // ratio .31
     expect(classifyView(near(.0435, 61), 100, 100)).toBe('side'); // the other users of the view are unchanged
   });
   it('near side = higher visibility', () => {

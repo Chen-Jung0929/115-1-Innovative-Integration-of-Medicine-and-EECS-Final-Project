@@ -16,12 +16,15 @@ export const LIVE_VIEW_POLICY = {
   settledYawDeg: 14, settledRatio: 0.15,
 } as const;
 
+/** `yaw`: turn of the shoulder line, for frontal. `turn`: turn of the whole trunk, for side; the same as `yaw` when left out. */
+export interface ViewNumbers { ratio: number; yaw: number | null; turn?: number | null }
+
 /** Same limits as `classifyCheckView`, on given numbers; `kept` moves each limit away from that view, `times` the margin. */
-export function viewFromNumbers(ratio: number, yaw: number | null, kept: ViewKind | null = null, times = 1): ViewKind {
+export function viewFromNumbers(ratio: number, yaw: number | null, kept: ViewKind | null = null, times = 1, turn: number | null = yaw): ViewKind {
   const p = LIVE_VIEW_POLICY, r = kept === null ? 0 : p.ratioMargin * times, y = kept === null ? 0 : p.yawMarginDeg * times;
   const keepSide = kept === 'side' ? 1 : -1, keepFrontal = kept === 'frontal' ? 1 : -1;
   const narrow = ratio <= LATERAL_POLICY.sideMaxRatio + keepSide * r;
-  const turned = yaw === null || ratio <= CHECK_VIEW_POLICY.sideSureRatio + keepSide * r || yaw >= CHECK_VIEW_POLICY.sideMinYawDeg - keepSide * y;
+  const turned = turn === null || ratio <= CHECK_VIEW_POLICY.sideSureRatio + keepSide * r || turn >= CHECK_VIEW_POLICY.sideMinTurnDeg - keepSide * y;
   if (narrow) return turned ? 'side' : 'oblique';
   if (yaw !== null) return yaw < LATERAL_POLICY.frontalMaxYawDeg + keepFrontal * y ? 'frontal' : 'oblique';
   return ratio >= LATERAL_POLICY.frontalMinRatio - keepFrontal * r ? 'frontal' : 'oblique';
@@ -33,11 +36,11 @@ const spread = (v: number[]) => { const s = order(v); return s.length ? at(s, 0.
 
 export function createLiveView() {
   // `settled` outlives a stalled picture (the camera has usually not moved), but not a person who left.
-  let shown: ViewKind | null = null, settled: ViewKind | null = null, seen: { t: number; ratio: number; yaw: number | null }[] = [], lostSince: number | null = null, other: { view: ViewKind; heldMs: number } | null = null, lastT = -Infinity, inSegment = false;
+  let shown: ViewKind | null = null, settled: ViewKind | null = null, seen: ({ t: number } & ViewNumbers)[] = [], lostSince: number | null = null, other: { view: ViewKind; heldMs: number } | null = null, lastT = -Infinity, inSegment = false;
   const clear = () => { shown = null; other = null; seen = []; lostSince = null; };
   return {
     /** One upright frame; null numbers when nobody usable is in the picture. */
-    update(t: number, numbers: { ratio: number; yaw: number | null } | null, measuring = false): ViewKind | null {
+    update(t: number, numbers: ViewNumbers | null, measuring = false): ViewKind | null {
       if (!numbers) {
         lostSince ??= t;
         if (t - lostSince >= LIVE_VIEW_POLICY.lostMs) { const since = lostSince; clear(); settled = null; lostSince = since; }
@@ -50,15 +53,16 @@ export function createLiveView() {
       if (shown === null && age < LIVE_VIEW_POLICY.firstMs) return null;
       const yaws = seen.flatMap(s => s.yaw === null ? [] : [s.yaw]), ratios = seen.map(s => s.ratio);
       const ratio = at(order(ratios), 0.5), yaw = yaws.length * 2 > seen.length ? at(order(yaws), 0.5) : null;
+      const turns = seen.flatMap(s => { const v = s.turn === undefined ? s.yaw : s.turn; return v === null ? [] : [v]; }), turn = turns.length * 2 > seen.length ? at(order(turns), 0.5) : null;
       const steady = spread(yaws) <= LIVE_VIEW_POLICY.settledYawDeg && spread(ratios) <= LIVE_VIEW_POLICY.settledRatio;
       // Turning on the spot: what was settled no longer holds.
       if (!steady && age >= LIVE_VIEW_POLICY.changeMs) settled = null;
       if (measuring && shown !== null) settled = shown;
-      let now = viewFromNumbers(ratio, yaw, settled);
+      let now = viewFromNumbers(ratio, yaw, settled, 1, turn);
       // A few frames after a stall change it only when they are far past the limit: a body starting to bend shifts the numbers.
-      if (settled !== null && now !== settled && age < LIVE_VIEW_POLICY.changeMs) now = viewFromNumbers(ratio, yaw, settled, 2);
+      if (settled !== null && now !== settled && age < LIVE_VIEW_POLICY.changeMs) now = viewFromNumbers(ratio, yaw, settled, 2, turn);
       // A clear turn changes the label at once; numbers just past a limit must last.
-      if (shown === null || now === shown || (!measuring && viewFromNumbers(ratio, yaw, shown) !== shown)) other = null;
+      if (shown === null || now === shown || (!measuring && viewFromNumbers(ratio, yaw, shown, 1, turn) !== shown)) other = null;
       else if (other?.view !== now) { other = { view: now, heldMs: 0 }; return shown; }
       else if ((other.heldMs += step) < (measuring ? LIVE_VIEW_POLICY.measuringChangeMs : LIVE_VIEW_POLICY.changeMs)) return shown;
       else other = null;
