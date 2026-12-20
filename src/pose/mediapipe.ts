@@ -6,7 +6,7 @@ import { FULL_ASSETS, FULL_FALLBACK, fullUrl, loadFullAsset } from './fullAssets
 import pkg from '../../package.json';
 /**
  * Google Pose Landmarker variants (float16, version 1). Single-video and live default to Full.
- * Heavy runs the two original videos and the optional single-video research pass.
+ * Heavy runs the optional single-video research pass only (ADR-187).
  * Lite is no longer loaded by default; pick its .task as a local file to reproduce sessions made before
  * ADR-100 (its official URL stays in the CSP and in MODEL_URLS for that reason).
  */

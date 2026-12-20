@@ -5,19 +5,18 @@ import type { VideoJob, VideoReply } from './videoJob';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it('admits only Heavy, with a conservative limit for unknown memory or a missing decoder', () => {
+it('admits only Heavy, on a device with enough memory and a decoder', () => {
   for (const name of ['Worker', 'OffscreenCanvas', 'VideoDecoder', 'VideoFrame']) vi.stubGlobal(name, class {});
-  const device = (cores: number, memory?: number) => {
-    vi.stubGlobal('navigator', { hardwareConcurrency:cores, deviceMemory:memory });
+  const device = (memory?: number) => {
+    vi.stubGlobal('navigator', { deviceMemory:memory });
     return heavyCapacity(HEAVY_SHA256);
   };
-  expect(device(8, 8)).toBe(2);
-  expect(heavyCapacity('another-task')).toBe(0);
-  expect(device(4, 8)).toBe(1);
-  expect(device(8)).toBe(1);
-  expect(device(8, 2)).toBe(0);
+  expect(device(8)).toBe(true);
+  expect(heavyCapacity('another-task')).toBe(false);
+  expect(device()).toBe(true);
+  expect(device(2)).toBe(false);
   vi.stubGlobal('VideoDecoder', undefined);
-  expect(device(8, 8)).toBe(0);
+  expect(device(8)).toBe(false);
 });
 const job: VideoJob = {
   grid:{ file:new File(['foo'], 'video.mp4'), width:64, height:64, durationMs:400, count:4, hz:10 },

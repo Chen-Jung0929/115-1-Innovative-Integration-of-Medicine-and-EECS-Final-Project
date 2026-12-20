@@ -56,7 +56,7 @@ function startDownload() {
   return { controller, consumers, done };
 }
 
-/** A Heavy preload and a Full camera start can overlap. Each can cancel
+/** A preparation and a camera start can overlap. Each can cancel
  * independently. Abort the actual transfer only when nobody still needs it. */
 export function preparePoseRuntime(signal: AbortSignal): Promise<PoseRuntime | undefined> {
   if (signal.aborted) return Promise.resolve(undefined);

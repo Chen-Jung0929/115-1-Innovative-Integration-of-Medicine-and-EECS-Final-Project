@@ -8,14 +8,14 @@ import { usePictureAngles } from './pictureAngles';
  * One layer for every word on the video. The line layers only say what they want written and where; placing them
  * together is what keeps a warning, a Beta note and a line name from covering each other.
  */
+/** `inside`: between the thigh and the shin of its own knee, so it reads as that knee's even with another joint close by. */
+export type Spot = Point & { inside?: boolean };
 export interface Word {
   text: string;
   /** What it is about, when the text does not start with that. */
   about?: string;
   /** Places to try for its middle, best first, instead of beside `at`: all on one side of the joint, so it never jumps across. */
-  spots?: readonly Point[];
-  /** On the other side of the joint: only in a paused picture, and only when none of `spots` is free (ADR-187). While it moves the number would jump across. */
-  spare?: readonly Point[];
+  spots?: readonly Spot[];
   /** With `spots`, time of this frame in ms while the picture moves. None: paused, so the best place for this frame, whatever came before. */
   now?: number;
   /** The small arc this number belongs to: drawn only when the number is. */
@@ -112,24 +112,23 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
     // The same word whatever its number; two ASIS are told apart by their order.
     const plain = `${word.about ?? ''}${word.text.replace(/[-−\d]+/g, '#')}|${word.align}`, count = (nth.get(plain) ?? 0) + 1, key = `${plain}|${count}`, last = word.spots && word.now === undefined ? undefined : memory?.get(key);
     nth.set(plain, count);
-    type Spot = { box: Box; cost: number; hit: number; spoilt: boolean; leader: boolean; from: Point; to: Point; spot: { left: number; k: number } };
-    let best: Spot | null = null, stayed: Spot | null = null;
+    type Try = { box: Box; cost: number; hit: number; spoilt: boolean; leader: boolean; from: Point; to: Point; spot: { left: number; k: number } };
+    let best: Try | null = null, stayed: Try | null = null;
     // Beside its part first, then a little further out on the same side, then across it.
     const out = word.align === 'center' ? 0 : word.align === 'right' ? -unit : unit;
     // On a slanted line: on it, or just beside it.
     const sides = word.slope !== undefined && word.align === 'center' ? [here, here - w / 2 - unit * 3, here + w / 2 + unit * 3] : [here, here + out * 8, here + out * 16, ...(word.slope === undefined ? [] : [here + out * 24]), across];
     const run = word.run ?? Infinity, was = word.spots && last ? word.spots[last.left] : undefined;
-    const tries = word.spots ? [...word.spots, ...(word.now === undefined ? word.spare ?? [] : [])].map((p, i) => ({ way: i, k: 0, along: 0, slide: 0, left: p.x - w / 2, top: p.y - h / 2, extra: i * 3 + (was ? Math.hypot(p.x - was.x, p.y - was.y) / unit * 3 : 0) })) : sides.flatMap((left, way) => (word.within === undefined ? [0, -1, 1, -2, 2, -3, 3] : /* Little room to move, so in small steps. */ [0, -0.25, 0.25, -0.5, 0.5, -0.75, 0.75, -1, 1]).map(k => {
+    const tries = word.spots ? word.spots.map((p, i) => ({ way: i, k: 0, along: 0, slide: 0, left: p.x - w / 2, top: p.y - h / 2, inside: p.inside, extra: i * 3 + (was ? Math.hypot(p.x - was.x, p.y - was.y) / unit * 3 : 0) })) : sides.flatMap((left, way) => (word.within === undefined ? [0, -1, 1, -2, 2, -3, 3] : /* Little room to move, so in small steps. */ [0, -0.25, 0.25, -0.5, 0.5, -0.75, 0.75, -1, 1]).map(k => {
       const along = Math.max(-run, Math.min(run, k * step)), top = y - h / 2 + k * step;
-      return { way, k, along, slide: along * (word.slope ?? 0), left, top, extra: Math.max(0, Math.abs(k * step) - run) / step * 120 + Math.abs(Math.max(unit, Math.min(bottom, top)) + h / 2 - y) / step * 22 + (left === across && left !== here ? 30 : Math.abs(left - here) / unit * 1.6) };
+      return { way, k, along, slide: along * (word.slope ?? 0), left, top, inside: undefined, extra: Math.max(0, Math.abs(k * step) - run) / step * 120 + Math.abs(Math.max(unit, Math.min(bottom, top)) + h / 2 - y) / step * 22 + (left === across && left !== here ? 30 : Math.abs(left - here) / unit * 1.6) };
     }));
-    for (const { way, k, along, slide, left, top, extra } of tries) {
-      if (word.spots && way >= word.spots.length && best && (best as Spot).hit === 0) break;
+    for (const { way, k, along, slide, left, top, extra, inside } of tries) {
       // The name of a line down the body stays level with that line, or is left out: from above, its thin line would look like part of the body.
       if (word.level === 'name' && word.slope !== undefined && !word.value && Math.abs(k * step) > run + step * 0.5) continue;
       const bx = Math.max(unit, Math.min(width - w - unit, left + slide)), by = Math.max(unit, Math.min(bottom, top)), box = { x: bx, y: by, w, h };
       const away = (q: Point) => Math.hypot(nearest(box, q).x - q.x, nearest(box, q).y - q.y);
-      if (word.within !== undefined && away(word.spots ? home : { x, y }) > h * word.within || word.apart?.some(q => away(q) < away(home))) continue;
+      if (word.within !== undefined && away(word.spots ? home : { x, y }) > h * word.within || (!inside && word.apart?.some(q => away(q) < away(home)))) continue;
       const hit = (placed.reduce((s, p) => s + shared(box, p), 0) + taken.reduce((s, p) => s + shared(box, p), 0) + (covered ? shared(box, covered) : 0)) / (w * h);
       const onBone = !!word.clear?.some(([a, b]) => touches(a, b, { x: bx + unit * .3, y: by + h * .12, w: w - unit * .6, h: h * .76 }));
       // Covering someone else's ring makes the word look like its name; covering a joint hides the skeleton (ADR-177), so the name of a line is then left out.
@@ -144,15 +143,16 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
       const passed = leader ? marks.filter(m => m.named && Math.hypot(m.x - part.x, m.y - part.y) > unit * 4 && runsThrough(from, to, { x: m.x - unit * 2, y: m.y - unit * 2, w: unit * 4, h: unit * 4 })).length : 0;
       const cost = (crossed ? 500 : 0) + (onBone ? 800 : 0) + passed * 60 + (leader ? 12 + reach / unit * (word.point ? 4 : 2) : 0) + extra + (hit > 0 ? 1000 + hit * 1000 : 0) + onMarks + Math.abs(bx - left - slide) / unit * 2;
       const blocked = hit + (crossed || onBone || ((passed > 0 || onMarks >= 130) && !word.point && (!word.value || word.within !== undefined || !!word.spots)) ? 1 : 0);
-      const it: Spot = { box, cost, hit: blocked, spoilt: blocked > 0 || passed > 0 || onMarks >= 130, leader, from, to, spot: { left: way, k } };
+      const it: Try = { box, cost, hit: blocked, spoilt: blocked > 0 || passed > 0 || onMarks >= 130, leader, from, to, spot: { left: way, k } };
       if (last && last.left === way && last.k === k) stayed = it;
-      if (!best || cost < best.cost) best = it;
+      // A free place for an angle, however far down its list, before a better one that is taken: that one would only be left out.
+      if (!best || (word.spots && (blocked > 0) !== (best.hit > 0) ? blocked === 0 : cost < best.cost)) best = it;
     }
     // Not when last frame's spot now covers a joint or another word, or would leave the word out, while another spot is free.
-    if (stayed && best && (!(stayed as Spot).spoilt || (best as Spot).spoilt) && (stayed as Spot).cost < (best as Spot).cost + STAY) best = stayed;
-    const free = best !== null && (best as Spot).hit === 0;
+    if (stayed && best && (!(stayed as Try).spoilt || (best as Try).spoilt) && ((stayed as Try).hit === 0 || (best as Try).hit > 0) && (stayed as Try).cost < (best as Try).cost + STAY) best = stayed;
+    const free = best !== null && (best as Try).hit === 0;
     if (free && last?.until !== undefined && word.now! < last.until && last.until - word.now! <= BACK_MS) continue;
-    if (free) memory?.set(key, (best as Spot).spot);
+    if (free) memory?.set(key, (best as Try).spot);
     else if (word.spots && word.now !== undefined) memory?.set(key, { left: last?.left ?? 0, k: 0, until: word.now + BACK_MS });
     if (!best || (best.hit > 0 && word.level === 'name')) continue;
     const b = best.box, far = Math.hypot(Math.max(b.x - x, 0, x - b.x - w), Math.max(b.y - y, 0, y - b.y - h));

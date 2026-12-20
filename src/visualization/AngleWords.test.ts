@@ -85,20 +85,29 @@ describe('the skeleton stays in sight', () => {
   });
 });
 
-describe('no room on the outer side of the joint (ADR-187)', () => {
-  const p = facing(), words = angleWords(makeSample({ landmarks: p }), legs, new Set<AngleId>(['knee']), W, H, 'oblique');
-  // A wall of other words right of the left knee, as the second leg and the vertical lines do in a deep squat from an angle.
-  const taken = [{ x: p[25]!.x * W + 4, y: 0, w: W, h: H }];
-  const left = (list: Word[]) => placeWords([{ words: list, marks: [] }], t => t.length * 8, W, H, 4, null, undefined, taken).find(q => q.word.about === '左膝');
-  it('a paused picture writes the number on the other side instead of leaving it out', () => {
-    const q = left(words);
-    expect(q).toBeDefined();
-    expect(q!.x + q!.w).toBeLessThanOrEqual(p[25]!.x * W + 4);
+describe('little room beside a bent knee (ADR-187)', () => {
+  /** A deep squat from an angle: the other leg reaches in front of this one, its hip close to this knee. */
+  const deep = facing();
+  for (const [i, x, y] of [[23, .61, .77], [24, .5, .755], [25, .42, .77], [26, .27, .75], [27, .57, .93], [28, .39, .88], [29, .58, .95], [30, .4, .9], [31, .5, .96], [32, .33, .91]] as const) deep[i] = v(x, y);
+  const at = (i: number) => ({ x: deep[i]!.x * W, y: deep[i]!.y * H });
+  const place = (unit: number, width: number, extra: readonly { x: number; y: number }[] = []) => placeWords([{ words: angleWords(makeSample({ landmarks: deep }), legs, new Set<AngleId>(['knee', 'hip']), W, H, 'oblique', unit), marks: [...[23, 24, 25, 26, 27, 28].map(at), ...extra] }], t => t.length * width, W, H, unit).find(w => w.word.about === '左膝');
+  it('is written at the usual and at a large text size, on its own leg', () => {
+    for (const [unit, width] of [[4, 8], [5, 10], [6, 12], [7, 15]] as const) {
+      const q = place(unit, width);
+      expect(q, `${unit}`).toBeDefined();
+      // Right of its own shin or at least of its knee, never over or past the other leg.
+      expect(q!.x, `${unit}`).toBeGreaterThan(at(28).x);
+      expect(q!.y, `${unit}`).toBeLessThan(at(27).y);
+    }
   });
-  it('while it moves the number never crosses its joint', () => { expect(left(words.map(w => ({ ...w, now: 0 })))).toBeUndefined(); });
-  it('with room on the outer side it stays there', () => {
-    const q = placeWords([{ words, marks: [] }], t => t.length * 8, W, H, 4).find(w => w.word.about === '左膝')!;
-    expect(q.x).toBeGreaterThan(p[25]!.x * W);
+  it('a free place wins over a better one that is taken', () => {
+    // Marks on the places beside the knee, none in the bend further down.
+    const q = place(4, 8, [{ x: at(25).x + 30, y: at(25).y + 8 }]);
+    expect(q).toBeDefined();
+  });
+  it('a nearly straight leg keeps to the places beside the knee', () => {
+    const q = angleWords(makeSample({ landmarks: facing() }), legs, new Set<AngleId>(['knee']), W, H, 'oblique').find(w => w.about === '左膝')!;
+    expect(q.spots!.some(s => s.inside)).toBe(false);
   });
 });
 

@@ -505,7 +505,7 @@ export function App() {
       {!info && <p className="muted small">單人、固定鏡頭、全身入鏡。</p>}
       {workspace?.restore}
       <details className="fold"><summary>辨識模型設定</summary>
-        <p>上傳影片的標準、快速模式與即時鏡頭使用 <a href={LIVE_MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Full</a>。研究重跑可選 <a href={MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Heavy</a>。選了本機 .task 時，影片與鏡頭都用這個檔案。辨識套件版本 {MODEL_VERSION}。</p>
+        <p>上傳影片的標準、快速模式、即時鏡頭與前後測比較使用 <a href={LIVE_MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Full</a>。研究重跑可選 <a href={MODEL_URL} target="_blank" rel="noreferrer">Pose Landmarker Heavy</a>。選了本機 .task 時，上傳影片與鏡頭都用這個檔案。辨識套件版本 {MODEL_VERSION}。</p>
         <label>本機 .task 模型<input type="file" accept=".task" disabled={busy} onChange={e => { setModel(e.target.files?.[0] ?? null); e.target.value = ''; if(storedSession)setStale(true); }} /></label>
         {model && <p>{model.name} <button className="secondary" disabled={busy} onClick={() => { setModel(null); if(storedSession)setStale(true); }}>恢復預設模型</button></p>}
         <p>研究 JSON 會記錄實際模型來源、套件版本與 SHA-256。</p>
