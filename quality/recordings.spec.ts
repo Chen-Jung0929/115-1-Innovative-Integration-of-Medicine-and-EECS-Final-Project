@@ -89,7 +89,7 @@ test('@smoke camera hands off two original recordings, with no duplicate or auto
     await assign.click();
     await expect(guide).toHaveCount(1);
     await expect(source(role)).not.toHaveValue('');
-    await expect(page.getByText(/原片用 Heavy 重算/)).toBeVisible();
+    await expect(page.getByText(/原片會重新分析/)).toBeVisible();
     ids.push(await source(role).inputValue());
     const clip = preview(role);
     await expect.poll(() => clip.evaluate((v: HTMLVideoElement) => v.videoWidth)).toBeGreaterThan(0);

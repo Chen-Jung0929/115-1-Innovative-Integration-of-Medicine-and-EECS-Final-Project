@@ -31,7 +31,7 @@
 
 ## 桌機深蹲前後測
 
-**錄影前可先準備模型。** 在「前後測比較」按「預載 Heavy」，接著按「錄製前測」。也能略過預載，直接從即時鏡頭開始。請留在同一分頁，讓前測、後測和比較共用已下載的辨識程式。首次仍需連網。詳見[預載操作](docs/updates/iteration-52-heavy-preload.md)與[連續錄影驗證](docs/updates/iteration-53-shared-recording-runtime.md)。
+**錄影前可先準備模型。** 在「前後測比較」按「準備量測」，接著按「錄製前測」。也能略過預載，直接從即時鏡頭開始。請留在同一分頁，讓前測、後測和比較共用已下載的辨識程式。首次仍需連網。詳見[三頁用同一套模型](docs/updates/one-model.md)與[連續錄影驗證](docs/updates/iteration-53-shared-recording-runtime.md)。
 
 1. 在「即時鏡頭」確認「錄下整段影片」已開啟。按「開啟鏡頭」，單人全身入鏡，站穩約 1.5 秒。前後測從同一個方向拍。看到「量測中」後再站約 1 秒，做深蹲，站回後再留約 1 秒才按「停止」。
 2. 在「整段錄影」按「設為前測」。抵達比較頁後按「錄製後測」，回到鏡頭頁再按「開啟鏡頭」。拍完第二次，按「停止」和「設為後測」。
@@ -41,11 +41,11 @@
 
 錄影預覽停頓時先核對原片。若無法對齊，請看中斷秒數與排除原因。按「重錄前測」或「重錄後測」，錄好後再按「取代前測」或「取代後測」。只進入鏡頭頁不會換掉原片。
 
-支援的桌機會在背景按原片時間分析 Heavy，資源足夠時同步處理兩支。只換一支時可沿用另一支的完整量測，按「重新分析」會重算兩支。錄影和結果只留在當前分頁，瀏覽器可另存通過核對的官方 Heavy 模型。詳見[第 49 輪](docs/updates/iteration-49-heavy-recording-continuity.md)。
+前後測一支接一支分析，和上傳影片頁用同一套模型與讀取方式（ADR-187）。單片「研究重跑」用 Heavy，支援的桌機會在背景按原片時間分析。只換一支時可沿用另一支的完整量測，按「重新分析」會重算兩支。錄影和結果只留在當前分頁，瀏覽器可另存通過核對的官方 Heavy 模型。詳見[第 49 輪](docs/updates/iteration-49-heavy-recording-continuity.md)。
 
 也可以從「前後測比較」的空欄開始錄影，或從「本頁錄影」選已完成的原片。兩欄支援混用本機檔案與本頁錄影。請在同一分頁內完成，重新整理或關閉前先下載需要保留的檔案。詳細操作與測試紀錄見[第 47 輪](docs/updates/iteration-47-therapist-recording-flow.md)。
 
-**讀值請先看來源。** 即時預設用 Full：側面的膝、髖彎曲是畫面 2D，站直約 0°；正面和斜前方是團隊模型的「和站直比」，以開始前站好的姿勢為 0°；模型沒載入時改用 3D 估計，站直時可能多十幾度。前後測比較用 Heavy 重新分析原片：兩支都是側面用畫面 2D，其他情況兩支都用團隊模型的「和站直比」，模型量不到時改用 3D 估計。兩次取樣與有效狀態可能不同。若要核對即時量測紀錄，請用「已有量測或研究 JSON」。
+**讀值請先看來源。** 即時預設用 Full：側面的膝、髖彎曲是畫面 2D，站直約 0°；正面和斜前方是團隊模型的「和站直比」，以開始前站好的姿勢為 0°；模型沒載入時改用 3D 估計，站直時可能多十幾度。前後測比較也用 Full 重新分析原片：兩支都是側面用畫面 2D，其他情況兩支都用團隊模型的「和站直比」，模型量不到時改用 3D 估計。兩次取樣與有效狀態可能不同。若要核對即時量測紀錄，請用「已有量測或研究 JSON」。
 
 ### 既有量測與影片比較（Aim 3）
 
@@ -150,13 +150,13 @@ npm ci --cache /workspace/.cache/npm
 正式建置使用 `npm run build`，`npm run preview` 可在本機檢查建置結果。
 ## 首次使用姿態辨識
 
-治療前可在「上傳影片」或「即時鏡頭」按一次「準備量測」。看到「Full 與團隊模型已就緒」就可切換到需要的工作模式。預載不會要求鏡頭權限、讀取影片或啟動推論。臨時需要量測時，也可直接開鏡或開始分析。若顯示「僅本分頁」，請保留這個分頁。若下載中斷，可按「重試預載」。
+治療前可在任何一頁按一次「準備量測」。看到「Full 與團隊模型已就緒」就可切換到需要的工作模式。預載不會要求鏡頭權限、讀取影片或啟動推論。臨時需要量測時，也可直接開鏡或開始分析。若顯示「僅本分頁」，請保留這個分頁。若下載中斷，可按「重試預載」。
 
-正式站會在同一個瀏覽器設定檔保留通過大小與 SHA-256 核對的內建 Full、團隊點位與角度模型，以及骨盆估計用的中繼資料和權重。重整或重開後會重新核對需要的檔案。網站與辨識程式仍可能需要網路。快取不含自選模型、影片、人體點位或量測紀錄。Heavy 僅在按「預載 Heavy」、開始影片前後測或執行單片「研究重跑」時載入。詳見[第 59 輪驗證](docs/updates/iteration-59-full-preparation.md)。
+正式站會在同一個瀏覽器設定檔保留通過大小與 SHA-256 核對的內建 Full、團隊點位與角度模型，以及骨盆估計用的中繼資料和權重。重整或重開後會重新核對需要的檔案。網站與辨識程式仍可能需要網路。快取不含自選模型、影片、人體點位或量測紀錄。Heavy 僅在執行單片「研究重跑」時載入。詳見[第 59 輪驗證](docs/updates/iteration-59-full-preparation.md)。
 
 第一次按「開啟鏡頭」時，先看已收到的模型容量。網路較慢時，只要仍在接收資料就會繼續。等「啟動辨識」完成後才會要求鏡頭權限。準備期間可按「取消準備」，稍後再開啟。詳細測試見[第 48 輪](docs/updates/iteration-48-model-download.md)。
 
-GitHub Pages 同站提供兩種模型。上傳影片預設與即時鏡頭用 **Full**（約 9 MB），前後測與單片「研究重跑」用 **Heavy**（約 31 MB）。選片和切換模式不會觸發下載。支援背景解碼的桌機按預載或分析後會同時準備內建 Heavy 和 WASM。首次需連網，後續可沿用通過驗證的 Heavy。影片與結果留在本機。詳見[模型設定](docs/MODEL_SETUP.md)與[第 50 輪測速](docs/updates/iteration-50-heavy-parallel-start.md)。
+GitHub Pages 同站提供兩種模型。上傳影片預設、即時鏡頭與前後測都用 **Full**（約 9 MB），只有單片「研究重跑」用 **Heavy**（約 31 MB）。選片和切換模式不會觸發下載。支援背景解碼的桌機按「研究重跑」分析後會同時準備內建 Heavy 和 WASM。首次需連網，後續可沿用通過驗證的 Heavy。影片與結果留在本機。詳見[模型設定](docs/MODEL_SETUP.md)與[第 50 輪測速](docs/updates/iteration-50-heavy-parallel-start.md)。
 
 若看到「模型載入失敗，請確認網路後重試」，恢復網路後按重試即可。需使用指定模型的研究者，可在「上傳影片 → 辨識模型設定」選取本機 .task。兩種輸入共用此選擇；研究 JSON 保存實際來源、套件版本與 SHA-256。詳見[模型與資源說明](docs/MODEL_SETUP.md)及[本次驗證紀錄](docs/updates/iteration-19.md)。
 
@@ -351,7 +351,7 @@ Mendeley 的 Good/Bad Form 標籤不是角度或身份真值；目前已知實�
 
 - [長期規格](docs/PROJECT_SPEC.md)、[架構](docs/ARCHITECTURE.md)、[資料集](docs/DATASET.md)、[角度與門檻定義](docs/angle-definitions.md)。
 - [隱私倫理](docs/PRIVACY_AND_ETHICS.md)、[決策](docs/DECISIONS.md)、[Agent 規範](AGENTS.md)。
-- [初始化紀錄](docs/updates/iteration-01.md)、[Dataset Demo 紀錄](docs/updates/iteration-01-dataset-demo.md)、[即時鏡頭初版](docs/updates/iteration-14-live-camera.md)、[手機版按鍵不換行](docs/updates/phone-buttons.md)（第 68 輪）、[走路不再被當成換人](docs/updates/walking-tracking.md)（第 69 輪）、[影片上寫出角度](docs/updates/angles-on-picture.md)（第 70 輪）、[同角度的影片判成同一個方向](docs/updates/same-direction.md)（第 71 輪）。
+- [初始化紀錄](docs/updates/iteration-01.md)、[Dataset Demo 紀錄](docs/updates/iteration-01-dataset-demo.md)、[即時鏡頭初版](docs/updates/iteration-14-live-camera.md)、[手機版按鍵不換行](docs/updates/phone-buttons.md)（第 68 輪）、[走路不再被當成換人](docs/updates/walking-tracking.md)（第 69 輪）、[影片上寫出角度](docs/updates/angles-on-picture.md)（第 70 輪）、[同角度的影片判成同一個方向](docs/updates/same-direction.md)（第 71 輪）、[三頁用同一套模型](docs/updates/one-model.md)（第 72 輪）。
 
 ## 開發路線（以功能完成決定版本）
 

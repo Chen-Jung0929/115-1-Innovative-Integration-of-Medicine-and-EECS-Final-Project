@@ -85,6 +85,23 @@ describe('the skeleton stays in sight', () => {
   });
 });
 
+describe('no room on the outer side of the joint (ADR-187)', () => {
+  const p = facing(), words = angleWords(makeSample({ landmarks: p }), legs, new Set<AngleId>(['knee']), W, H, 'oblique');
+  // A wall of other words right of the left knee, as the second leg and the vertical lines do in a deep squat from an angle.
+  const taken = [{ x: p[25]!.x * W + 4, y: 0, w: W, h: H }];
+  const left = (list: Word[]) => placeWords([{ words: list, marks: [] }], t => t.length * 8, W, H, 4, null, undefined, taken).find(q => q.word.about === '左膝');
+  it('a paused picture writes the number on the other side instead of leaving it out', () => {
+    const q = left(words);
+    expect(q).toBeDefined();
+    expect(q!.x + q!.w).toBeLessThanOrEqual(p[25]!.x * W + 4);
+  });
+  it('while it moves the number never crosses its joint', () => { expect(left(words.map(w => ({ ...w, now: 0 })))).toBeUndefined(); });
+  it('with room on the outer side it stays there', () => {
+    const q = placeWords([{ words, marks: [] }], t => t.length * 8, W, H, 4).find(w => w.word.about === '左膝')!;
+    expect(q.x).toBeGreaterThan(p[25]!.x * W);
+  });
+});
+
 describe('together with the names of the lines', () => {
   const word = (text: string, y: number, level: Word['level'] = 'name'): Word => ({ text, at: { x: 100, y }, align: 'left', level });
   const placed = (lines: Word[], angles: Word[]) => placeWords([{ words: lines, marks: [] }, { words: angles, marks: [], hides: ['上身前傾'] }], t => t.length * 12, W, H, 4).map(p => p.word.text);

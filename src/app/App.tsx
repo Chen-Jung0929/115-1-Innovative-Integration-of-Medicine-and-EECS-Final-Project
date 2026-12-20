@@ -12,7 +12,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { SAMPLING_HZ, samplingHzFrom, type Sample, type Session } from '../domain/analysis';
 import { MODEL_URL, LIVE_MODEL_URL, MODEL_VERSION, MODEL_LOAD_ERROR } from '../pose/mediapipe';
 import { heavyCapacity } from '../pose/sequential';
-import { joinHeavyPreload } from '../pose/heavyPreload';
 import { preparePoseRuntime } from '../pose/workerRuntime';
 import { checkFile, loadVideo, seekFrame, observePresentedFrame, VIDEO_ACCEPT, DECODE_HELP, SEEK_POSITION_TOLERANCE_SECONDS } from '../input/video';
 import { analyze } from '../motion/analyze';
@@ -234,7 +233,6 @@ export function App() {
     try {
       const heavyFile = modelVariant === 'heavy' && !workspace ? sourceFile.current : null;
       if (modelVariant === 'heavy' && !model) {
-        await joinHeavyPreload(controller.signal, phase => setProgress({ done:0, total:0, phase }));
         if (heavyFile && selection.correctionSource === 'controlled-single-default' && heavyCapacity()) {
           void preparePoseRuntime(controller.signal);
         }
@@ -649,7 +647,7 @@ export function App() {
         <h3>深蹲姿勢與角度</h3>
         <p>請先站穩約 1 秒。畫面上白色是身體，藍色是參考線，紫色是估計位置，紅色是要注意的地方。正面的藍色基準線是站姿中線，側面的通過近側腳踝。淡色虛線代表基準已移動，請重新站穩。開啟「斜角也判斷」時，斜角的姿勢提示僅供參考。</p>
         <p>側面以畫面 2D 為主。其他方向優先用團隊模型估計，顯示和站直比彎了多少，和即時鏡頭、前後測比較用同一種算法。無法建立站姿基準時改用 3D 估計，站直時不一定是 0°。上身前傾、小腿前傾在側面和斜角顯示，斜角的上身前傾用 3D 估計。骨盆前傾變化在斜角僅供參考。</p>
-        <p>團隊依 Full 或 Heavy 選用對應的角度模型。模型以實驗室 9 人的深蹲資料驗證，日常手機拍攝仍待確認。不同來源的角度不宜直接相減。提示依據 2D，門檻仍待治療師確認。</p>
+        <p>團隊依 Full 或 Heavy 選用對應的角度模型：Full 用 19 人的資料訓練，Heavy 只有 9 人。資料都是固定鏡頭拍的，日常手機拍攝仍待確認。不同來源的角度不宜直接相減。提示依據 2D，門檻仍待治療師確認。</p>
       </>}
       <h3>3D 骨架與匯出</h3>
       <p>拖曳可旋轉骨架。藍色為個案左側、橘色為右側，半透明側受遮擋。深度為模型估計，腳部對齊格線。骨骼外形取自 OpenSim，僅用於顯示。已知拍攝俯角時可輸入 0–30°，鏡頭朝下為正。</p>

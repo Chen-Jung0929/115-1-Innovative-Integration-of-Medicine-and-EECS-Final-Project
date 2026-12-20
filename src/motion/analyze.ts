@@ -6,7 +6,7 @@ import { measureKnees, trackingPolicySnapshot } from './measure';
 import { loadVideo, seekFrame, releaseVideo } from '../input/video';
 import { GRID_POLICY } from '../input/sampleGrid';
 import type { FrameRead } from '../domain/video';
-import { detectSequentially, heavyCapacity, WorkerUnavailable, type WorkerMode, type SequentialResult } from '../pose/sequential';
+import { detectSequentially, heavyCapacity, WorkerUnavailable, type SequentialResult } from '../pose/sequential';
 import { createSinglePoseEngine, preparePoseRuntime } from '../pose/workerRuntime';
 import { createPoseEngine, modelBytes, MODEL_VERSION, type ModelVariant } from '../pose/mediapipe';
 import { sampleTimes } from './series';
@@ -20,7 +20,6 @@ import pkg from '../../package.json';
 
 export interface AnalysisOptions {
   sourceFile?: File;
-  workerMode?: WorkerMode;
   pipeline?: PipelineConfig;
   asset?: Awaited<ReturnType<typeof modelBytes>>;
   sourceSha256?: string;
@@ -82,7 +81,7 @@ export async function analyze(url: string, filename: string, model: File | null,
     let sequential: SequentialResult | undefined;
     const heavyVideo = options.sourceFile && !options.comparisonId && pipeline.id === 'full-frame-single' &&
       selection.correctionSource === 'controlled-single-default' && heavyCapacity(asset.hash);
-    if (options.workerMode !== 'off' && options.sourceFile && heavyVideo) {
+    if (options.sourceFile && heavyVideo) {
       progress(0, times.length, '分析中');
       try {
         sequential = await detectSequentially({
@@ -93,12 +92,11 @@ export async function analyze(url: string, filename: string, model: File | null,
         timingMs.inference = sequential.inference;
       } catch (error) {
         signal.throwIfAborted();
-        if (!(error instanceof WorkerUnavailable) || options.workerMode === 'require') throw error;
+        if (!(error instanceof WorkerUnavailable)) throw error;
         progress(0, 0, '改用瀏覽器逐格解碼…');
       }
     }
     if (!sequential) {
-      if (options.workerMode === 'require') throw new WorkerUnavailable();
       // A Full replay of a recording can reuse files prepared by the live camera.
       if (runtime) { await runtime; signal.throwIfAborted(); }
       engine = heavyVideo || standardVideo ? await createSinglePoseEngine(asset.bytes) : await createPoseEngine(asset.bytes,pipeline.numPoses);

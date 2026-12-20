@@ -93,7 +93,7 @@ test('one click prepares the public Full set, persists across reload and never s
     await expect(page.locator('meta[name="build-revision"]')).toHaveAttribute('content', revision, { timeout:3000 });
   }).toPass({ timeout:process.env.DEPLOYED_URL ? 120_000 : 10_000, intervals:[1000, 3000, 8000] });
   await button('前後測比較').click();
-  await expect(button('預載 Heavy')).toBeEnabled();
+  await expect(button('準備量測')).toBeEnabled();
   await button('上傳影片').click();
   await page.getByLabel('影片檔：').setInputFiles(video);
   const profile = page.getByLabel('分析模式', { exact:true });

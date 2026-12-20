@@ -8,11 +8,9 @@ import { loadVideo, seekFrame, VIDEO_ACCEPT } from '../input/video';
 import { analyze } from '../motion/analyze';
 import { sha256File } from '../motion/compare';
 import { modelBytes } from '../pose/mediapipe';
-import { cancelHeavyPreload, joinHeavyPreload, preloadStatus, startHeavyPreload, subscribePreload } from '../pose/heavyPreload';
-import { heavyCapacity, WorkerUnavailable, type WorkerMode } from '../pose/sequential';
-import { preparePoseRuntime } from '../pose/workerRuntime';
 import { replayTimeMs } from '../motion/series';
 import { reusableSession, runPair, type PairCache } from './runPair';
+import { FullPreload } from '../app/FullPreload';
 import { AnalysisProgress } from '../app/AnalysisProgress';
 import type { LiveKeep } from '../app/LivePanel';
 import { durationLabel } from '../app/analysisTiming';
@@ -46,6 +44,8 @@ import { adaptSession, joints, metricKey } from './session';
 
 const label = { before: '前測', after: '後測' };
 type Pair<T> = Record<Role, T>;
+/** ADR-187: the same pose model, angle weights and frame reading as the upload page, so one clip gives one set of numbers. */
+const COMPARE_MODEL_VARIANT = 'full';
 /** `rejected`: measured but not trusted; only the label uses it, to say why. */
 interface ViewedFrame { sample?: Sample | undefined; drawn?: Sample | undefined; rejected?: Sample | undefined }
 const sideLabel = { left: '左膝', right: '右膝' };
@@ -57,22 +57,6 @@ const message = (e: unknown) => e instanceof Error ? e.message : '影片無法�
 function closestObservation(report: Report[Role], phase: number) {
   return report.samples.reduce((best, s) =>
     Math.abs(s.alignedTime - phase) < Math.abs(best.alignedTime - phase) ? s : best);
-}
-
-function HeavyPreload() {
-  const state = useSyncExternalStore(subscribePreload, preloadStatus);
-  const loading = typeof state === 'object';
-  // Keep rapid byte updates separate from screen reader status announcements.
-  return <div className="compare-actions heavy-preload" data-loading={loading}>
-    <span className="muted small" role="status">{state === 'ready' ? 'Heavy 已載入' :
-      state === 'failed' ? 'Heavy 預載失敗' : loading ? '正在預載 Heavy' : ''}</span>
-    {loading && <span className="muted small" title={state.detail}>{state.amount || '準備中'}</span>}
-    {state !== 'ready' && <button type="button" className="secondary small"
-      title={loading ? '停止下載' : '先下載模型，錄影或選片時可繼續載入'}
-      onClick={loading ? cancelHeavyPreload : startHeavyPreload}>
-      {loading ? '取消預載' : state === 'failed' ? '重試預載' : '預載 Heavy'}
-    </button>}
-  </div>;
 }
 
 export function VideoPairCompare({ renderResults, visible, liveKeep, sources, onRecord }: {
@@ -117,7 +101,6 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   useEffect(() => () => {
     running.current?.abort();
     seeking.current?.abort();
-    cancelHeavyPreload();
   }, []);
 
   useEffect(() => {
@@ -174,12 +157,10 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
       const showDownload = (detail: string) => {
         if (!signal.aborted) setProgress({ detail, done: 0, total: 0 });
       };
-      await joinHeavyPreload(signal, showDownload);
-      if (heavyCapacity()) void preparePoseRuntime(signal);
       // A small same-origin file. Without it the pair falls back to the 3D estimate, as on the upload page.
-      const weights = loadAngleStudent('heavy').catch(() => null);
+      const weights = loadAngleStudent(COMPARE_MODEL_VARIANT).catch(() => null);
       // Both analyses use exactly the same downloaded/local built-in model bytes.
-      const asset = await modelBytes(null, signal, true, 'heavy', showDownload);
+      const asset = await modelBytes(null, signal, true, COMPARE_MODEL_VARIANT, showDownload);
       signal.throwIfAborted();
       const hz = samplingHzFrom(location.search);
       const hashes = { before:beforeHash, after:afterHash };
@@ -188,28 +169,19 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
         const saved = reusableSession(cache.current[role], picked[role].file, hashes[role], asset.hash, hz);
         if (saved) reuse[role] = saved;
       }
-      const capacity = heavyCapacity(asset.hash);
-      const parallel = capacity === 2 && roles.every(role => dimensions[role]!.width * dimensions[role]!.height <= 1920 * 1080);
-      const planned = Math.ceil(videos.before.duration * hz) + Math.ceil(videos.after.duration * hz);
-      const doneByRole = { before: 0, after: 0 };
-      const run = async (role: Role, mode: WorkerMode) => {
+      const run = async (role: Role) => {
         const { width, height } = dimensions[role]!;
         try {
           return await analyze(picked[role].url, picked[role].file.name, null, true, fullFrameSelection(width,height), signal,
             (done,total,detail)=> {
-              if (signal.aborted) return;
-              if (mode !== 'auto') {
-                if (total) doneByRole[role] = done;
-                setProgress({ detail:'正在分析前測與後測',done:doneByRole.before+doneByRole.after,total:planned });
-              } else setProgress({ detail:label[role]+'：'+detail,done,total });
+              if (!signal.aborted) setProgress({ detail:label[role]+'：'+detail,done,total });
             },
-            {asset,sourceSha256:hashes[role],samplingHz:hz,sourceFile:picked[role].file,workerMode:mode});
+            {asset,modelVariant:COMPARE_MODEL_VARIANT,sourceSha256:hashes[role],samplingHz:hz});
         } catch (e) {
-          if (e instanceof WorkerUnavailable) throw e;
           throw new Error(label[role] + '：' + message(e));
         }
       };
-      const {before:a, after:b} = await runPair(run, parallel, signal, reuse);
+      const {before:a, after:b} = await runPair(run, signal, reuse);
       signal.throwIfAborted();
       const fitting = await Promise.race([weights, new Promise<null>(done => setTimeout(done, 5000, null))]);
       signal.throwIfAborted();
@@ -225,7 +197,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   const inputs = useMemo(() => {
     if (!sessions) return null;
     const selection = (session: Session) => {
-      const data = { ...adaptSession(session), angleModel: angleModelVariant(session.metadata.model) === 'heavy' ? angleModel : null };
+      const data = { ...adaptSession(session), angleModel: angleModelVariant(session.metadata.model) === COMPARE_MODEL_VARIANT ? angleModel : null };
       return { data, interval:extent(data), origin:'本機影片分析' };
     };
     return { before: selection(sessions.before), after: selection(sessions.after) };
@@ -503,10 +475,10 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
     <section className="pair-workflow" aria-labelledby="pair-title">
       <div className="card-head pair-heading">
         <h2 id="pair-title" tabIndex={-1}>比較兩次深蹲</h2>
-        {!sessions && !progress && <HeavyPreload/>}
+        {!sessions && !progress && <FullPreload/>}
       </div>
       <p className="muted small">同一人，用同一個位置、方向和站姿拍，腳尖盡量朝前，下蹲前與站回後各留約 1 秒。
-        {(clips.before?.recordingId || clips.after?.recordingId) && '原片用 Heavy 重算，有效取樣可能與即時量測不同。'}
+        {(clips.before?.recordingId || clips.after?.recordingId) && '原片會重新分析，有效取樣可能與即時量測不同。'}
       </p>
       {processing && <p role="status" className="small">正在儲存最新錄影…</p>}
       {!processing && recordings.length > availableRecordings.length &&

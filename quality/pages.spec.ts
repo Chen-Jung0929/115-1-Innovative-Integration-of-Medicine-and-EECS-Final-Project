@@ -658,70 +658,47 @@ test('@smoke single Heavy starts the runtime alongside the pending model and can
   } finally { release?.(); }
 });
 
-for (const pair of [true, false]) test(`@smoke opt-in Heavy preload survives switching to camera and joins ${pair ? 'comparison' : 'single analysis'}`, async ({ page }) => {
-  let requests = 0, officialRequests = 0, release!: () => void;
+test('@smoke preparing on the comparison page joins the comparison, survives switching to camera and never loads Heavy', async ({ page }) => {
+  let requests = 0, heavy = 0, release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
-  await page.route(projectHeavy, async route => {
-    const attempt = ++requests;
-    if (attempt === 2) return route.fulfill({status:403});
-    await pending;
-    if (attempt === 1) return route.abort();
-    return route.fulfill({status:404});
-  });
-  await page.route(official, route => { officialRequests++; return route.fulfill({body:'synthetic-model'}); });
+  await mockUnstagedFull(page);
+  await page.route(projectFull, async route => { requests++; await pending; await route.fallback(); });
+  await page.route(/pose_landmarker_heavy|angles-student-v1/, route => { heavy++; return route.abort(); });
   const button = (name: string) => page.getByRole('button', {name, exact:true});
   try {
     await page.goto('./');
     await mockInference(page);
     await button('前後測比較').click();
-    await expect(button('預載 Heavy')).toBeVisible();
+    await expect(button('準備量測')).toBeVisible();
     expect(requests).toBe(0);
-    await button('預載 Heavy').click();
+    await button('準備量測').click();
     await expect.poll(() => requests).toBe(1);
-    await button('取消預載').click();
-    await button('預載 Heavy').click();
-    await expect(page.getByText('Heavy 預載失敗', {exact:true})).toBeVisible();
-    expect(officialRequests).toBe(0);
-    await button('重試預載').click();
-    await expect.poll(() => requests).toBe(3);
     await button('錄製前測').click();
     await expect(button('開啟鏡頭')).toBeEnabled();
     await button('前後測比較').click();
     await expect(button('取消預載')).toBeEnabled();
-    if (pair) {
-      await page.getByLabel('前測影片',{exact:true}).setInputFiles(video);
-      await page.getByLabel('後測影片',{exact:true}).setInputFiles(resolve('quality/fixtures/compare-blue.mp4'));
-      await button('分析並比較').click();
-    } else {
-      await button('上傳影片').click();
-      await page.getByLabel('影片檔：').setInputFiles(video);
-      await page.getByLabel('分析模式', {exact:true}).selectOption('heavy');
-      await button('開始分析').click();
-    }
-    await expect(page.getByRole('region',{name:'分析時間'})).toContainText('正在預載 Heavy');
+    await page.getByLabel('前測影片',{exact:true}).setInputFiles(video);
+    await page.getByLabel('後測影片',{exact:true}).setInputFiles(resolve('quality/fixtures/compare-blue.mp4'));
+    await button('分析並比較').click();
+    await expect(page.getByRole('region',{name:'分析時間'})).toBeVisible();
     await expect(button('取消預載')).toHaveCount(0);
     release();
-    if (pair) {
-      await expect(button('重新分析')).toBeVisible({timeout:30_000});
-      await expect(button('匯出比較 JSON')).toHaveCount(0); // Constant poses cannot form a squat.
-      await expect(button('重錄後測')).toHaveCount(0);
-      const previews = page.locator('.pair-stage video');
-      const sources = await previews.evaluateAll(nodes => nodes.map(node => node.getAttribute('src')));
-      await button('重錄前測').click();
-      await expect(page.getByRole('heading', {name:/即時鏡頭.*錄製前測/})).toBeVisible();
-      await expect(button('開啟鏡頭')).toBeEnabled();
-      await button('前後測比較').click();
-      await expect(button('重錄前測')).toBeVisible();
-      expect(await previews.evaluateAll(nodes => nodes.map(node => node.getAttribute('src')))).toEqual(sources);
-      await expect(button('匯出比較 JSON')).toHaveCount(0);
-      await button('清除前測影片').click();
-    } else {
-      await expect(page.getByText('分析完成；', {exact:false})).toBeVisible({timeout:25_000});
-      await button('前後測比較').click();
-    }
-    await expect(page.getByText('Heavy 已載入', {exact:true})).toBeVisible();
-    expect(requests).toBe(3);
-    expect(officialRequests).toBe(1);
+    await expect(button('重新分析')).toBeVisible({timeout:30_000});
+    await expect(button('匯出比較 JSON')).toHaveCount(0); // Constant poses cannot form a squat.
+    await expect(button('重錄後測')).toHaveCount(0);
+    const previews = page.locator('.pair-stage video');
+    const sources = await previews.evaluateAll(nodes => nodes.map(node => node.getAttribute('src')));
+    await button('重錄前測').click();
+    await expect(page.getByRole('heading', {name:/即時鏡頭.*錄製前測/})).toBeVisible();
+    await expect(button('開啟鏡頭')).toBeEnabled();
+    await button('前後測比較').click();
+    await expect(button('重錄前測')).toBeVisible();
+    expect(await previews.evaluateAll(nodes => nodes.map(node => node.getAttribute('src')))).toEqual(sources);
+    await expect(button('匯出比較 JSON')).toHaveCount(0);
+    await button('清除前測影片').click();
+    await expect(page.locator('.full-ready')).toBeVisible();
+    expect(requests).toBe(1);
+    expect(heavy).toBe(0);
   } finally { release(); }
 });
 
@@ -739,17 +716,14 @@ test('@smoke Heavy with cache unavailable downloads once per page and works agai
   for (const run of [1, 2]) {
     if (run === 2) await page.reload();
     await mockInference(page);
-    await button('前後測比較').click();
-    await expect(button('預載 Heavy')).toBeEnabled();
     expect(requests).toBe(run - 1);
-    await button('預載 Heavy').click();
-    await expect(page.getByText('Heavy 已載入', {exact:true})).toBeVisible();
-    await button('上傳影片').click();
-    await page.getByLabel('影片檔：').setInputFiles(video);
-    await page.getByLabel('分析模式', {exact:true}).selectOption('heavy');
-    await button('開始分析').click();
-    await expect(page.getByText('分析完成；', {exact:false})).toBeVisible({timeout:25_000});
-    expect(requests).toBe(run);
+    for (let again = 0; again < 2; again++) {
+      await page.getByLabel('影片檔：').setInputFiles(video);
+      await page.getByLabel('分析模式', {exact:true}).selectOption('heavy');
+      await button('開始分析').click();
+      await expect(page.getByText('分析完成；', {exact:false})).toBeVisible({timeout:25_000});
+      expect(requests).toBe(run);
+    }
   }
 });
 
@@ -836,8 +810,8 @@ for (const portrait of [false,true]) test(`@smoke two local ${portrait?'portrait
   await page.setViewportSize({ width:1440,height:950 });
   let releaseModel: () => void = () => {};
   const waitForClock = new Promise<void>(resolve => { releaseModel = resolve; });
-  await page.route(projectHeavy, route => route.fulfill({ status:404 }));
-  await page.route(official, async route => { await waitForClock; await route.fulfill({ body:'synthetic-model' }); });
+  await mockUnstagedFull(page);
+  await page.route(projectFull, async route => { await waitForClock; await route.fallback(); });
   await page.goto('./');
   const url = await page.locator('link[rel=modulepreload][href*="/pose-runtime-"]').evaluate(node => (node as HTMLLinkElement).href);
   await page.evaluate(async ({ url, pose, portrait }) => {

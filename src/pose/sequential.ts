@@ -2,7 +2,6 @@ import type { DetectionFrame, VideoJob, VideoReply } from './videoJob';
 import { HEAVY_SHA256 } from './heavyCache';
 import { preparePoseRuntime, workerWasmBase } from './workerRuntime';
 
-export type WorkerMode = 'auto' | 'require' | 'off';
 export class WorkerUnavailable extends Error {
   constructor() { super('此影片無法使用背景解碼。'); }
 }
@@ -71,7 +70,7 @@ export function collectDetections(
 }
 
 // Loading the constructor does not create a Worker or start a VIDEO graph.
-export const loadHeavyWorker = () => import('./heavy.worker?worker&inline');
+const loadHeavyWorker = () => import('./heavy.worker?worker&inline');
 
 export async function detectSequentially(
   grid: VideoJob['grid'], model: Uint8Array, signal: AbortSignal, report: (done: number) => void,

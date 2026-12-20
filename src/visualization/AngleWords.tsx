@@ -36,7 +36,7 @@ export function angleWords(sample: Sample | undefined, angles: AngleTexts, chose
     if (!p || !from || !body) return;
     const r = unit * size, t = turn(from, body), has = Math.abs(t) * 180 / Math.PI >= LEAST_ARC_DEG, start = Math.atan2(body.y, body.x);
     const arc = has ? { arc: { at: p, from, to: body, r, color } } : {};
-    if (out) { words.push({ ...number(about, text, p, r * .8, out > 0 ? 0 : Math.PI, about.endsWith('髖') ? -out : out, color), ...arc, ...(about.endsWith('髖') && { within: 1.2 }), apart: apart.filter(q => q !== null) }); return; }
+    if (out) { const beside = (o: number) => number(about, text, p, r * .8, o > 0 ? 0 : Math.PI, about.endsWith('髖') ? -o : o, color); words.push({ ...beside(out), spare: beside(-out).spots!, ...arc, ...(about.endsWith('髖') && { within: 1.2 }), apart: apart.filter(q => q !== null) }); return; }
     // Turning from the body towards the dashed line; nearly straight, towards the usual side.
     const sign = hold(about, has ? -Math.sign(t) : Math.sign(Math.cos(start + 1) - Math.cos(start - 1)) === open ? 1 : -1), half = Math.max(Math.abs(t) / 2, .95);
     words.push({ ...number(about, text, p, r, start + sign * half, sign, color), ...arc, apart: apart.filter(q => q !== null) });
@@ -96,7 +96,7 @@ export function AngleWords({ sample, angles: given, shown, width, height, board,
     // The trunk number is written here only, and not at all when it is not chosen.
     if (keep) for (const w of words) w.now = now;
     board.set('angles', { marks: [], hides: ['上身前傾'],
-      words: !mirrored ? words : words.map(w => ({ ...w, at: flip(w.at), part: flip(w.part!), ...(w.spots && { spots: w.spots.map(flip) }), ...(w.apart && { apart: w.apart.map(flip) }), ...(w.clear && { clear: w.clear.map(([a, b]) => [flip(a), flip(b)] as const) }),
+      words: !mirrored ? words : words.map(w => ({ ...w, at: flip(w.at), part: flip(w.part!), ...(w.spots && { spots: w.spots.map(flip) }), ...(w.spare && { spare: w.spare.map(flip) }), ...(w.apart && { apart: w.apart.map(flip) }), ...(w.clear && { clear: w.clear.map(([a, b]) => [flip(a), flip(b)] as const) }),
         ...(w.arc && { arc: { ...w.arc, at: flip(w.arc.at), from: { x: -w.arc.from.x, y: w.arc.from.y }, to: { x: -w.arc.to.x, y: w.arc.to.y } } }),
         align: w.align === 'center' ? 'center' : w.align === 'left' ? 'right' : 'left' })) });
     return () => { board.delete('angles'); };

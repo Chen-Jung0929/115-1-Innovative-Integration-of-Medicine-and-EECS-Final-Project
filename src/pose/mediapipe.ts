@@ -35,9 +35,6 @@ export const MODEL_LOAD_ERROR = '模型載入失敗，請確認網路後重試';
 type ModelAsset = { bytes: Uint8Array; hash: string; id: string };
 /** One cached model per variant; a user-chosen local .task file overrides every variant. */
 const cachedModels = new Map<ModelVariant, { file: File | null; asset: ModelAsset }>();
-export function hasBuiltInHeavy() {
-  return cachedModels.get('heavy')?.file === null;
-}
 let fileset: ReturnType<typeof FilesetResolver.forVisionTasks> | undefined;
 
 export interface PoseEngine { detect(frame: HTMLCanvasElement | HTMLVideoElement | VideoFrame, timeMs: number): Landmark[][]; close(): void }

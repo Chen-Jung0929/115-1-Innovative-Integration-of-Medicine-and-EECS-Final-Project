@@ -14,6 +14,8 @@ export interface Word {
   about?: string;
   /** Places to try for its middle, best first, instead of beside `at`: all on one side of the joint, so it never jumps across. */
   spots?: readonly Point[];
+  /** On the other side of the joint: only in a paused picture, and only when none of `spots` is free (ADR-187). While it moves the number would jump across. */
+  spare?: readonly Point[];
   /** With `spots`, time of this frame in ms while the picture moves. None: paused, so the best place for this frame, whatever came before. */
   now?: number;
   /** The small arc this number belongs to: drawn only when the number is. */
@@ -117,11 +119,12 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
     // On a slanted line: on it, or just beside it.
     const sides = word.slope !== undefined && word.align === 'center' ? [here, here - w / 2 - unit * 3, here + w / 2 + unit * 3] : [here, here + out * 8, here + out * 16, ...(word.slope === undefined ? [] : [here + out * 24]), across];
     const run = word.run ?? Infinity, was = word.spots && last ? word.spots[last.left] : undefined;
-    const tries = word.spots ? word.spots.map((p, i) => ({ way: i, k: 0, along: 0, slide: 0, left: p.x - w / 2, top: p.y - h / 2, extra: i * 3 + (was ? Math.hypot(p.x - was.x, p.y - was.y) / unit * 3 : 0) })) : sides.flatMap((left, way) => (word.within === undefined ? [0, -1, 1, -2, 2, -3, 3] : /* Little room to move, so in small steps. */ [0, -0.25, 0.25, -0.5, 0.5, -0.75, 0.75, -1, 1]).map(k => {
+    const tries = word.spots ? [...word.spots, ...(word.now === undefined ? word.spare ?? [] : [])].map((p, i) => ({ way: i, k: 0, along: 0, slide: 0, left: p.x - w / 2, top: p.y - h / 2, extra: i * 3 + (was ? Math.hypot(p.x - was.x, p.y - was.y) / unit * 3 : 0) })) : sides.flatMap((left, way) => (word.within === undefined ? [0, -1, 1, -2, 2, -3, 3] : /* Little room to move, so in small steps. */ [0, -0.25, 0.25, -0.5, 0.5, -0.75, 0.75, -1, 1]).map(k => {
       const along = Math.max(-run, Math.min(run, k * step)), top = y - h / 2 + k * step;
       return { way, k, along, slide: along * (word.slope ?? 0), left, top, extra: Math.max(0, Math.abs(k * step) - run) / step * 120 + Math.abs(Math.max(unit, Math.min(bottom, top)) + h / 2 - y) / step * 22 + (left === across && left !== here ? 30 : Math.abs(left - here) / unit * 1.6) };
     }));
     for (const { way, k, along, slide, left, top, extra } of tries) {
+      if (word.spots && way >= word.spots.length && best && (best as Spot).hit === 0) break;
       // The name of a line down the body stays level with that line, or is left out: from above, its thin line would look like part of the body.
       if (word.level === 'name' && word.slope !== undefined && !word.value && Math.abs(k * step) > run + step * 0.5) continue;
       const bx = Math.max(unit, Math.min(width - w - unit, left + slide)), by = Math.max(unit, Math.min(bottom, top)), box = { x: bx, y: by, w, h };
