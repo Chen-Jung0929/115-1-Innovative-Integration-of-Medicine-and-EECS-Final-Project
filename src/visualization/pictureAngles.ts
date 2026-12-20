@@ -21,6 +21,11 @@ export function setPictureAngle(id: AngleId, on: boolean) {
 }
 export const usePictureAngles = () => useSyncExternalStore(subscribe, () => chosen, () => chosen);
 
+/** Names of the lines on the picture: on from the start (ADR-188), one switch for all pages, kept until the page is reloaded. */
+let lineNames = true;
+export function setLineNames(on: boolean) { lineNames = on; listeners.forEach(f => f()); }
+export const useLineNames = () => useSyncExternalStore(subscribe, () => lineNames, () => lineNames);
+
 /** What there is to choose for this camera direction; `more`: the readings of a recognised exercise. */
 export const anglesFor = (view: 'side' | 'frontal' | 'oblique' | null | undefined, { pelvis = false, lying = false, more = [] }: { pelvis?: boolean; lying?: boolean; more?: readonly AngleId[] } = {}): AngleId[] => {
   const has = new Set<AngleId>(['knee', 'hip', ...more]);

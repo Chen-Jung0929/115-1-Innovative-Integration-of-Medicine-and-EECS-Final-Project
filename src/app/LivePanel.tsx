@@ -21,7 +21,7 @@ import { downloadFile, toCsv } from '../export/csv';
 import { Overlay } from '../visualization/Overlay';
 import { AngleWords, liveAngleTexts } from '../visualization/AngleWords';
 import { AnglePicker } from '../visualization/AnglePicker';
-import { anglesFor, usePictureAngles } from '../visualization/pictureAngles';
+import { setLineNames, useLineNames, anglesFor, usePictureAngles } from '../visualization/pictureAngles';
 import { BodyReferenceOverlay, lyingDown, referenceView } from '../visualization/BodyReferenceOverlay';
 import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { GuideOverlay, liveGuideFrame, useHeldGuides } from '../visualization/GuideOverlay';
@@ -180,7 +180,7 @@ export function LivePanel({ keep, model, side, onSide, disabled, onFullAnalysis,
   const [moreGuides, setMoreGuides] = useState(store.preferences.moreGuides);
   /** The blue reference lines have their own switch under the picture: off when they are too much. */
   const [blueLines, setBlueLines] = useState(store.preferences.blueLines);
-  const [lineNames, setLineNames] = useState(false);
+  const lineNames = useLineNames();
   const [wordBoard] = useState<WordBoard>(() => new Map());
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);

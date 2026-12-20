@@ -57,8 +57,8 @@ export type WordBoard = Map<string, BoardEntry>;
 
 interface Box { x: number; y: number; w: number; h: number }
 export interface PlacedWord extends Box { word: Word; /** Moved away from its part: join them with a thin line. */ leader: boolean; /** Where that line runs, box to part. */ from?: Point; to?: Point }
-/** A name that must stay level with its slanted line has few places, so it chooses before names that can go anywhere. */
-const turn = (w: Word) => w.point ? 0 : w.value ? 1 : w.slope !== undefined || w.level !== 'name' ? 2 : 3;
+/** The numbers of single joints (they have others to keep `apart` from) first: names are there to explain, so a name gives way (ADR-188). The trunk's number can go anywhere along the trunk. A name that must stay level with its slanted line has few places, so it chooses before names that can go anywhere. */
+const turn = (w: Word) => w.spots && w.apart?.length ? -1 : w.point ? 0 : w.value ? 1 : w.slope !== undefined || w.level !== 'name' ? 2 : 3;
 const nameOf = (w: Word) => w.about ?? w.text.split(' ')[0]!;
 const RANK = { hint: 0, alert: 0, note: 1, name: 2 } as const;
 /** Size of a hint next to the other words, kept narrow enough for one line on a phone. */

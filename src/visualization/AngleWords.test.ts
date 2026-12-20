@@ -100,6 +100,13 @@ describe('little room beside a bent knee (ADR-187)', () => {
       expect(q!.y, `${unit}`).toBeLessThan(at(27).y);
     }
   });
+  it('the name of a nearby mark gives way to the number, whatever comes first', () => {
+    const words = angleWords(makeSample({ landmarks: facing() }), legs, new Set<AngleId>(['hip']), W, H, 'oblique');
+    const alone = placeWords([{ words, marks: [] }], t => t.length * 8, W, H, 4).find(q => q.word.about === '左髖')!;
+    const name: Word = { text: 'ASIS', at: { x: alone.x, y: alone.y + alone.h / 2 }, align: 'left', level: 'name', point: true };
+    const both = placeWords([{ words: [name], marks: [] }, { words, marks: [] }], t => t.length * 8, W, H, 4);
+    expect(both.find(q => q.word.about === '左髖')).toMatchObject({ x: alone.x, y: alone.y });
+  });
   it('a free place wins over a better one that is taken', () => {
     // Marks on the places beside the knee, none in the bend further down.
     const q = place(4, 8, [{ x: at(25).x + 30, y: at(25).y + 8 }]);

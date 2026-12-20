@@ -18,7 +18,7 @@ import { PairReviewWindow } from './PairReviewWindow';
 import { obliqueLines } from '../motion/liveLines';
 import { AngleWords } from '../visualization/AngleWords';
 import { AnglePicker } from '../visualization/AnglePicker';
-import { anglesFor } from '../visualization/pictureAngles';
+import { setLineNames, useLineNames, anglesFor } from '../visualization/pictureAngles';
 import { BodyReferenceOverlay } from '../visualization/BodyReferenceOverlay';
 import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
@@ -87,7 +87,7 @@ export function VideoPairCompare({ renderResults, visible, liveKeep, sources, on
   const speedRef = useRef<ReviewSpeed>(0.5);
   const [speed, setSpeed] = useState<ReviewSpeed>(0.5);
   const [showLines, setShowLines] = useState(true);
-  const [lineNames, setLineNames] = useState(false);
+  const lineNames = useLineNames();
   const [wordBoards] = useState<Pair<WordBoard>>(() => ({ before: new Map(), after: new Map() }));
   const [playing, setPlaying] = useState(false);
   const [seekError, setSeekError] = useState('');

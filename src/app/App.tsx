@@ -46,7 +46,7 @@ import { cardAlt, cardValue, signedDeg, SOURCE_SUFFIX, ViewSourceNote, sourceNot
 import { flexion3D } from '../biomechanics/lift3d';
 import { AngleWords, type AngleTexts } from '../visualization/AngleWords';
 import { AnglePicker } from '../visualization/AnglePicker';
-import { anglesFor, type AngleId } from '../visualization/pictureAngles';
+import { setLineNames, useLineNames, anglesFor, type AngleId } from '../visualization/pictureAngles';
 import { trunkLeanFrom, trunkLeanShown, trunkNumberHot, uploadShownAngles } from '../motion/shownAngles';
 import { OverlayWords, type WordBoard } from '../visualization/OverlayWords';
 import { FrontalOverlay, linesDrawn } from '../visualization/FrontalOverlay';
@@ -139,7 +139,7 @@ export function App() {
   const [frontalView,setFrontalView]=useState(true);
   /** Extra therapist reference lines (尚未驗證): hand–foot, trunk vs shank, knee in/out, centre of mass. */
   const [moreGuides,setMoreGuides]=useState(true);
-  const [lineNames,setLineNames]=useState(false);
+  const lineNames=useLineNames();
   const [wordBoard]=useState<WordBoard>(()=>new Map());
   const squatChecks = activity === 'squat';
   /** Per sample, not per playback position. Opened from 單片分析, a recording keeps the model the camera page read it with (ADR-171). */
