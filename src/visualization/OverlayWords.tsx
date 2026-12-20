@@ -29,7 +29,7 @@ export interface Word {
   slides?: boolean;
   /** Names one small mark (ASIS, PSIS, C7): chooses before the names of lines, which can be named anywhere along them. */
   point?: boolean;
-  /** Has a steady place of its own, out of the way of the numbers: chooses before everything else of its level, and moves in small steps only. */
+  /** Has a steady place of its own, out of the way of the numbers: chooses before everything else of its level, and moves only a little, upwards. */
   first?: boolean;
   /** Carries a measured value of one joint: placed next, before plain line names. */
   value?: boolean;
@@ -100,11 +100,23 @@ const BACK_MS = 500;
  * Most important first; each word takes the free spot closest to where it wants to be (ADR-165: only a few steps away,
  * so a word stays next to its line). A name with no free spot nearby is left out; a moved word gets a leader line.
  */
-export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string) => number, width: number, height: number, unit: number, /** The status label on the picture. */ covered: Box | null = null, /** Same map every frame keeps the words still; leave out to place one picture on its own. */ memory?: WordMemory, /** Already written on the same picture by someone else. */ taken: readonly Box[] = []): PlacedWord[] {
+export function placeWords(...args: Parameters<typeof place>): PlacedWord[] {
+  const [entries, measure, width, height, unit, covered, memory, taken] = args, given = [...entries], before = memory && new Map(memory);
+  const placed = place(given, measure, width, height, unit, covered, memory, taken), numbers = (ps: readonly PlacedWord[]) => ps.filter(p => p.word.spots).length;
+  if (numbers(placed) === given.reduce((n, e) => n + e.words.filter(w => w.spots).length, 0)) return placed;
+  // An angle found no room: try again with every angle before the names, and keep that when it saves one (ADR-188).
+  const again = before && new Map(before), other = place(given, measure, width, height, unit, covered, again, taken, true);
+  if (numbers(other) <= numbers(placed)) return placed;
+  if (memory && again) { memory.clear(); for (const [k, v] of again) memory.set(k, v); }
+  return other;
+}
+
+function place(entries: Iterable<BoardEntry>, measure: (text: string) => number, width: number, height: number, unit: number, /** The status label on the picture. */ covered: Box | null = null, /** Same map every frame keeps the words still; leave out to place one picture on its own. */ memory?: WordMemory, /** Already written on the same picture by someone else. */ taken: readonly Box[] = [], /** Every angle chooses before the names. */ numbersFirst = false): PlacedWord[] {
   const given = [...entries], warned = new Set(given.flatMap(e => e.words).filter(w => w.level === 'alert').map(w => nameOf(w)));
-  const all = given.map(e => ({ ...e, words: e.words.filter(w => w.level !== 'name' || !(e.hides ? warned.has(nameOf(w)) : given.some(o => o.hides?.includes(nameOf(w))))) })), marks = all.flatMap(e => [...e.marks.map(m => ({ ...m, named: !!e.named })), ...e.words.flatMap(w => (w.ends ?? []).map(m => ({ ...m, named: true })))]), lines = all.flatMap(e => e.words.flatMap(w => w.ends?.length === 2 ? [{ word: w, a: w.ends[0]!, b: w.ends[1]! }] : [])), step = unit * 7.8, r = unit * 3.4, placed: PlacedWord[] = [], nth = new Map<string, number>();
+  const order = (w: Word) => numbersFirst && w.spots ? -3 : turn(w);
+  const all = given.map(e => ({ ...e, words: e.words.filter(w => w.level !== 'name' || !(e.hides ? warned.has(nameOf(w)) : given.some(o => o.hides?.includes(nameOf(w))))) })), marks = all.flatMap(e => [...e.marks.map(m => ({ ...m, named: !!e.named })), ...e.words.flatMap(w => (w.ends ?? []).map(m => ({ ...m, named: true })))]), lines = all.flatMap(e => e.words.flatMap(w => w.ends?.length === 2 ? [{ word: w, a: w.ends[0]!, b: w.ends[1]! }] : [])), bones = all.flatMap(e => e.words.flatMap(w => w.spots && w.clear || [])), step = unit * 7.8, r = unit * 3.4, placed: PlacedWord[] = [], nth = new Map<string, number>();
   // The video's own control bar covers the bottom while it is shown.
-  for (const word of all.flatMap(e => e.words).sort((a, b) => RANK[a.level] - RANK[b.level] || turn(a) - turn(b))) {
+  for (const word of all.flatMap(e => e.words).sort((a, b) => RANK[a.level] - RANK[b.level] || order(a) - order(b))) {
     const scale = word.level === 'hint' ? hintScale(unit, width) : 1, h = unit * 7 * scale, bottom = height * 0.91 - h;
     // A name has no plate, so it needs less room around the letters.
     const w = (measure(word.text) + unit * (word.level === 'name' ? 1.5 : 3)) * scale, x = word.at.x;
@@ -124,7 +136,7 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
     // On a slanted line: on it, or just beside it.
     const sides = word.slope !== undefined && word.align === 'center' ? [here, here - w / 2 - unit * 3, here + w / 2 + unit * 3] : [here, here + out * 8, here + out * 16, ...(word.slope === undefined ? [] : [here + out * 24]), across];
     const run = word.run ?? Infinity, was = word.spots && last ? word.spots[last.left] : undefined;
-    const tries = word.spots ? word.spots.map((p, i) => ({ way: i, k: 0, along: 0, slide: 0, left: p.x - w / 2, top: p.y - h / 2, inside: p.inside, extra: i * 3 + (was ? Math.hypot(p.x - was.x, p.y - was.y) / unit * 3 : 0) })) : sides.flatMap((left, way) => (word.first ? [0, 0.2, -0.2, 0.4, -0.4] : word.within === undefined ? [0, -1, 1, -2, 2, -3, 3] : /* Little room to move, so in small steps. */ [0, -0.25, 0.25, -0.5, 0.5, -0.75, 0.75, -1, 1]).map(k => {
+    const tries = word.spots ? word.spots.map((p, i) => ({ way: i, k: 0, along: 0, slide: 0, left: p.x - w / 2, top: p.y - h / 2, inside: p.inside, extra: i * 3 + (was ? Math.hypot(p.x - was.x, p.y - was.y) / unit * 3 : 0) })) : sides.flatMap((left, way) => (word.first ? [0, -0.2, -0.4] : word.within === undefined ? [0, -1, 1, -2, 2, -3, 3] : /* Little room to move, so in small steps. */ [0, -0.25, 0.25, -0.5, 0.5, -0.75, 0.75, -1, 1]).map(k => {
       const along = Math.max(-run, Math.min(run, k * step)), top = y - h / 2 + k * step;
       return { way, k, along, slide: along * (word.slope ?? 0), left, top, inside: undefined, extra: Math.max(0, Math.abs(k * step) - run) / step * 120 + Math.abs(Math.max(unit, Math.min(bottom, top)) + h / 2 - y) / step * 22 + (left === across && left !== here ? 30 : Math.abs(left - here) / unit * 1.6) };
     }));
@@ -146,8 +158,9 @@ export function placeWords(entries: Iterable<BoardEntry>, measure: (text: string
       const crossed = placed.some(p => (leader && runsThrough(from, to, p)) || (p.leader && runsThrough(p.from!, p.to!, box)));
       // Past someone else's ring or line end it would be read as theirs: a plain name is then left out.
       const passed = leader ? marks.filter(m => m.named && Math.hypot(m.x - part.x, m.y - part.y) > unit * 4 && runsThrough(from, to, { x: m.x - unit * 2, y: m.y - unit * 2, w: unit * 4, h: unit * 4 })).length : 0;
-      // Names are optional (ADR-188): left out when the thin line would run over another joint or line across the body, or when the word would end up by another line.
+      // Names are optional (ADR-188): left out when the thin line would run over another joint, a lower leg or a line across the body, or when the word would end up by another line.
       const astray = word.level === 'name' && !word.spots && ((leader && marks.some(m => Math.hypot(m.x - part.x, m.y - part.y) > unit * 5 && runsThrough(from, to, { x: m.x - unit * 1.5, y: m.y - unit * 1.5, w: unit * 3, h: unit * 3 })))
+        || (leader && !word.point && bones.some(([a, b]) => Math.max(a.y, b.y) > part.y + unit * 10 && Math.min(Math.hypot(a.x - part.x, a.y - part.y), Math.hypot(b.x - part.x, b.y - part.y)) > unit * 5 && crosses(from, to, a, b)))
         || lines.some(l => l.word !== word && ((leader && crosses(from, to, l.a, l.b)) || (leader || !word.point) && Math.min(...[0, .2, .4, .6, .8, 1].map(q => away({ x: l.a.x + (l.b.x - l.a.x) * q, y: l.a.y + (l.b.y - l.a.y) * q }))) < away(part))));
       const cost = (crossed || astray ? 500 : 0) + (onBone ? 800 : 0) + passed * 60 + (leader ? 12 + reach / unit * (word.point ? 4 : 2) : 0) + extra + (hit > 0 ? 1000 + hit * 1000 : 0) + onMarks + Math.abs(bx - left - slide) / unit * 2;
       const blocked = hit + (crossed || astray || onBone || ((passed > 0 || onMarks >= 130) && !word.point && (!word.value || word.within !== undefined || !!word.spots)) ? 1 : 0);

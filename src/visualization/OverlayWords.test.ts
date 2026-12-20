@@ -48,6 +48,12 @@ describe('words on the video', () => {
     const y = (below: number) => placeWords([{ words: [asis], marks: [] }], t => t.length * 12, W, H, U, null, undefined, [{ x: 0, y: below, w: W, h: 300 }])[0]?.y;
     expect(y(home + h + 1)).toBeCloseTo(home, 6); expect(home - y(home + h - 2)!).toBeLessThan(h / 2); expect(y(home)).toBeUndefined();
   });
+  it('an angle that would find no room chooses before the names; the name gives way (ADR-188)', () => {
+    const asis: Word = { ...word('ASIS', 200, 300, 'name'), point: true, first: true, part: { x: 188, y: 300 } }, spot = { x: 225, y: 300 };
+    const angle: Word = { ...word('85°', 225, 300, 'name', 'center'), spots: [spot], part: { x: 200, y: 310 }, value: true };
+    const out = place([asis], [angle]).map(p => p.word.text);
+    expect(out).toContain('85°'); expect(place([asis]).map(p => p.word.text)).toEqual(['ASIS']);
+  });
   it('a crowd of names drops some, never a warning', () => {
     const out = place([...Array.from({ length: 60 }, (_, i) => word(`線${i}`, 200, 300, 'name')), word('左膝往內', 200, 300, 'alert')]);
     expect(out.length).toBeLessThan(61); expect(out.some(p => p.word.text === '左膝往內')).toBe(true);
